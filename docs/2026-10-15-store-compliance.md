@@ -74,37 +74,38 @@
 ## 六、达标状态（原「未达标项」；批 R 收口后逐条改准）
 
 **商城口径**：单文件 **≤ 262,144 字节**（自动审查上限）。
-**最大单档字节 = 245,583**（`lib/index.js`；**现行值 = 2026-12-30 dsh-team-agency 0.9.0-agency.3 按规范化 LF 字节全表实测**；仍 < 262,144，余量 **16,561 字节**。Rr1/Rr7 改用规范化 LF 字节，避免 CRLF/LF 工作树误红；fork 新增 `lib/legacy-import.js`、`lib/revive-consents.js`、`lib/ledger-io.js`、`lib/addressing.js`、`lib/task-flow.js`、`lib/status-compact.js`、`lib/watchdog-disarm.js`、`lib/summon-tools.js`、`lib/recover-shell.js`，A1 新增 `lib/policy-migration.js`、`lib/state-io.js`，并把 turn/start 同步钩子移入 `lib/sections-lifecycle.js`，入口保持低于上限；下表 36 档全部按本轮实测刷新。历史值见 upstream 0.9.0 版本文档。）
+**最大单档字节 = 247,900**（`lib/index.js`；**现行值 = 2026-12-31 dsh-team-agency 0.9.0-agency.3 按规范化 LF 字节全表实测**；仍 < 262,144，余量 **14,244 字节**。Rr1/Rr7 改用规范化 LF 字节，避免 CRLF/LF 工作树误红；fork 新增 `lib/legacy-import.js`、`lib/revive-consents.js`、`lib/ledger-io.js`、`lib/addressing.js`、`lib/task-flow.js`、`lib/status-compact.js`、`lib/watchdog-disarm.js`、`lib/summon-tools.js`、`lib/recover-shell.js`、`lib/member-sync.js`，A1/A2 新增 `lib/policy-migration.js`、`lib/state-io.js`、`lib/lifecycle.js`、`lib/lifecycle-store.js`、`lib/host-adapter.js`，并把 turn/start 同步钩子移入 `lib/sections-lifecycle.js`，入口保持低于上限；下表 40 档全部按本轮实测刷新。历史值见 upstream 0.9.0 版本文档。）
 
 | # | 商城口径 | 现状 | 判据 / 说明 |
 | --- | --- | --- | --- |
-| 1 | 单文件 **≤ 262,144 字节** | **已达标**：`lib/` 共 **36** 个 `.js` —— 宿主半边 **35 档**（入口 `lib/index.js` **245,583 字节** ＋ **34** 个域档，逐档见下表）＋ 浏览器半边 `lib/client.js`（**225,406 字节**） | 判据 `Rr1`（遍历 `lib/*.js`、按规范化 LF 字节逐档打印）；域档清单见设计档 §5/§6 |
+| 1 | 单文件 **≤ 262,144 字节** | **已达标**：`lib/` 共 **40** 个 `.js` —— 宿主半边 **39 档**（入口 `lib/index.js` **247,900 字节** ＋ **38** 个域档，逐档见下表）＋ 浏览器半边 `lib/client.js`（**225,406 字节**） | 判据 `Rr1`（遍历 `lib/*.js`、按规范化 LF 字节逐档打印）；域档清单见设计档 §5/§6 |
 | 2 | 「固定源扫描不完整」/「未观察的能力信号未知」 | 很可能是 #1 的**连带结果**（单文件过大 ⇒ 自动扫描做不完）；#1 已达标，等商城复检判定 | 本档**不猜死**：复检结论按新开单另行跟进 |
 | 3 | 「运行时或可选依赖需要单独的供应链审查」 | 运行时依赖**恰 1 个** `schemastery`（已在 §二声明用途 / 许可 / 不内联的理由） | 若商城仍要求单独审查材料，按 §二扩写（固定版本 + 完整性哈希） |
 
-**逐档字节（现行值 = 2026-12-30 dsh-team-agency 0.9.0-agency.3 按规范化 LF 字节实测，36 档；下表与本段最大档读数同源）。**
+**逐档字节（现行值 = 2026-12-31 dsh-team-agency 0.9.0-agency.3 按规范化 LF 字节实测，40 档；下表与本段最大档读数同源）。**
 
 | 档 | 字节 | 档 | 字节 |
 | --- | --- | --- | --- |
-| `lib/index.js`（入口） | 245,583 | `lib/client.js` | 225,406 |
+| `lib/index.js`（入口） | 247,900 | `lib/client.js` | 225,406 |
 | `lib/rotation.js` | 167,428 | `lib/read-surface.js` | 102,702 |
-| `lib/registration.js` | 74,151 | `lib/team-session-surface.js` | 65,659 |
-| `lib/handover.js` | 65,646 | `lib/team-session-creation.js` | 63,106 |
-| `lib/recovery.js` | 62,352 | `lib/team-tools.js` | 61,244 |
-| `lib/watchdog-helpers.js` | 60,812 | `lib/messaging.js` | 59,459 |
-| `lib/watchdog.js` | 55,959 | `lib/roster-write.js` | 54,929 |
-| `lib/team-registration.js` | 54,608 | `lib/team-session-command.js` | 51,274 |
-| `lib/policy-store.js` | 40,595 | `lib/sections.js` | 35,952 |
-| `lib/forensics.js` | 32,384 | `lib/shared.js` | 32,051 |
-| `lib/task-flow.js` | 29,848 | `lib/ledger.js` | 28,952 |
-| `lib/team-ledger-tools.js` | 20,763 | `lib/sections-lifecycle.js` | 19,505 |
-| `lib/summon-tools.js` | 18,857 | `lib/ledger-io.js` | 18,073 |
-| `lib/legacy-import.js` | 15,849 | `lib/block.js` | 14,443 |
-| `lib/recover-shell.js` | 13,520 | `lib/policy-store-lifecycle.js` | 12,778 |
-| `lib/addressing.js` | 8,958 | `lib/revive-consents.js` | 6,574 |
-| `lib/policy-migration.js` | 6,214 | `lib/status-compact.js` | 5,247 |
-| `lib/watchdog-disarm.js` | 3,774 | `lib/state-io.js` | 2,201 |
-| — | — | — | — |
+| `lib/registration.js` | 74,373 | `lib/messaging.js` | 66,733 |
+| `lib/team-session-surface.js` | 65,941 | `lib/handover.js` | 65,646 |
+| `lib/team-session-creation.js` | 63,106 | `lib/recovery.js` | 62,352 |
+| `lib/watchdog-helpers.js` | 61,769 | `lib/team-tools.js` | 61,244 |
+| `lib/watchdog.js` | 55,959 | `lib/team-registration.js` | 55,707 |
+| `lib/roster-write.js` | 54,929 | `lib/team-session-command.js` | 51,274 |
+| `lib/policy-store.js` | 40,595 | `lib/task-flow.js` | 36,551 |
+| `lib/sections.js` | 35,952 | `lib/forensics.js` | 32,384 |
+| `lib/shared.js` | 32,051 | `lib/ledger.js` | 28,952 |
+| `lib/lifecycle.js` | 21,309 | `lib/team-ledger-tools.js` | 20,763 |
+| `lib/summon-tools.js` | 20,657 | `lib/sections-lifecycle.js` | 19,505 |
+| `lib/ledger-io.js` | 18,073 | `lib/legacy-import.js` | 15,849 |
+| `lib/block.js` | 14,443 | `lib/recover-shell.js` | 13,698 |
+| `lib/policy-store-lifecycle.js` | 13,337 | `lib/status-compact.js` | 10,511 |
+| `lib/host-adapter.js` | 10,491 | `lib/addressing.js` | 8,958 |
+| `lib/revive-consents.js` | 6,574 | `lib/policy-migration.js` | 6,214 |
+| `lib/lifecycle-store.js` | 5,177 | `lib/watchdog-disarm.js` | 4,467 |
+| `lib/member-sync.js` | 2,485 | `lib/state-io.js` | 2,201 |
 
 **判据终态（2026-10-18 更正：`Rr4` 已绿，旧登记作废但保留为 as-of）**
 

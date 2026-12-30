@@ -22,6 +22,7 @@
 - **审批与配对**：`receiveMode` 为 `ask`（默认）/`accept`/`reject`；支持手工配对（`pairs`，双向免确认）、`trustedSenders`、`rememberTargets`、`blockedSenders` 与配对屏蔽 `blocks`；换届可迁移域内信任，退役者对称吊销。审批/配对流程没有确认服务时 fail-closed。
 - **换届与恢复**：`team_agency_rotate` 提供 `prepare` / `prepare-batch` / `claim` 两阶段交接（一次性令牌、信任迁移、退役者吊销）；`team_agency_recover` 提供 `revive` / `reappoint` 窄恢复路径。revive 保留“**对此会话不再询问**”的 per-session 免问逻辑：首次由人确认并记住后，同一 team+role+session 后续自动跳过确认框，仍执行写前复检、模型/preset 继承、resume 与审计；consent 失效或缺失时仍 fail-closed。
 - **看门狗**：`team_agency_watch` 手工 `register`/`update`/`mute`/`unmute`/`list`/`clear` 盯人；被盯会话失联且观察者空闲时向观察者投固定文案提醒。`arm-team` 由现任协调者显式补挂工作台；`disarm-team` 关闭本队自动注册并持久化（rearm 不会复挂）；`mute`/`unmute` 只暂停投递。任务级提醒设置由 `team_agency_roster action=alerting` 读写。
+- **常驻 resident（summon）**：`team_agency_summon` 管理独立常驻会话（`create`/`workspaces`/`list`/`get`/`retire`/`resume`/`remove`）；`create` 只接受现有 `workspaceId` 与 `name`（可选 `preset` 或完整 `provider+model`，拒绝 `cwd`/`path`/`sessionId`/`team` 等），经人类确认；resident 可经 `resident:<name>` 寻址，与团队成员互斥，不隐式取得黑板资格。
 - **团队面板 / 导出 / 深链**：`/team-agency/panel` 只读面板载荷、`/team-agency/export` 会话全量导出（md/json/both）、`/team-agency/alerting` 提醒设置写路由；支持 `dsh://session/<id>` 与 `/s/<id>` 深链打开、复制与只读快照注入。面板轮询对冷会话缓存 5 分钟、live 会话缓存 20 秒（按插件 ctx 隔离）。
 
 ### 团队形态与团队删除
@@ -33,7 +34,7 @@
 
 **本 fork 当前默认/差异（使用前先看）**：
 
-- **新标识**：包名 `dsh-team-agency`，版本 `0.9.0-agency.3`；loader id `team-agency`；12 个工具统一 `team_agency_*`；路由 `/team-agency/*`；新会话前缀 `team-agency-<team>-<role>-<uuid8>`；数据目录 `DSH_HOME/team-agency`；settings 命名空间 `team-agency`；客户端 loader id / export name 为 `dsh-team-agency`（DSH 契约要求与包名一致），CSS/dataset/locale/slot 使用 `team-agency`。
+- **新标识**：包名 `dsh-team-agency`，版本 `0.9.0-agency.3`；loader id `team-agency`；13 个工具统一 `team_agency_*`；路由 `/team-agency/*`；新会话前缀 `team-agency-<team>-<role>-<uuid8>`；数据目录 `DSH_HOME/team-agency`；settings 命名空间 `team-agency`；客户端 loader id / export name 为 `dsh-team-agency`（DSH 契约要求与包名一致），CSS/dataset/locale/slot 使用 `team-agency`。
 - **旧数据自动导入**：首次启动自动从旧 `DSH_HOME/team-link/{policy.json,revive-consents.json,forensics}` 只读导入到 `DSH_HOME/team-agency/`，写 `legacy-import.json` marker，幂等，旧文件不删；导入时丢弃旧 `watchdogs`、并将 `sections.resources` 与 `autoWatchdog` 置为 `false`。导入的旧会话保留 `team-link-` 前缀并被新代码识别；新会话只铸造 `team-agency-` 前缀。
 - **`autoWatchdog=false`（默认）**：自动工作台看门狗不自动注册/续期/巡逻，工作台摘要与 `[workbench]`、`[idle-unassigned]`、`[pressure-warn]` 告警通道仅在显式 opt-in `autoWatchdog=true` 或手动 `team_agency_watch action=arm-team` 后生效；**手工 `action=register` 不受影响**（仍按自身 TTL）。
 - **`sections.resources=false`（默认）**：不注册动态运行时上下文通道，不再每回合向会话历史注入变化资源行；`team_agency_status` 的第 ⑧ 资源/预算段仍**始终按需可读**，不受该开关影响；仅显式 `sections.resources=true` 才走动态上下文注入。
@@ -179,7 +180,7 @@ team_agency_watch action=disarm-team team=night-shift
 - `<team.workspace>/team/<team>/`：黑板与镜像，包含 `decisions.md`、`tasks.md`、`discipline.md`、`roster.md` 与 `archive/`。
 - 旧 `$DSH_HOME/team-link/` 目录在导入后保留，不自动删除；导入的旧会话 id 同样保留为 `team-link-...`。
 
-## 12 个工具一览（当前名 `team_agency_*`）
+## 13 个工具一览（当前名 `team_agency_*`）
 
 | 工具 | 主要 action / 参数 | 用途 |
 |---|---|---|
@@ -194,7 +195,8 @@ team_agency_watch action=disarm-team team=night-shift
 | `team_agency_team_append` | `team`、`file=decisions|discipline|tasks`、`line`、`baseHash?`、`kind?`、`task?` | 写黑板：decisions 只追加；discipline 整文件替换带乐观锁；tasks 追加任务主张 |
 | `team_agency_team_archive` | `team`、`file=decisions|tasks`、`keepTail?`（默认 200） | 显式归档旧行到 `archive/`（只搬不删，号不回卷） |
 | `team_agency_rotate` | `action=prepare|prepare-batch|claim`；`team`、`role`、`successor`、`handoff`、`token`、`note` | 两阶段换届：一次性令牌 + 信任迁移/吊销；批量仅现任协调者 |
-| `team_agency_recover` | `action=revive|reappoint`；`team`、`role` | 窄恢复路径：复活当前现任（含 per-session 免问 consent）或人类授权改任 |
+| `team_agency_recover` | `action=revive|reappoint|revive-batch|auto|gc`；`team`、`role`、`roles`、`mode`、`scope`、`expectedRevision`、`sessionId` | 恢复当前现任/改任；批量恢复 dead 现任、成员启动恢复授权查询/启停、GC 入口（GC 后端待接时返回 unsupported） |
+| `team_agency_summon` | `action=create|workspaces|list|get|retire|resume|remove`；`name`、`workspaceId`、`preset`、`provider`、`model`、`scope`、`sessionId`、`limit`、`cursor` | 独立 resident 管理；默认当前工作区，跨区需 `scope=profile`+确认；create 仅现有 workspaceId |
 
 ## 配置
 
@@ -255,12 +257,16 @@ node test/addressing.test.mjs           # F3 统一寻址（单/数组、team/re
 node test/task-flow.test.mjs            # F4 send.task 显式台账/幂等/预检前置
 node test/status-watch-f5.test.mjs      # F5 compact status/help/disarm-team
 node test/summon-recover-shell.test.mjs # F6 summon 壳层 + recover lifecycle 外壳（桩注入）
+node test/security-fixes.test.mjs       # t-85 B2/B3/S1：预检权限、投递前复验、信任变更延后
+node test/lifecycle.test.mjs            # A2 lifecycle 引擎（隔离 profile 桩）
+node test/policy-migration.test.mjs     # A1 单写策略/离线迁移
 npm run test:refactor                   # 仅以上新增重构定向测试
+npm run test:lifecycle                  # lifecycle + policy-migration
 npm run test:all                        # 以上全部套件依次运行
 npm run test:fork                       # 仅 fork 专项
 ```
 
-当前读数（2026-12-31，`dsh-team-agency@0.9.0-agency.3`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **7/7**、`summon-recover-shell` **8/8**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
+当前读数（2026-12-31，`dsh-team-agency@0.9.0-agency.3`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **9/9**、`summon-recover-shell` **8/8**、`security-fixes` **20/20**、`lifecycle` **14/14**、`policy-migration` **7/7**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
 
 ## License & Credits
 

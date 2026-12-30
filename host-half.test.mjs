@@ -5257,20 +5257,20 @@ const revivePost = reviveEnv.role("coordinator");
 const reviveMirror = await readOrMissing(path.join(REVIVE_ROOT, "team", "night-shift", "roster.md"));
 const reviveDecisions = await readOrMissing(path.join(REVIVE_ROOT, "team", "night-shift", "decisions.md"));
 
-check("U26 入口: team_agency_recover 注册出来，恰两个封闭动词，参数面只有 action/team/role——**没有**任何能承载继任者 id 的参数", reviveTool !== undefined
-	&& sameJson(reviveTool.parameters.properties.action.enum, ["revive", "reappoint"])
-	&& sameJson(Object.keys(reviveTool.parameters.properties).sort(), ["action", "role", "team"])
+check("U26 入口: team_agency_recover 注册出来，封闭动作集为 revive/reappoint/revive-batch/auto/gc；没有 successor/target 参数可指定继任者 id（sessionId 仅用于 auto 精确成员）", reviveTool !== undefined
+	&& sameJson(reviveTool.parameters.properties.action.enum, ["revive", "reappoint", "revive-batch", "auto", "gc"])
+	&& sameJson(Object.keys(reviveTool.parameters.properties).sort(), ["action", "expectedRevision", "mode", "role", "roles", "scope", "sessionId", "team"])
 	&& sameJson(reviveTool.parameters.required, ["action", "team"])
 	&& __testing.RECOVERY_ACTIONS.size === 2 && __testing.RECOVERY_ACTIONS.has("revive") && __testing.RECOVERY_ACTIONS.has("reappoint")
-	&& !Object.keys(reviveTool.parameters.properties).some((key) => /successor|target|session/iu.test(key)));
+	&& !Object.keys(reviveTool.parameters.properties).some((key) => /successor|target/iu.test(key)));
 // The closed verb set is enforced TWICE, and the test asserts both halves: the
 // registered parameter schema refuses any third value at the tool boundary (the
 // `ToolArgsError` below), and `RECOVERY_ACTIONS` refuses it at the handler — so
 // neither an unknown verb nor a roster-field write can be smuggled in as one.
 const reviveBadVerb = await rejects(reviveTool, { action: "set-role", team: "night-shift", role: "coordinator", session: "session-self" }, execFor(reviveEnv.agentFor("session-worker-a")));
-check("U26 动词封闭: 第三个动词（以及任何 roster 字段写入的伪装）在**参数边界**就被拒（ToolArgsError + enum 恰两项 + 处理层同一份动词集）——「恢复」不会退化成第二把更松的 roster 编辑器", reviveBadVerb instanceof Error
+check("U26 动词封闭: 未知动词（以及任何 roster 字段写入的伪装）在参数边界就被拒（ToolArgsError + enum 固定五项 + 处理层保留旧两动词集）——「恢复」不会退化成第二把更松的 roster 编辑器", reviveBadVerb instanceof Error
 	&& reviveBadVerb.code === "INVALID_ARGS"
-	&& sameJson(reviveTool.parameters.properties.action.enum, ["revive", "reappoint"])
+	&& sameJson(reviveTool.parameters.properties.action.enum, ["revive", "reappoint", "revive-batch", "auto", "gc"])
 	&& __testing.RECOVERY_ACTIONS.size === 2
 	&& !("session" in reviveTool.parameters.properties));
 
@@ -5643,7 +5643,7 @@ check("U27 候选由插件算（批次 2 改写：候选集 = 活成员 ∪ 常�
 		&& ask.questions[0].options.map((option) => option.label).join(",") === `session-target,session-worker-a,session-worker-b,${__testing.SELF_SUCCESSOR_LABEL}`
 		&& dialogTextOf(ask.questions).includes("本队活成员 ∪ 插件自建继任者（常驻）")
 		&& dialogTextOf(ask.questions).includes(__testing.SELF_SUCCESSOR_LABEL)
-		&& !Object.keys(reapTool.parameters.properties).some((key) => /successor|target|session/iu.test(key));
+		&& !Object.keys(reapTool.parameters.properties).some((key) => /successor|target/iu.test(key));
 })());
 check("U27 人类在环: 确认框写清爆炸半径（谁在任、谁是发起者、接下来铸令牌+快照+广播冻结、信任迁移不在本次）与边界声明", (() => {
 	const ask = reapEnv.uq.requests[0];
@@ -5952,7 +5952,7 @@ check("Y2 文档面=实现面: README 记录 reappoint 的人类确认语义，�
 // ★ 批 T 把它从 11 抬到 12（新增 `team_agency_team_archive`，FR-T2）—— 同一把锁，README 架构图行与
 //   「覆盖全部 N 个工具」那一句同批改准（NF-T7：计数与列表同改）。
 const README_TOOL_COUNT = /(\d+) 个工具/u.exec(handoffReadme)?.[1];
-check("§11.9 文档面=实现面（工具计数同改锁）: README 架构图里写的工具数 == 实际注册的工具数（加/删工具而不同改文档即红）", README_TOOL_COUNT !== undefined && Number(README_TOOL_COUNT) === diagEnv.registeredTools.length && diagEnv.registeredTools.length === 12 && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_recover") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_team_archive") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_status") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_block"));
+check("§11.9 文档面=实现面（工具计数同改锁）: README 写的工具数 == 实际注册的工具数（F6 起 13 个，新增 team_agency_summon）", README_TOOL_COUNT !== undefined && Number(README_TOOL_COUNT) === diagEnv.registeredTools.length && diagEnv.registeredTools.length === 13 && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_recover") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_summon") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_team_archive") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_status") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_block"));
 
 // ---------------------------------------------------------------------------
 // §9 收尾修复（0.3.7）: U9 settings 时序锁 / U10 创建即认领 / U11 降级红线
@@ -8881,7 +8881,7 @@ check("B/U12 零回归（rotate / recover）: 两个工具的动词闭集锁定�
 		// ★ 批 S（D1：扩 action、不建新工具）：闭集多了第三个动词 `prepare-batch` —— 本行是**列表同改**，
 		//   两个动词的顺序与 recover 的闭集一字未动。
 		&& rgEnv.tool("team_agency_rotate").parameters.properties.action.enum.join(",") === "prepare,claim,prepare-batch"
-		&& rgEnv.tool("team_agency_recover").parameters.properties.action.enum.join(",") === "revive,reappoint");
+		&& rgEnv.tool("team_agency_recover").parameters.properties.action.enum.join(",") === "revive,reappoint,revive-batch,auto,gc");
 check("B/U12 只动两个键: 切档只改 mode / leadSessionId —— 团队行的键集恰是规范形状（多出来的正是那两个；★ D7 起另有 alerting 一项提醒设置），roles / policy / workspace / createdAt 逐字节不变",
 	Object.keys(smOk.ns.data.teams[0]).sort().join(",") === "alerting,createdAt,leadSessionId,mode,name,policy,roles,rotationBackup,rotationBackups,workspace"
 		&& JSON.stringify(smOk.ns.data.teams[0].policy) === JSON.stringify({ writer: "coordinator" })
@@ -13676,7 +13676,7 @@ const biBacklogSource = await readFile(fileURLToPath(new URL("./docs/backlog.md"
 check("批 I · U9 文档同步（红相＝漏任何一处 ⇒ 本条红）: 新工具在册（工具 description 点名三个动作与两条权限口径 · README 能力清单含 `team_agency_block` ＋ 架构图计数行同批改成 **12**（★ 批 I 原文是 11：批 T 新增 `team_agency_team_archive` 之后本锁的数字同改，判据本体未变）· CHANGELOG 有本批条目 · backlog 的 **B-2 标 ✅** 且 **B-3 仍在册**（重立即红））",
 	biU1Env.blockTool.description.includes("list") && biU1Env.blockTool.description.includes("unblock") && biU1Env.blockTool.description.includes("clear-legacy")
 		&& biU1Env.blockTool.description.includes("只有发起屏蔽的那一方") && biU1Env.blockTool.description.includes("本人")
-		&& biReadmeSource.includes("team_agency_block") && biReadmeSource.includes("12 个工具")
+		&& biReadmeSource.includes("team_agency_block") && biReadmeSource.includes("13 个工具") && biReadmeSource.includes("team_agency_summon")
 		&& biChangelogSource.includes("team_agency_block") && biChangelogSource.includes("批 I")
 		&& /\*\*B-2\*\*[^\n]*✅/u.test(biBacklogSource) && (biBacklogSource.match(/\*\*B-3\*\*/gu) ?? []).length === 1 && biBacklogSource.includes("投递目标过期"));
 
