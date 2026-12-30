@@ -90,34 +90,18 @@
 
 ## 七、状态的落点（settings ↔ 插件自己的文件）
 
-- **一个时刻只写一处**：`settings`（命名空间 `team-agency`）在场时状态**只在 settings 里**，插件一个字节都不碰文件；
-  `settings` 不在场时，同一份状态原子写到 `<DSH_HOME 或 ~/.dsh>/team-agency/policy.json`。**不要改成双写** —— 设计档
-  [`docs/policy-persistence-design-2026-09-27.md`](docs/policy-persistence-design-2026-09-27.md) §7 已把双写列为明确不做。
-- **落点可核是红线**：`team_agency_roster action=get` 与 `team_agency_status` 的**首行**必须继续给出三态之一
-  （`存储：设置服务（team-agency 命名空间）` / `存储：文件 <绝对路径>` / `⚠ 存储：仅进程内存（重启即失）—— 原因：…`）。
-  改读面时**先确认首行还在**：它是「状态此刻存在哪」唯一的用户可见出口。
-- **损坏档 = 插件不覆盖、落内存、如实报因（代码评审修复轮 🟡#1）**：`policy.json` 读不出 / 非法 JSON / 没有 `policy`
-  对象时，插件**一律不覆盖**那份文件（每一次写都直接在留痕里说「未落盘、该文件未被覆盖」），状态落进程内存，
-  落点行报**第 5 个原因码** `文件损坏（不覆盖；请人工处理）`。**人工处置是唯一出口**：**修好或移走该文件**，
-  然后**重启进程**（每个 store 只读一次文件，改好了不重启不会自动生效）。不要试图「让插件自己恢复」——
-  它没有那份信息，也猜不出你想保留什么。
-- **settings 之后再挂上**：文件里的内容按设计档 §3.3 折叠并入（服务非默认 ⇒ 服务胜，文件那一份归档为
-  `policy.superseded-<ts>.json` 并留痕），**并立刻把合并结果写回文件、盖 `foldedAt`**。回写挂在 attach 后置链的**末尾**
-  （旧命名空间迁移之后）—— 写早了，文件会缺迁移进来的那一份信任数据。
-- **settings 在 activation 就已在场**（分歧审计修复轮 🟡#5）：落点规则**完全同上**，只是折叠触发得更早 ——
-  命名空间**还是默认**时，文件里那一份照样并入（并入**前**原样归档成 `policy.superseded-<ts>.json`）；
-  命名空间**非默认**时一律设置胜，文件那一份**连读都不读**。改这条时注意：晚挂路径（服务后才挂）的折叠行为**保持不动**。
-- **迁移前置（同一轮增补）**：手工导入之前先确认命名空间此刻是空的 —— 否则按上面那条「设置胜」，导入的文件会安静地躺在磁盘上不生效。
+- **只写一个权威端**（取代历史折叠规则）：无文件、旧 `settings.register` 可用时仍只写该服务；失联暂停写，不另建文件。只有表单接口不等于旧服务。已有有效文件而服务为空则仍写文件。任一路 attach/detach 都不折叠、不建 `superseded`、不重盖 `foldedAt`。
+- 无明确权威且来源冲突、仅有旧 `foldedAt` 痕迹时，`needs-review` 暂停写和免确认授权。保留 `team_agency_roster action=get`、状态卡首行 `存储：…` 和原因。损坏档**不覆盖**，无持久化或写失败**不发布**变更；人工处置后重新启动。
+- `peek()` 只读业务视图，`snapshot()` 加 `backend/health/rev`。读改写用 `transact(expectedRev, draft => …)`，同步变换；等待 UI/网络不能持锁。文件写串行、同目录 `wx` 独占锁，锁内重读、比修订、唯一临时文件 flush 后原子替换；不按时间抢锁。
 
 ### 一次性数据迁移（手工，代码**不读**宿主配置）
 
-代码里永远不要去读 `<profile>/cordis.patch.yml`。迁移是一次性手工动作，由父侧/实做者执行：
+保留 `team-link` 仅空目标启动首导（源只读、标记防重、丢弃 watchdog、默认关闭资源）和旧服务内部的 `session-link-pro` 更名。两者不是后端切换。代码永不读 `<profile>/cordis.patch.yml`。
 
-1. 读出宿主配置里 `team-agency.config.teams` 的内容（本仓不代劳，见上）；
-2. 写成 `<DSH_HOME 或 ~/.dsh>/team-agency/policy.json`，形状 `{ "schema": 1, "savedAt": "<ISO>", "foldedAt": null, "policy": { …与 settings 命名空间同键集… } }`；
-3. **可核（别跳过）**：在该会话里跑 `team_agency_roster action=get` —— 期望**首行**是 `存储：文件 <绝对路径>`，且名册里**看得见**迁移过来的团队（如 `threat-intel`）。
-   这两步读数各抄一条进 `docs/verification-log.md`（迁移前 / 迁移后）。
-4. 导入本身**不产生任何写**（`savedAt` 应保持你写进去的那一个）；此后由插件按上面的折叠规则接手。
+1. 离线切换前停旧写端，显式设定 `DSH_HOME`。旧服务快照须先由原适配器导出 `{ "schema": 1, "policy": { … } }`，工具不猜服务现值。
+2. `node scripts/migrate-policy.mjs --dry-run --source file|legacy|settings [--settings-file EXPORT]` 只读；`settings` 必带导出。核实来源和 `rev`，再以同一组选项把 `--dry-run` 换成 `--apply --expected-rev REV`。冲突只能人工选一份，不并集信任。
+3. 目标 `<DSH_HOME>/team-agency/policy.json`，存在时先保留原文 `.before-<rev>`。`authority` 与选定策略同次原子替换，位于 schema 1 信封、独立于 `legacy-import.json`，不增加业务键。已有标记不重复切换。回退须先停写并核实迁移后变更，再恢复原文和原写端。
+4. 重启后核实 `team_agency_roster action=get` 首行 `存储：文件 <绝对路径>` 与预期名册。不要为了验证修改运行中用户数据；本仓用临时 home 夹具。
 
 > 夹具里已有这条路径的**可复现等价物**（`U9 迁移可核:` 三条断言）：`setup({ policySeed: policyDoc({ teams: [teamRow({ name: "threat-intel" })] }) })`
 > 之后断言「团队看得见」＋「首行 = `存储：文件 <绝对路径>`」＋「磁盘上仍是你放进去的那一份」。改迁移逻辑时先改这条。

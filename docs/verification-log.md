@@ -6120,3 +6120,9 @@ FINAL_EXIT=0
 - 真机验收留下可检查的冒烟资产：团队 `accept040`、协调者 `session-3f9fc69c-5c37-488c-a673-45de5bbe404d`（由 UI 新建的空白测试会话）、worker `team-link-accept040-worker-smoke-f6b8385a`（标题 `accept040 · worker-smoke`）；`policy.json` 中新增 `accept040` 及对应 watchdog。未改 `test01` 的角色/提醒配置（`test01` 的旧 worker 仍为 `seated-dead`；只在 UI 看了它的面板）。
 - 过程中有一次真机确认卡操作被 UI 当成「取消」：仓库/`policy.json` 没创建 `accept040`（命令回执明确「零创建、零 pairs」），之后重新触发并正确选中「创建」才产生上述团队；期间在临时空白会话里产生若干只读核对消息，均已结束（idle）。该失败尝试不属于产品缺陷，但如实登记。
 - 本轮真机验收**没有修改产品代码**；验收后工作树仍为上一节的 0.9.0 适配状态。
+
+## t-83 A1 · 单写策略与离线选源
+
+- 隔离 `DSH_HOME/TEMP`，Node 26.15.1，`--import` 只读解析 rc.1 依赖。`node host-half.test.mjs` 在 ed4ee61 先换契约：`U3 late attach keeps the file as source`、`U11 corrupt store never publishes phantom roster changes` 等红，Aw5 报 `expected EBUSY`。实现后上述转绿；第一次串行化暴露 #9 清扫、U20 幂等、U27 定时器读数红，把链尾放在首轮写入之后，三项转绿。该基线 1859/6，余项为并行 F2 尾行、Tr3、Rr7 字节及 Rr8/Tr7/X5 汇总，不作为整套绿。
+- `node test/policy-migration.test.mjs` → `policy migration: 7/7 PASS`：占锁、第二 store 旧修订、异步变换、冲突、替换来源/导出、重复 apply、遗留首导、损坏和 detach 都用临时文件或桩；无用户数据切换。
+- rebase 到 363348c 后同一隔离运行器：`node host-half.test.mjs` → `ALL PASS / assertion total: 1859 (failed: 0)`；`node test/agency-fork.test.mjs` → `FORK TESTS: 30/30 passed, 0 failed`；迁移仍 7/7。单独空 home 下 `node scripts/migrate-policy.mjs --dry-run` 报 `empty`。

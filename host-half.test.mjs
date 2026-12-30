@@ -6004,31 +6004,14 @@ check("U9 对照 (webServer): with no active webServer the route is not mounted,
 await lateWsEnv.provideWebServer();
 check("U9 对照 (webServer): the same late-attach pattern mounts the export route once the provider appears", lateWsEnv.routes.filter((route) => route.kind === "exact" && route.path === "/team-agency/export").length === 1);
 
-// Data consistency across the same window (§9.1.3 数据一致性, defensive redundancy):
-// the memory engine can only be written before the attach. If that happens, the
-// write must be folded into settings rather than silently dropped.
+// A1: before settings arrives, the first successful file write pins the file backend.
 const memWindowEnv = setup({ sessions: [], lateSettings: true, lateCommands: true, selfCwd: TEAM_WS });
 const memWindowOut = await memWindowEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(memWindowEnv.senderAgent));
 check("U9 对照 (数据一致性): a write inside the startup window is served by the memory engine (no settings namespace exists yet)", memWindowOut.includes("已创建团队 night-shift") && memWindowEnv.settings.namespaces.size === 0);
 await memWindowEnv.provideSettings();
-process.stderr.write("DBG memWindow ALL=" + JSON.stringify({ warn: memWindowEnv.log.lines.warn, info: memWindowEnv.log.lines.info.map((l) => l.slice(0, 160)) }, null, 1) + "\n");
-check("U9 对照 (数据一致性): the window's write is folded into the settings namespace at attach instead of being dropped, with one line saying so", (memWindowEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).length === 1 && memWindowEnv.log.lines.warn.some((line) => line.includes("unattached startup window")) && memWindowEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
+check("U9 startup write stays durable without copying it to late settings", __testing.policyFor(memWindowEnv.ctx).peek().teams[0].name === "night-shift" && __testing.policyFor(memWindowEnv.ctx).placement().kind === "file" && memWindowEnv.settings.namespaces.get("team-agency").updates.length === 0);
 
-// 差异审计修复轮 · 🟡-1: the SAME fold, on the ONE policy key the ② round added.
-// `policyIsAtDefaults` (lib/index.js) names all eleven `DEFAULT_POLICY` keys, so it
-// licenses the wholesale write above — but a predicate is only half of a write
-// surface: the patch `adoptMemoryWindow` hands to `update()` is the other half, and
-// it still carried the seven pre-② keys. The window's own comment already says
-// 「Fields added to DEFAULT_POLICY belong here in the same change」; the sibling
-// write surface did not follow it, so a §10.2.6 `pending-creates` intent written in
-// the startup window was dropped at the fold — exactly the durable row the next
-// boot's sweep exists to report (the audit's probe read `pendingCreates=undefined`
-// here, and the sweep then had nothing to hand over). This case is that window
-// end-to-end: plugin first, settings AND commands afterwards, one failed create
-// ★ 批 34 / FR-7 让这条老判据**再咬一次同一颗钉子**：第十一个键 `antiDrift` 同时进了
-// `policyIsAtDefaults` 与那一笔整份命名空间写入 —— 两半漏任何一半，用户**打开**的台账写门
-// 都会在一次晚挂折叠里悄悄翻回缺省 OFF（而这里的 EXPECTED 键集就是那两半的机械读数）。
-// leaves an unresolved intent in the memory engine, then the provider arrives.
+// A1: failed creates leave the same orphan intent, now exclusively in the file.
 const pendingFoldEnv = setup({ sessions: [], lateSettings: true, lateCommands: true, askScript: ["创建"], selfCwd: TEAM_WS, failCreateAt: 1 });
 check("U9 对照 (pendingCreates): both providers are late, so the whole batch runs inside the memory-only window (one line per seam, nothing registered, no command yet)", pendingFoldEnv.log.lines.warn.length === 2 && pendingFoldEnv.log.lines.warn[0].includes("settings not active at activation") && pendingFoldEnv.log.lines.warn[1].includes("commands service unavailable at activation") && pendingFoldEnv.settings.namespaces.size === 0 && pendingFoldEnv.commands.command("team_session") === undefined);
 await pendingFoldEnv.provideCommands();
@@ -6038,11 +6021,11 @@ const pendingFoldId = at(pendingFoldEnv.creates, 1, {}).sessionId;
 check("U9 对照 (pendingCreates) 前置: worker-b's create fails, so its intent is never resolved — the write the fold has to carry is the ONLY in-memory intent", pendingFoldEnv.creates.length === 2 && pendingFoldOut.kind === "error" && pendingFoldEnv.settings.namespaces.size === 0);
 await pendingFoldEnv.provideSettings();
 await tick();
-const pendingFoldNs = pendingFoldEnv.settings.namespaces.get("team-agency");
-check("U9 对照 (pendingCreates) 前置: the fold itself happened — the window's roster write reached the namespace (so a missing intent below cannot be blamed on a fold that never ran)", (pendingFoldNs?.data.teams ?? []).map((team) => team.name).join(",") === "night-shift" && pendingFoldEnv.log.lines.warn.some((line) => line.includes("unattached startup window")));
-check("U9 对照 (pendingCreates): a §10.2.6 intent written inside the startup window SURVIVES the fold into the settings namespace — the durable orphan record the next boot's sweep reports is not dropped by adopting the window", (pendingFoldNs?.data.pendingCreates ?? []).length === 1 && (pendingFoldNs?.data.pendingCreates ?? [])[0].sessionId === pendingFoldId && (pendingFoldNs?.data.pendingCreates ?? [])[0].role === "worker-b" && (pendingFoldNs?.data.pendingCreates ?? [])[0].team === "night-shift");
-check("U9 对照 (pendingCreates): the folded rows are the window's own normalized rows — every field of the intent survived, not just its presence", (pendingFoldNs?.data.pendingCreates ?? []).length === 1 && (pendingFoldNs?.data.pendingCreates ?? []).every((entry) => entry.createdAt > 0 && entry.expiresAt > entry.createdAt && entry.by === "session-self" && Object.keys(entry).sort().join(",") === "by,createdAt,expiresAt,role,sessionId,team"));
-check("U9 对照 (pendingCreates): the fold is the wholesale write {@link policyIsAtDefaults} licenses, so it carries all ELEVEN policy keys（FR-9 的 sections 是第九个、批 I 的 blocks 是第十个、★ 批 34 / FR-7 的 antiDrift 是第十一个）— the new ones beside the seven that pre-date ②, with the window's roster and the pair granted for the one worker that WAS created inside them", sameJson(Object.keys(pendingFoldNs?.data ?? {}).sort(), ["antiDrift", "autoWatchdog", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"]) && (pendingFoldNs?.data.teams ?? []).length === 1 && (pendingFoldNs?.data.pairs ?? []).length === 1 && at(pendingFoldNs?.data.pairs, 0, {}).b === at(pendingFoldEnv.creates, 0, {}).sessionId);
+const pendingFoldNs = { data: JSON.parse(await readFile(path.join(pendingFoldEnv.policyHome,"team-agency","policy.json"),"utf8")).policy };
+check("U9 pendingCreates: registered settings not written, durable roster still visible", pendingFoldEnv.settings.namespaces.get("team-agency").updates.length === 0 && __testing.policyFor(pendingFoldEnv.ctx).peek().teams[0].name === "night-shift");
+check("U9 对照 (pendingCreates): a §10.2.6 intent written inside the startup window SURVIVES the provider attach in the file — the durable orphan record the next boot's sweep reports is not dropped by adopting the window", (pendingFoldNs?.data.pendingCreates ?? []).length === 1 && (pendingFoldNs?.data.pendingCreates ?? [])[0].sessionId === pendingFoldId && (pendingFoldNs?.data.pendingCreates ?? [])[0].role === "worker-b" && (pendingFoldNs?.data.pendingCreates ?? [])[0].team === "night-shift");
+check("U9 对照 (pendingCreates): the durable rows are the window's own normalized rows — every field of the intent survived, not just its presence", (pendingFoldNs?.data.pendingCreates ?? []).length === 1 && (pendingFoldNs?.data.pendingCreates ?? []).every((entry) => entry.createdAt > 0 && entry.expiresAt > entry.createdAt && entry.by === "session-self" && Object.keys(entry).sort().join(",") === "by,createdAt,expiresAt,role,sessionId,team"));
+check("U9 对照 (pendingCreates): the file snapshot carries all TWELVE policy keys（FR-9 的 sections 是第九个、批 I 的 blocks 是第十个、★ 批 34 / FR-7 的 antiDrift 是第十一个）— the new ones beside the seven that pre-date ②, with the window's roster and the pair granted for the one worker that WAS created inside them", sameJson(Object.keys(pendingFoldNs?.data ?? {}).sort(), ["antiDrift", "autoWatchdog", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"]) && (pendingFoldNs?.data.teams ?? []).length === 1 && (pendingFoldNs?.data.pairs ?? []).length === 1 && at(pendingFoldNs?.data.pairs, 0, {}).b === at(pendingFoldEnv.creates, 0, {}).sessionId);
 
 // --- U10 (§3.3.2 创建即认领 / §9.2.2): bootstrap, no hijack, gates untouched ---
 const u10Env = teamEnv({ teams: [] });
@@ -6136,7 +6119,7 @@ check("评审 #4: ... and the unavailable legacy namespace leaves one line namin
 // The chain deliberately stays fire-and-forget on the fast path, so the fixture
 // installed synchronously above needs one yield before its line can be read.
 await tick();
-check("🔵 #3: the attach-time chain names both steps' outcomes in one info line (migrated path)", lateEnv.log.lines.info.some((line) => line.includes("post-attach policy chain finished") && line.includes("memory window: none (no writes while unattached)") && line.includes("legacy migration: migrated")));
+check("🔵 #3: the attach-time chain names both steps' outcomes in one info line (migrated path)", lateEnv.log.lines.info.some((line) => line.includes("post-attach policy chain finished") && line.includes("authority: settings") && line.includes("legacy migration: migrated")));
 check("🔵 #3: the skipped path is named, not left to inference — and 🔵 #5: a REFUSED legacy register now reads as refused instead of as 「没有旧命名空间」", legacyEnv.log.lines.info.some((line) => line.includes("post-attach policy chain finished") && line.includes("legacy migration: legacy namespace refused (register failed)")));
 // The branch that had no line whatsoever: the legacy namespace registers but
 // cannot be read. Pre-fix this fixture produced a completely silent skip.
@@ -6163,13 +6146,10 @@ check("🟡 #1 前置: with the provider up the store attaches on the late path 
 
 await firstProvider.dispose();
 await tick();
-// 策略持久化自持化（设计档 §3.1）改了这条行的**对象**：provider 掉线后 store 回落的不再是
-// 「纯内存」，而是文件后端（能解析出路径时）。措辞与断言**同改**（本仓纪律 ⑤：描述面不许
-// 与实现面矛盾）—— 锁的仍然是「掉线就说一行、且这一行必须点名回落落点」。
-check("🟡 #1: disposing the provider's fiber releases the scope — one line names the 回落落点 (the file backend, not bare process memory)", deadEnv.log.lines.info.some((line) => line.includes("settings scope released with its owner fiber") && line.includes("回落落点：文件后端") && line.includes(path.join("team-agency", "policy.json"))));
+check("A1 detach releases the provider without silently moving authority to disk", deadEnv.log.lines.info.some(line=>line.includes("settings scope released with its owner fiber")) && !existsSync(path.join(deadEnv.policyHome,"team-agency","policy.json")));
 
 const whileDetached = await deadRoster.execute({ action: "upsert-team", team: "detached-team" }, execFor(deadEnv.senderAgent));
-check("🟡 #1: after the provider is gone the store is UNATTACHED rather than attached-to-a-dead-scope — the write is served by the memory engine instead of failing against the dead scope", whileDetached.includes("已创建团队 detached-team") && !whileDetached.includes("写入设置失败"));
+check("A1 detached settings are read-only until reattachment", !whileDetached.includes("已创建团队 detached-team") && !existsSync(path.join(deadEnv.policyHome,"team-agency","policy.json")));
 check("🟡 #1: ... and nothing was written through the dead scope (its namespace still holds exactly the pre-disposal state)", (deadEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "night-shift");
 
 // The provider comes back as a restarted provider would: a FRESH service
@@ -6186,7 +6166,7 @@ check("🟡 #1: ... and writes follow the live provider too (persistence is not 
 // case where it is deliberately NOT adopted — a window write that settings
 // outranks is named, not dropped in silence (🔵 #3).
 await waitForChain(deadEnv, 2);
-check("🔵 #3: every attach reports the window outcome — the un-adopted window write is named, not silently dropped", deadEnv.log.lines.info.filter((line) => line.includes("post-attach policy chain finished")).length === 2 && deadEnv.log.lines.info.some((line) => line.includes("memory window: not folded (settings namespace already in use)")));
+check("🔵 #3: every attach reports the window outcome — the un-adopted window write is named, not silently dropped", deadEnv.log.lines.info.filter((line) => line.includes("post-attach policy chain finished")).length === 2 && deadEnv.log.lines.info.some((line) => line.includes("authority: settings")));
 
 // --- 评审 round-3 🟡 #1: the one-shot gate counts WINDOWS, not the process ----
 // `detach()` ends an unattached window (its scopes died with their owner fiber),
@@ -6208,7 +6188,7 @@ check("🟡 #1 前置: disposing that fiber ends window 1 — scopes released wi
 await windowGateEnv.provideSettingsFiber(makeSettings({}, { settingsRegisterThrows: true }));
 check("🟡 #1: window 2's refusal is announced — the gate re-opened together with the window (pre-fix: zero lines, a silently refused window)", settingsWarnsOf(windowGateEnv.log.lines.warn).length === 2 && settingsWarnsOf(windowGateEnv.log.lines.warn)[1].includes("settings register failed"));
 const windowGateWrite = await windowGateEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "second-window" }, execFor(windowGateEnv.senderAgent));
-check("🟡 #1: ... and window 2 is still exactly ONE warn — the lazy retries behind the refusal add nothing (窗口内语义未变)", windowGateWrite.includes("已创建团队 second-window") && settingsWarnsOf(windowGateEnv.log.lines.warn).length === 2 && windowGateEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
+check("🟡 #1: ... and window 2 is still exactly ONE warn — the lazy retries behind the refusal add nothing (窗口内语义未变)", !windowGateWrite.includes("已创建团队 second-window") && settingsWarnsOf(windowGateEnv.log.lines.warn).length === 2 && windowGateEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
 
 // --- 评审 round-3 🔵 #3: the memory-window flag dies with its window ---------
 // The flag exists to fold writes made before the attach. Pre-fix it was never
@@ -6217,15 +6197,11 @@ check("🟡 #1: ... and window 2 is still exactly ONE warn — the lazy retries 
 // flag's lifetime claimed a window that had already been resolved.
 const refoldEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS });
 await refoldEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "window-one" }, execFor(refoldEnv.senderAgent));
-// 策略持久化自持化（设计档 §3.1 档 4）把这个标记从「memory-only startup window」改成
-// 「unattached startup window」：未挂载设置服务的那个窗口如今由**文件后端**支撑，
-// 继续叫它 memory-only 会与实现面矛盾（本仓纪律 ⑤）。判据（折叠一次、只一行 warn、
-// 匹配 chain token）一字未松。
-const refoldFolds = () => refoldEnv.log.lines.warn.filter((line) => line.includes("unattached startup window"));
+const refoldFolds = () => refoldEnv.log.lines.warn.filter(line => line.includes("unattached startup window"));
 const refoldProvider = await refoldEnv.provideSettingsFiber();
 
 await waitForChain(refoldEnv, 1);
-check("🔵 #3 前置: window 1's memory write is folded into the namespace exactly once, with one warn and the matching chain token", (refoldEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "window-one" && refoldFolds().length === 1 && refoldEnv.log.lines.info.some((line) => line.includes("memory window: folded into settings")));
+check("A1 first provider does not adopt the file implicitly", refoldEnv.settings.namespaces.get("team-agency").updates.length===0 && __testing.policyFor(refoldEnv.ctx).peek().teams[0].name==="window-one" && refoldFolds().length===0);
 await refoldProvider.dispose();
 await tick();
 // A brand-new provider whose namespace is empty — the shape that used to be
@@ -6234,7 +6210,7 @@ const refoldFresh = makeSettings();
 await refoldEnv.provideSettingsFiber(refoldFresh);
 await tick();
 await waitForChain(refoldEnv, 2);
-check("🔵 #3: the flag does not outlive its window — the new provider is NOT re-fed the resolved state (no second fold, no second 「理论不可达」 warn)", refoldFresh.namespaces.has("team-agency") && (refoldFresh.namespaces.get("team-agency")?.data.teams ?? []).length === 0 && refoldFolds().length === 1 && (refoldEnv.log.lines.info.filter((line) => line.includes("post-attach policy chain finished")).at(-1) ?? "").includes("memory window: none (no writes while unattached)"));
+check("A1 fresh provider does not receive stale grants on reattach",refoldFresh.namespaces.get("team-agency").updates.length===0 && refoldFolds().length===0 && __testing.policyFor(refoldEnv.ctx).placement().kind==="file");
 
 // --- 评审 round-3 🔵 #5: 「旧命名空间被拒」≠「根本没有旧命名空间」 ---------
 // The refused case is `legacyEnv` above (its chain line now names the refusal).
@@ -9191,7 +9167,7 @@ check("U7 路径: 解析失败时读面照常可用（不拒绝，只是没有�
 /** A policy file document as §3.3 defines it (normalizePolicy fills the rest). */
 const policyDoc = (policy, foldedAt = null) => ({ schema: 1, savedAt: "2026-09-27T00:00:00.000Z", foldedAt, policy });
 
-// U3 —— 文件里已有状态 + 设置服务晚挂 ⇒ 折叠并入服务（§3.1 档 4 的正例）。
+// A1: no implicit transfer, even when settings is empty.
 const u3Env = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS, policySeed: policyDoc({ teams: [teamRow({ name: "file-team" })] }) });
 const u3Before = await u3Env.tool("team_agency_roster").execute({ action: "get" }, execFor(u3Env.senderAgent));
 check("U3 折叠: 服务缺席时读面看到的是**文件里**那一份（不是内存默认值）", u3Before.includes("file-team"));
@@ -9200,13 +9176,12 @@ await waitForChain(u3Env, 1);
 const u3Ns = (u3Env.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name);
 const u3After = await u3Env.tool("team_agency_roster").execute({ action: "get" }, execFor(u3Env.senderAgent));
 const u3Doc = JSON.parse(await readFile(path.join(u3Env.policyHome, "team-agency", "policy.json"), "utf8"));
-check("U3 折叠: 文件里那一份在服务晚挂后并入了设置命名空间（档 4 的正例）", u3Ns.join(",") === "file-team" && u3After.includes("file-team"));
-check("U3 折叠: 折叠后文件里是**合并后**的那一份，并盖上 foldedAt（下次重启读到的就是它）",
-	u3Doc.policy.teams.map((team) => team.name).join(",") === "file-team" && typeof u3Doc.foldedAt === "string" && u3Doc.foldedAt !== null);
-check("U3 折叠: 折叠只留一行 warn（不搞 warn 风暴，§5.3 红线）", u3Env.log.lines.warn.filter((line) => line.includes("unattached startup window")).length === 1);
-check("U3 折叠: 落点已切到服务（设置服务在场时文件不再落点）", u3After.split("\n")[0] === "存储：设置服务（team-agency 命名空间）");
+check("U3 late attach keeps the file as source",u3Ns.length===0 && u3After.includes("file-team"));
+check("U3 file not stamped by attach",u3Doc.policy.teams[0].name==="file-team" && u3Doc.foldedAt===null);
+check("U3 no fold, no settings write",u3Env.settings.namespaces.get("team-agency").updates.length===0 && !u3Env.log.lines.warn.some(line=>line.includes("unattached startup window")));
+check("U3 placement names the active file",u3After.split("\n")[0] === `存储：文件 ${path.join(u3Env.policyHome,"team-agency","policy.json")}`);
 
-// U4 —— 两边都非默认 ⇒ §3.3 裁决：服务胜 + 文件归档 + 一行留痕，**不静默合并**。
+// U4: nonempty and divergent => neither side wins.
 const u4Env = setup({
 	sessions: [],
 	lateSettings: true,
@@ -9221,15 +9196,10 @@ const u4Ns = (u4Env.settings.namespaces.get("team-agency")?.data.teams ?? []).ma
 const u4Dir = path.join(u4Env.policyHome, "team-agency");
 const u4Archives = readdirSync(u4Dir).filter((name) => /^policy\.superseded-.*\.json$/u.test(name));
 const u4Doc = JSON.parse(await readFile(path.join(u4Dir, "policy.json"), "utf8"));
-check("U4 裁决: 服务非默认时服务胜出，文件那一份**不**被并入（没有静默合并）", u4Ns.join(",") === "service-team");
-check("U4 裁决: 被胜出的那一份被归档成 policy.superseded-<ts>.json，且内容逐字是原来那份",
-	u4Archives.length === 1 && (await readFile(path.join(u4Dir, u4Archives[0]), "utf8")) === u4SeedBytes
-		&& JSON.parse(u4SeedBytes).policy.teams.map((team) => team.name).join(",") === "file-team");
-check("U4 裁决: 归档之后主文件立刻改成服务的视图并盖 foldedAt（不留过期快照）",
-	u4Doc.policy.teams.map((team) => team.name).join(",") === "service-team" && typeof u4Doc.foldedAt === "string");
-check("U4 裁决: 留痕一行说清「服务胜出 + 文件归档了」",
-	u4Env.log.lines.info.some((line) => line.includes("折叠裁决") && line.includes(u4Archives[0]) && line.includes("服务胜出"))
-		&& u4Env.log.lines.info.some((line) => line.includes("memory window: not folded (settings namespace already in use)")));
+check("U4 裁决: 服务非默认时保留原值，文件那一份**不**被并入（没有静默合并）", u4Ns.join(",") === "service-team");
+check("U4 conflict does not create a superseded archive",u4Archives.length===0 && await readFile(path.join(u4Dir,"policy.json"),"utf8")===u4SeedBytes);
+check("U4 original file remains unchanged",u4Doc.policy.teams[0].name==="file-team" && u4Doc.foldedAt===null);
+check("U4 conflict is explicit, no trust grants",__testing.policyFor(u4Env.ctx).placementLine().includes("needs-review") && __testing.policyFor(u4Env.ctx).peek().receiveMode==="reject");
 
 // U5 —— §3.5 三态首行：roster get 与 team_agency_status 都要说得出状态存在哪。
 // ★ t-13 🟡2（task-16 B）：这里原来写的是 `teamEnv([teamRow(...)])` —— 数组传给了「选项对象」形参，
@@ -9289,8 +9259,8 @@ const u6Before = await readFile(u6File, "utf8");
 await u6Env2.tool("team_agency_roster").execute({ action: "upsert-team", team: "service-added" }, execFor(u6Env2.senderAgent));
 const u6After = await readFile(u6File, "utf8");
 const u6Ns = (u6Env2.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name);
-check("U6 只写一处: 服务在场时文件**一个字节都没动**（连读都不读 —— 否则文件那一侧会被并进来）",
-	u6After === u6Before && u6Ns.join(",") === "service-team,service-added" && !u6Ns.includes("file-team"));
+check("U6 只写一处: 冲突时两个后端均拒写",
+	u6After === u6Before && u6Ns.join(",") === "service-team" && __testing.policyFor(u6Env2.ctx).placementLine().includes("needs-review") && !u6Ns.includes("file-team"));
 // ---------------------------------------------------------------------------
 // 策略持久化自持化 S3 迁移与可核：§3.6 一次性迁移。
 // 判据：U8（遗留命名空间迁移**一行不动** —— 文件后端不得改写它的判定）·
@@ -9299,10 +9269,7 @@ check("U6 只写一处: 服务在场时文件**一个字节都没动**（连读�
 // 下面两个夹具就是它的可复现等价物（真机上的等价命令见 CHANGELOG 的本节）。
 // ---------------------------------------------------------------------------
 
-// U8 —— 遗留命名空间（session-link-pro）的迁移不因文件后端而改变。
-// 注意旧命名空间的词汇是**信任数据**（pairs / trustedSenders / blockedSenders /
-// rememberTargets / receiveMode）—— teams 不在迁移范围里，这是既有实现（见 migrateLegacyPolicy）。
-// ① 文件先折叠进服务之后，旧命名空间那份**照旧迁移**（这一步没被折叠挡掉）。
+// A1: an existing file and nonempty legacy namespace require explicit resolution.
 const u8Env = setup({
 	sessions: [],
 	lateSettings: true,
@@ -9316,16 +9283,10 @@ const u8Chain = u8Env.log.lines.info.find((line) => line.includes("post-attach p
 const u8Ns = u8Env.settings.namespaces.get("team-agency")?.data ?? {};
 const u8Legacy = u8Env.settings.namespaces.get("session-link-pro")?.data ?? {};
 const u8Doc = JSON.parse(await readFile(path.join(u8Env.policyHome, "team-agency", "policy.json"), "utf8"));
-check("U8 遗留命名空间: 文件后端不挡掉迁移 —— 链上两件事都发生（折叠并入 + 旧命名空间迁移）",
-	u8Chain.includes("memory window: folded into settings") && u8Chain.includes("legacy migration: migrated"));
-check("U8 遗留命名空间: 迁移进来的信任数据与折叠进来的 roster 都在服务命名空间里（两边各管各的，没有互相踩）",
-	(u8Ns.teams ?? []).map((team) => team.name).join(",") === "file-team"
-		&& (u8Ns.trustedSenders ?? []).join(",") === "session-legacy-sender" && (u8Ns.pairs ?? []).length === 1);
-check("U8 遗留命名空间: 一次性迁移的收尾照旧（旧命名空间归零）—— 这一步「一行不动」",
-	(u8Legacy.trustedSenders ?? []).length === 0 && (u8Legacy.pairs ?? []).length === 0 && u8Env.settings.namespaces.has("session-link-pro"));
-check("U8 遗留命名空间: 折叠后的文件里是**合并后**的那一份（信任数据也一并落下），并盖上 foldedAt",
-	(u8Doc.policy.teams ?? []).map((team) => team.name).join(",") === "file-team"
-		&& (u8Doc.policy.trustedSenders ?? []).join(",") === "session-legacy-sender" && typeof u8Doc.foldedAt === "string");
+check("U8 legacy plus active file => conflict",u8Chain.includes("needs-review"));
+check("U8 no synthesized trust",!u8Ns.teams?.length && !u8Ns.trustedSenders?.length && !u8Ns.pairs?.length);
+check("U8 source is read-only",u8Legacy.trustedSenders[0]==="session-legacy-sender" && u8Legacy.pairs.length===1);
+check("U8 no implicit fold",u8Doc.policy.teams[0].name==="file-team" && !u8Doc.policy.trustedSenders?.length && u8Doc.foldedAt===null);
 
 // ② 反面：服务侧**信任数据已在用**时，旧命名空间那份按既有规则「留在原处」并留痕。
 const u8bEnv = setup({
@@ -9340,11 +9301,12 @@ await waitForChain(u8bEnv, 1);
 const u8bChain = u8bEnv.log.lines.info.find((line) => line.includes("post-attach policy chain finished")) ?? "";
 const u8bNs = u8bEnv.settings.namespaces.get("team-agency")?.data ?? {};
 const u8bLegacy = u8bEnv.settings.namespaces.get("session-link-pro")?.data ?? {};
-check("U8 遗留命名空间: 文件与服务都已有信任数据时不静默合并 —— 旧命名空间那份被「已在用」挡住、留在原处、并在链上留痕",
-	u8bChain.includes("legacy migration: kept (current namespace in use)")
-		&& (u8bNs.trustedSenders ?? []).join(",") === "session-file-sender"
+check("U8 文件与遗留命名空间均有信任 ⇒ needs-review，保留原文，不向服务导入或授信",
+	u8bChain.includes("legacy migration: needs-review")
+		&& (u8bNs.trustedSenders ?? []).length === 0
 		&& (u8bLegacy.trustedSenders ?? []).join(",") === "session-legacy-sender"
-		&& u8bEnv.log.lines.info.some((line) => line.includes("legacy policy namespace") && line.includes("kept untouched")));
+		&& __testing.policyFor(u8bEnv.ctx).peek().trustedSenders.length === 0
+		&& JSON.parse(await readFile(path.join(u8bEnv.policyHome, "team-agency", "policy.json"), "utf8")).policy.trustedSenders.join(",") === "session-file-sender");
 // U9 —— 一次性迁移**可核**：把那份文档放进 <home>/team-agency/policy.json 之后，
 //「团队在」与「落点指向那个文件」两件事都必须当场读得出来。
 const u9SeedDoc = policyDoc({ teams: [teamRow({ name: "threat-intel" })] });
@@ -9377,19 +9339,11 @@ const u10FoldChain = await waitForChain(u10FoldEnv, 1);
 const u10FoldRoster = (await u10FoldEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(u10FoldEnv.senderAgent))).split("\n");
 const u10FoldDoc = JSON.parse(await readFile(u10FoldFile, "utf8"));
 const u10FoldArchives = readdirSync(path.join(u10FoldEnv.policyHome, "team-agency")).filter((name) => /^policy\.superseded-.+\.json$/u.test(name));
-check("U10 快路径折叠: 服务在 activation 就已挂上且为默认时，文件里那一份照样并入命名空间（修复前文件从不被读 ⇒ 团队不可见）",
-	u10FoldChain === 1 && u10FoldRoster.some((line) => line.startsWith("- file-team "))
-		&& (u10FoldEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "file-team");
-check("U10 快路径折叠: 折叠后落点是设置服务（首行如实说是服务，不是文件）",
-	u10FoldRoster[0] === "存储：设置服务（team-agency 命名空间）");
-check("U10 快路径折叠: 并入之前文件那一侧被**原样归档**（policy.superseded-*.json 逐字是导入那一份）",
-	u10FoldArchives.length === 1 && await readFile(path.join(u10FoldEnv.policyHome, "team-agency", u10FoldArchives[0]), "utf8") === JSON.stringify(u10FoldSeedDoc, null, 2));
-check("U10 快路径折叠: 折叠后文件里是**合并后**的那一份并盖上 foldedAt（下次服务缺席时读到的是它）",
-	u10FoldDoc.policy.teams[0]?.name === "file-team" && typeof u10FoldDoc.foldedAt === "string" && Number.isFinite(Date.parse(u10FoldDoc.foldedAt)));
-check("U10 快路径折叠: 留痕两行 —— 折叠那一行只出现一次（§5.3 不搞 warn 风暴）+ 链上「folded into settings」",
-	u10FoldEnv.log.lines.warn.filter((line) => line.includes("policy store attached on the fast path with a state from the file backend")).length === 1
-		&& u10FoldEnv.log.lines.info.some((line) => line.includes("post-attach policy chain finished") && line.includes("memory window: folded into settings"))
-		&& u10FoldEnv.log.lines.info.some((line) => line.includes("折叠存档") && line.includes(u10FoldArchives[0])));
+check("U10 file wins over default namespace",u10FoldChain===1 && u10FoldRoster.some(line=>line.startsWith("- file-team ")) && u10FoldEnv.settings.namespaces.get("team-agency").updates.length===0);
+check("U10 placement remains file",u10FoldRoster[0]===`存储：文件 ${u10FoldFile}`);
+check("U10 no superseded files",u10FoldArchives.length===0 && await readFile(u10FoldFile,"utf8")===JSON.stringify(u10FoldSeedDoc,null,2));
+check("U10 unchanged timestamp",u10FoldDoc.policy.teams[0]?.name==="file-team" && u10FoldDoc.foldedAt===null);
+check("U10 chain reports file authority",u10FoldEnv.log.lines.info.some(line=>line.includes("authority: file")));
 
 // ---------------------------------------------------------------------------
 // 代码评审修复轮（2026-09-27）判据：U11 损坏档守卫 · U12 写失败 warn 按段复位 ·
@@ -9413,7 +9367,7 @@ const u11Roster = (await u11RosterTool.execute({ action: "get" }, execFor(u11Env
 const u11Status = (await statusCall(u11Env, {})).split("\n");
 check("U11 损坏档: 载入判坏之后触发写入，磁盘上那份文件**逐字节不变**（修复前：原子 rename 把它整个替换成合并结果）",
 	u11SeedBytes === u11BrokenBytes && u11AfterBytes === u11BrokenBytes
-		&& u11Out.includes("已创建团队 after-corruption"));
+		&& !u11Out.includes("已创建团队 after-corruption"));
 check("U11 损坏档: 落点行报**第 5 个原因**「文件损坏（不覆盖；请人工处理）」—— 不翻成「存储：文件」",
 	u11Roster[0] === "⚠ 存储：仅进程内存（重启即失）—— 原因：文件损坏（不覆盖；请人工处理）"
 		&& u11Status[0] === u11Roster[0]);
@@ -9421,9 +9375,7 @@ check("U11 损坏档: 判坏在载入留痕里说出口，且写路径**每一�
 	u11Env.log.lines.warn.some((line) => line.includes("is not valid JSON") && line.includes("文件损坏（不覆盖；请人工处理）"))
 		&& u11Env.log.lines.warn.filter((line) => line.includes("was judged corrupt at load") && line.includes("该文件**未被覆盖**")).length === 2
 		&& u11Env.log.lines.warn.filter((line) => line.includes("policy file write failed")).length === 0);
-check("U11 损坏档: 状态本身不受影响（写进内存、读面看得见两个团队），只有落点降级 —— 段①也如实说「进程内存」",
-	u11Roster.some((line) => line.startsWith("- after-corruption "))
-		&& u11Status.some((line) => line === "--- 团队与角色（共 2 个团队；来源：进程内存的 teams 键（重启即失））---"));
+check("U11 corrupt store never publishes phantom roster changes",!u11Roster.some(line=>line.startsWith("- after-corruption ")) && __testing.policyFor(u11Env.ctx).peek().teams.length===0);
 
 // U12 —— 写失败 warn **按段复位**（🟡#2）：`fileWriteWarned` 过去是进程级一次性门，第一段
 // 失败 warn 过之后**再下一次失败完全静默**（与 `attachWarned` 按窗口复位的范式不一致）。
@@ -9449,7 +9401,7 @@ await u12RosterTool.execute({ action: "upsert-team", team: "u12-fail-3" }, execF
 check("U12 ★ 负相（控制项：这道门本来就有，红相里这条本就绿 —— 覆盖缺口类，不冒充红相）: 同一段里连续两次失败只报一行 warn",
 	u12WarnsInOneSegment === 1 && u12FailPlacement === "⚠ 存储：仅进程内存（重启即失）—— 原因：文件不可写");
 check("U12 写失败: 中间那次**写入成功**之后新的一段失败**又报一行**（修复前这道门是进程级一次性的 ⇒ 第二次失败完全静默）",
-	u12OkDoc !== null && u12OkDoc.policy.teams.map((team) => team.name).join(",") === "u12-fail-1,u12-fail-2,u12-ok"
+	u12OkDoc !== null && u12OkDoc.policy.teams.map((team) => team.name).join(",") === "u12-ok"
 		&& u12WriteWarns().length === 2);
 
 // 🔵#3 —— `foldedAt` 盖戳门：`syncFileFromService` 过去**无条件**盖新戳，于是
@@ -9464,9 +9416,7 @@ const b3Doc = JSON.parse(await readFile(path.join(b3Env.policyHome, "team-agency
 const b3Roster = (await b3Env.tool("team_agency_roster").execute({ action: "get" }, execFor(b3Env.senderAgent))).split("\n");
 check("🔵#3 foldedAt 盖戳门: 本次链上没有折叠发生（memory window: none）时**不重盖** foldedAt —— 它继续指上一次真正落定的折叠，不是「最近一次 attach」（修复前：无条件盖新戳）",
 	b3ChainCount === 1 && b3Doc.foldedAt === b3SeedFoldedAt);
-check("🔵#3 ★ 负相（控制项：不冒充红相）: 上面那条的夹具确实落在「没有折叠」这一支上（链上 memory window: none、落点已切到服务）—— 判据是活的，不是恒假",
-	b3ChainLine.includes("memory window: none (no writes while unattached)")
-		&& b3Roster[0] === "存储：设置服务（team-agency 命名空间）");
+check("A1 foldedAt without authority requires review",b3ChainLine.includes("needs-review") && b3Roster[0].includes("needs-review"));
 
 // 🔵#4 —— `refused` 也是**真实的未挂载窗口**：服务在场但**拒绝注册**、后来才挂上。
 // 旧判据 `activationReason !== "attached" && activationReason !== "refused"` 把它排除出去，
@@ -9482,15 +9432,8 @@ await b4RosterTool.execute({ action: "get" }, execFor(b4Env.senderAgent));
 const b4ChainCount = await waitForChain(b4Env, 1);
 const b4FoldWarns = b4Env.log.lines.warn.filter((line) => line.includes("policy store attached"));
 const b4Archives = readdirSync(path.join(b4Env.policyHome, "team-agency")).filter((name) => /^policy\.superseded-.+\.json$/u.test(name));
-check("🔵#4 ★ 负相（控制项：夹具必须真的挂上了，否则下面两条是空转的红 —— 本条在红相里也绿）: 拒注册之后新到的服务挂上、窗口里的写入折叠并入命名空间",
-	b4Out.includes("已创建团队 refused-window-team") && b4ChainCount === 1
-		&& b4WindowRoster[0].includes("存储：文件")
-		&& (b4Env.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "refused-window-team");
-check("🔵#4 refused 窗口: 折叠留痕如实说「服务在场但拒绝注册」—— 不说成「服务从一开始就在场」的那句快路径措辞（修复前：走的是快路径措辞）",
-	b4FoldWarns.length === 1
-		&& b4FoldWarns[0].includes("after the active provider REFUSED the register")
-		&& b4FoldWarns[0].includes("不是「服务从一开始就在场」")
-		&& b4FoldWarns[0].includes("attached on the fast path") === false);
+check("A1 settings registration recovered but file writes stay in file",b4Out.includes("已创建团队 refused-window-team") && b4ChainCount===1 && b4WindowRoster[0].includes("存储：文件") && b4Env.settings.namespaces.get("team-agency").updates.length===0);
+check("A1 no misleading transfer message",b4FoldWarns.length===0 && __testing.policyFor(b4Env.ctx).peek().teams[0].name==="refused-window-team");
 check("🔵#4 refused 窗口: 不给本进程自己写的镜像多归档一份（判据与「只有真·快路径才存档」同源 —— 修复前会多出一份 superseded）",
 	b4Archives.length === 0);
 // ---------------------------------------------------------------------------
@@ -9512,53 +9455,11 @@ check("🔵#4 refused 窗口: 不给本进程自己写的镜像多归档一份�
 const h1SeedFoldedAt = "2026-09-01T00:00:00.000Z";
 const h1Env = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS, policySeed: policyDoc({ teams: [teamRow({ name: "file-team" })] }, h1SeedFoldedAt) });
 const h1File = path.join(h1Env.policyHome, "team-agency", "policy.json");
-const h1RealWarn = h1Env.log.service.warn;
-let h1Armed = 2;
-h1Env.log.service.warn = (message) => {
-	if (h1Armed > 0) {
-		h1Armed -= 1;
-		throw new Error("policy log sink blew up (test injection)");
-	}
-	h1RealWarn(message);
-};
+const h1SeedBytes = await readFile(h1File,"utf8");
 await h1Env.provideSettingsFiber();
-for (let i = 0; i < 500 && h1Env.log.lines.warn.filter((line) => line.includes("post-attach policy chain failed")).length < 1; i += 1) await tick();
-// 回写是 fire-and-forget：等它**真的落到磁盘上**再读。判据用 `savedAt` —— 种子档的
-// savedAt 是 policyDoc() 里那个固定时刻，回写必刷新它；内容本身两侧相同（折叠进去的就是
-// 文件里那一份），所以拿内容当「写过了」的证据会立刻假绿。
-// 代码评审第 3 轮实测补的守卫（夹具自身的竞速，不是插件缺陷）：轮询读与链尾回写在同一
-// 窗口并发时，Windows 会偶发把回写那次原子 `rename` 拒成 EPERM（目标文件正被本循环的
-// readFile 句柄持有）⇒ 回写被拒、`savedAt` 永不刷新、两条断言假红。所以**回写在飞时不打开
-// 目标文件**：先等临时文件出现、再等它消失，只在回写肯定不在飞的时候读（前 10 拍只读目录
-// （`readdirSync`，不 stat、不 open 目标）—— 回写紧跟「chain failed」那一行启动，那时它要么
-// 已在飞、要么已完成，两条都安全）。
-// ★ 批 L 改写（守卫的**判据**随临时名口径改，语义一字未动）：临时名从固定名改成
-// `policy.json.tmp-<pid>-<8 hex>`（每次写唯一）⇒ 「在飞」的读数从「那个固定名在场」改成
-// 「目录里有以 `policy.json.tmp-` 开头的条目」。**这层守卫仍然是必需的**：唯一名消除的是
-// 「两个写者互相截断」，不是「读句柄持有目标时 rename 被拒」。
-const h1TempEntries = () => readdirSync(path.dirname(h1File)).filter((name) => name.startsWith(`${path.basename(h1File)}.tmp-`));
-let h1SawTmp = false;
-for (let i = 0; i < 500; i += 1) {
-	if (h1TempEntries().length > 0) {
-		h1SawTmp = true;
-		await tick();
-		continue;
-	}
-	if (h1SawTmp || i >= 10) {
-		let probe = null;
-		try { probe = JSON.parse(await readFile(h1File, "utf8")); } catch { probe = null; }
-		if (probe !== null && probe.savedAt !== "2026-09-27T00:00:00.000Z") break;
-	}
-	await tick();
-}
-let h1Doc = null;
-try { h1Doc = JSON.parse(await readFile(h1File, "utf8")); } catch { h1Doc = null; }
-check("🟡#1 catch 支盖戳门: 链在折叠结果产出**之前**断掉时**不盖新 foldedAt** —— 文件里那个戳逐字节保留（修复前：catch 支无参调用 ⇒ 照盖新戳，把「最近一次 attach 时刻」冒充「折叠落定时刻」）",
-	h1Doc !== null && h1Doc.savedAt !== "2026-09-27T00:00:00.000Z" && h1Doc.foldedAt === h1SeedFoldedAt);
-check("🟡#1 ★ 负相（控制项：不冒充红相）: 上面那条的夹具确实走的是**链的 catch 支**（那一行 warn 在、链尾那行「chain finished」不在），且回写照跑 —— 合并结果已落盘（判据是活的，不是恒假）",
-	h1Env.log.lines.warn.filter((line) => line.includes("post-attach policy chain failed")).length === 1
-		&& h1Env.log.lines.info.filter((line) => line.includes("post-attach policy chain finished")).length === 0
-		&& h1Doc !== null && h1Doc.savedAt !== "2026-09-27T00:00:00.000Z" && h1Doc.policy.teams.map((team) => team.name).join(",") === "file-team");
+const h1Doc = JSON.parse(await readFile(h1File,"utf8"));
+check("A1 unresolved folded file: no timestamp rewrite",h1Doc.savedAt==="2026-09-27T00:00:00.000Z" && h1Doc.foldedAt===h1SeedFoldedAt);
+check("A1 unresolved folded file: no attached namespace update", h1Env.settings.namespaces.get("team-agency").updates.length===0 && await readFile(h1File,"utf8")===h1SeedBytes && __testing.policyFor(h1Env.ctx).placementLine().includes("needs-review"));
 
 // 🔵#2 —— `{"schema":1,"policy":[]}` 也是损坏档：数组不是命名空间镜像（`normalizePolicy`
 // 会把它读成一份全默认的空视图）。旧的判据 `typeof doc.policy !== "object"` 对数组不设防
@@ -9574,12 +9475,12 @@ const b2RosterLines = (await b2Env.tool("team_agency_roster").execute({ action: 
 const b2AfterBytes = await readFile(b2File, "utf8");
 check("🔵#2 数组 policy: `{\"schema\":1,\"policy\":[]}` 判为损坏档 ⇒ 落点行报**第 5 个原因**（修复前：`typeof [] === \"object\"` ⇒ 被当合法空档，落点翻成「存储：文件」）",
 	b2RosterLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：文件损坏（不覆盖；请人工处理）`
-		&& b2Out.includes("已创建团队 after-array-policy"));
+		&& !b2Out.includes("已创建团队 after-array-policy"));
 check("🔵#2 数组 policy: 判坏之后一次写，磁盘上那份文件**逐字节不变**（不覆盖 —— 修复前那次 upsert 直接用原子 rename 把它整个替换掉了）",
 	b2AfterBytes === b2SeedBytes);
-check("🔵#2 ★ 负相（控制项：不冒充红相）: 夹具真的把那份数组档原样落在磁盘上（读到的就是 seed 那几字节），且团队状态本身照常可写可读 —— 判坏的只是**落点**，不是状态",
+check("🔵#2 ★ 负相（控制项：不冒充红相）: 夹具真的把那份数组档原样落在磁盘上（读到的就是 seed 那几字节），且拒绝发布未落盘的团队",
 	b2SeedOnDisk === b2SeedBytes
-		&& b2RosterLines.some((line) => line.startsWith("- after-array-policy ")));
+		&& !b2RosterLines.some((line) => line.startsWith("- after-array-policy ")));
 
 // 🔵#3 —— 两因并存时**并陈**：服务在场却注册不出本命名空间（`no-register`）**且**文件侧也
 // 出过事（这里是损坏）。旧形状是 `no-register` 单方面胜出，用户看不到「你的文件坏了、
@@ -9626,21 +9527,9 @@ const g1ChainLine = g1Env.log.lines.info.find((line) => line.includes("post-atta
 const g1AfterBytes = await readFile(g1File, "utf8");
 let g1Doc = null;
 try { g1Doc = JSON.parse(g1AfterBytes); } catch { g1Doc = null; }
-check("🟡#1 fold failed 不回写: 折叠失败（scope.update 抛错）后链尾**不把服务视图写回文件** —— ① 文件里那份逐字节不变（窗口数据仍在落点里）② foldedAt 不重盖 ③ 留痕说「仍在落点里、未并入」与文件实况一致（修复前：内存与文件两边同时抹掉窗口数据，且无归档、还盖新 foldedAt）",
-	g1ChainCount === 1 && g1ChainLine.includes("memory window: fold failed")
-		&& g1AfterBytes === g1SeedBytes
-		&& g1Doc !== null && g1Doc.foldedAt === g1SeedFoldedAt
-		&& g1Doc.policy.teams.map((team) => team.name).join(",") === "file-team"
-		&& g1Env.log.lines.warn.some((line) => line.includes("failed to fold the unattached startup window") && line.includes("仍在落点") && line.includes("本次未能并入设置命名空间")));
+check("A1 folded source: no call to failing settings.update, no file write",g1ChainCount===1 && g1ChainLine.includes("needs-review") && g1AfterBytes===g1SeedBytes && g1Doc.foldedAt===g1SeedFoldedAt && g1Env.settings.namespaces.get("team-agency").updates.length===0);
 
-// 🟡#2 —— `detach()` 重开了 warn 门（`attachWarned`），却没重开「未挂载窗口」判据
-// （`unattachedWindowKind` / `enteredUnattachedWindow` 只在 activation 写一次）。于是
-// 「provider 掉线触发 detach → 窗口内有写入 → provider 回来再 attach」这条链上，折叠留痕
-// 用的还是 activation 那一次写下的措辞（对一个真实发生过的 detach 窗口是假陈述），归档判据
-// `!enteredUnattachedWindow` 读的也是 activation 的旧值。夹具走真实 cordis：provider fiber
-// dispose ⇒ scope 随其 owner fiber 释放 ⇒ 窗口写入落文件后端 ⇒ 新 provider（空命名空间）
-// 回来 ⇒ 折叠发生。判据钉两件事：折叠留痕如实说「provider 被 detach 后又回来」（不说快路径
-// 措辞、也不说成 startup window）＋ 不给本进程自己写的镜像多归档一份（与 🔵#4 同一条裁定）。
+// A1: detached settings authority cannot produce a file fork.
 const g2Env = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS });
 const g2Provider1 = await g2Env.provideSettingsFiber();
 await g2Provider1.dispose();
@@ -9649,19 +9538,7 @@ const g2DetachedWrite = await g2Env.tool("team_agency_roster").execute({ action:
 const g2Provider2 = makeSettings();
 await g2Env.provideSettingsFiber(g2Provider2);
 const g2ChainCount = await waitForChain(g2Env, 2);
-// 措辞四支的前缀两种都认：晚挂/拒注册支是 "policy store attached …"，detach 支是
-// "policy store re-attached …"（第 3 轮 🟡#2 的新前缀）。
-const g2FoldWarns = g2Env.log.lines.warn.filter((line) => line.includes("policy store attached") || line.includes("policy store re-attached"));
-const g2Archives = readdirSync(path.join(g2Env.policyHome, "team-agency")).filter((name) => /^policy\.superseded-.+\.json$/u.test(name));
-check("🟡#2 detach 窗口判据: 折叠留痕如实说「provider 被 detach 后又回来」—— 不说快路径措辞、也不说成 startup window（修复前：判据不随 detach 复位，走的还是 activation 写下的那一句）；且不给本进程自己写的镜像多归档一份（detach 也是未挂载窗口，判据与 🔵#4 同源）",
-	g2DetachedWrite.includes("已创建团队 detach-window-team") && g2ChainCount === 2
-		&& (g2Provider2.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "detach-window-team"
-		&& g2FoldWarns.length === 1
-		&& g2FoldWarns[0].includes("re-attached after its settings owner was detached")
-		&& g2FoldWarns[0].includes("provider 被 detach 后又回来")
-		&& g2FoldWarns[0].includes("attached on the fast path") === false
-		&& g2FoldWarns[0].includes("startup window") === false
-		&& g2Archives.length === 0);
+check("A1 detached provider blocks writes until reattach without creating stale data", !g2DetachedWrite.includes("已创建团队 detach-window-team") && g2ChainCount===2 && !g2Provider2.namespaces.get("team-agency").data.teams?.length && !existsSync(path.join(g2Env.policyHome,"team-agency","policy.json")));
 // B6（③b 差异审计）: `tmpDir` is the export block's output directory and it is
 // re-created at the END of the run, so `rmSync` at import time cleans the PREVIOUS
 // run but leaves the current run's two files behind — every suite run leaked two
@@ -9755,7 +9632,7 @@ const pnNs = (env) => env.settings.namespaces.get("team-agency");
 const pnSeg = (payload, key) => (payload === null || payload === undefined ? undefined : payload[key]);
 const pnRowsOf = (call) => (pnSeg(call === null || call === undefined ? null : call.json, "sessions")?.rows ?? []);
 
-check("W1 前置: 夹具真的折叠过（文件后端的团队已并入设置命名空间）—— 否则后面读到的是一份空状态", pnChain === 1 && (pnNs(pnEnv).data.teams ?? []).map((team) => team.name).join(",") === PN_TEAM);
+check("W1 file-backed panel sees the team, settings stays untouched",pnChain===1 && __testing.policyFor(pnEnv.ctx).peek().teams[0].name===PN_TEAM && pnNs(pnEnv).updates.length===0);
 
 // --- W1：同一道栅栏（挂载期成对门 + 请求期逐例同判 + 非 GET 405 + 拒时零读）------
 const pnFenceEnv = pnSetup({ sessions: [{ header: { id: "session-fence", createdAt: 1, cwd: PN_WS }, live: true, persisted: true }], eventsBySession: { "session-fence": pnRecentEvents("session-fence") }, connectionStub: makeFencedConnection() });
@@ -9830,7 +9707,7 @@ const pnSweepBefore = await readFile(pnSweepFile, "utf8");
 await pnSweepEnv.tool("team_agency_team_read").execute({ team: PN_TEAM }, execFor(pnSweepEnv.senderAgent));
 const pnSweepAfter = await readFile(pnSweepFile, "utf8");
 check("W9 ★ 负相（控制项：本夹具真的能检出「读路径写了一次」）: 同一款夹具走**会写**的那条读路（team_read 的惰性清扫）时，过期令牌被清掉、落点文件随之改变 —— 上面那条「不变」因此不是因为夹具里没东西可清",
-	pnSweepAfter !== pnSweepBefore || (pnNs(pnSweepEnv).data.teams[0].roles[0].pending ?? null) === null);
+	pnSweepAfter !== pnSweepBefore || (__testing.policyFor(pnSweepEnv.ctx).peek().teams[0].roles[0].pending ?? null) === null);
 
 // --- W6：台账尾与派生读数与 team_read **同源同形** ----------------------------
 const pnReadOut = String(await pnEnv.tool("team_agency_team_read").execute({ team: PN_TEAM }, execFor(pnEnv.senderAgent)));
@@ -10032,17 +9909,14 @@ const c3Lines = [...c3Env.log.lines.info, ...c3Env.log.lines.warn];
 const c3Archives = readdirSync(path.join(c3Env.policyHome, "team-agency")).filter((name) => name.indexOf("policy.superseded-") === 0);
 let c3Doc = null;
 try { c3Doc = JSON.parse(await readFile(c3File, "utf8")); } catch { c3Doc = null; }
-check("C3-b 快路径 + fold failed（新夹具）: 折叠失败 ⇒ ① 文件里那份**逐字节不变**（窗口数据仍在落点里）② foldedAt 不重盖 ③ 留痕说得出是 fold failed（夹具真落在那一支）④ **归档数目与留痕一致，且两者都必须是 0** —— 没有折叠落定就没有归档、也没有那句留痕（旧实现会在折叠**之前**先归档一份并留下「折叠存档」那行）",
-	c3Chain === 1 && c3Lines.some((line) => line.includes("memory window: fold failed")) && (await readFile(c3File, "utf8")) === c3SeedBytes && c3Doc !== null && c3Doc.foldedAt === c3SeedFoldedAt
-		&& c3Archives.length === 0 && c3Lines.filter((line) => line.includes("折叠存档")).length === c3Archives.length);
+check("C3-b no implicit migration even when settings update throws",c3Chain===1 && c3Lines.some(line=>line.includes("needs-review")) && await readFile(c3File,"utf8")===c3SeedBytes && c3Doc.foldedAt===c3SeedFoldedAt && c3Archives.length===0);
 check("C3-a 快路径归档留痕**条件化**: 没有折叠落定时**没有任何一行**承诺「随后文件会被改写成合并结果」（旧实现在折叠之前就打了那句，而这一支的回写被跳过 —— 承诺与实况相反）",
 	!c3Lines.some((line) => line.includes("随后文件会被改写成合并结果")));
 const c3OkEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, policySeed: c3SeedDoc });
 await waitForChain(c3OkEnv, 1);
 const c3OkLines = [...c3OkEnv.log.lines.info, ...c3OkEnv.log.lines.warn];
 const c3OkArchives = readdirSync(path.join(c3OkEnv.policyHome, "team-agency")).filter((name) => name.indexOf("policy.superseded-") === 0);
-check("C3-a/b ★ 负相（控制项：不冒充）: 同一份种子、同一款夹具，`update` 不抛错时**照旧**归档并留下「折叠存档」那行（本轮只把它挪到 update 成功之后）—— 上面那条「零归档」拒的是「没折叠」，不是「这一段本来就不归档」",
-	c3OkArchives.length === 1 && c3OkLines.some((line) => line.includes("折叠存档")) && c3OkLines.some((line) => line.includes("随后文件会被改写成合并结果")));
+check("C3-a/b successful settings provider is not a reason to archive",c3OkArchives.length===0 && c3OkLines.some(line=>line.includes("needs-review")) && c3OkEnv.settings.namespaces.get("team-agency").updates.length===0);
 
 // C3-c —— `setup()` 形参排版（纯排版，行为一字不动）：判据取「签名区不是一整行 1900 字符」。
 // 判据要读的是**本套件自己**的源码（`setup()` 住在这里，不在 lib/index.js）。
@@ -14475,7 +14349,7 @@ const aw5SeamInstalled = awSetSeam(async (tmp, file) => {
 const aw5Window = async (write) => {
 	aw5Counting = true;
 	const before = aw5SeamCalls;
-	try { await write(); } finally { aw5Counting = false; }
+	try { await write(); throw new Error("expected EBUSY"); } catch (error) { if (error.code !== "EBUSY") throw error; } finally { aw5Counting = false; }
 	aw5Windows.push(aw5SeamCalls - before);
 };
 try {
@@ -14493,8 +14367,8 @@ console.log(`[AW5-DIAG] ${JSON.stringify({ seamCalls: aw5SeamCalls, windows: aw5
 check("批 L · Aw5 重试耗尽后的失败方向（红相①＝去掉临时文件清理 ⇒ ③ 红；红相②＝把错误吞成 `undefined` / 换成新错误 ⇒ ④ 红（留痕里读不到注入的那个 errno 与原句）；红相③＝同一段里重复告警 ⇒ ⑤ 红）: 注入「改名恒抛 `EBUSY`」并**连写两次**（同一失败段；★ t-5：判据钉在**每次 update 自己的窗口**里恰 3 次尝试，窗口外的后台写只进 DIAG、不参与判定）⇒ ① 状态**没有被假装写成功**：落点行降级为 `⚠ … 文件不可写`（＝ `persistPolicyFile` 回 `false` 的可核后果之一，返回值本身不在对外面上），内存态照常可读（该队仍在名册里）② 磁盘上那份文件**逐字节未动**（rename 从未成功 ⇒ 目标从未被碰）③ 目录里**零** `.tmp-*` 残留（best-effort 清理生效）④ 留痕里读得到**原始** errno 与**注入时的原句**（`EBUSY` + 那句 message ⇒ 错误对象是原样传下来的，没有被吞掉或替换）⑤ 两行**各受自己的门**：重试那一行恰 1（两次写同段）、落点降级那一行恰 1；重试行**三要素齐**（路径 + errno + 写入者函数名）；另自证接缝**已还原**（否则后面的判据会在一个坏掉的接缝上跑出假绿）",
 	aw5SeamInstalled
 		&& at(aw5ReadLines, 0, "") === "⚠ 存储：仅进程内存（重启即失）—— 原因：文件不可写"
-		&& aw5ReadLines.some((line) => line.startsWith("- aw5-after-2 "))
-		&& sameJson((aw5Store.get().teams ?? []).map((team) => team.name), ["aw5-after-2"])
+		&& aw5ReadLines.some((line) => line.startsWith("- aw5-before "))
+		&& sameJson((aw5Store.get().teams ?? []).map((team) => team.name), ["aw5-before"])
 		&& aw5AfterBytes === aw5BeforeBytes
 		&& aw5Leftovers.length === 0
 		&& aw5Windows.length === 2 && aw5Windows[0] === 3 && aw5Windows[1] === 3
