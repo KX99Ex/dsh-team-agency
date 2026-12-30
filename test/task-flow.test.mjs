@@ -119,6 +119,21 @@ try {
 		check("A81-old-append-same-transition: 旧 team_append 对受管任务拒绝非被指派者 claim、重复 claim、block 后无 claim 的 done；被指派者按 claim→block→claim→done 全部接受（同一 transition 校验）", assign5.ok === true && oldWrong.error?.includes("只能由被指派会话") === true && oldClaim.ok === true && oldClaimDup.error?.includes("拒绝重复写入") === true && oldBlock.ok === true && oldDoneAfterBlock.error?.includes("需要本轮有效 claim") === true && oldResume.ok === true && oldDone.ok === true && (await lines()).length === before.length + 4);
 	}
 
+	// 5b) 审批/预检在写 journal/台账之前：拒绝 = 零建账、零投递、无 intent 落盘
+	{
+		const beforeLines = await lines();
+		const beforeJournal = await readFile(journalFile, "utf8");
+		let prepareCalls = 0;
+		let commitCalls = 0;
+		const refusedPreflight = await runTaskOperation({
+			ctx, policy, sender: coord, exec: {}, payload: "会被拒绝", meta: null, targetExpr: "team:night-shift/worker-a",
+			task: { op: "assign", team: "night-shift", key: "k9" }, deliverToTarget,
+			prepareDelivery: async () => { prepareCalls += 1; return { outcome: "refused", text: "已取消：用户拒绝了本次发送。" }; },
+			commitDelivery: async () => { commitCalls += 1; return { outcome: "delivered", text: "不应发生" }; },
+		});
+		check("A81-send-task-preflight-before-ledger: 审批/预检在 journal intent 与台账写入之前；prepare 拒绝 ⇒ 零建账（台账与 journal 逐字节不变）、零 commit、错误原因如实返回", refusedPreflight.ok === false && refusedPreflight.error.includes("已取消") && prepareCalls === 1 && commitCalls === 0 && (await lines()).length === beforeLines.length && (await readFile(journalFile, "utf8")) === beforeJournal);
+	}
+
 	// 6) 角色换任 ⇒ needs-reassign（不按角色名/新持有人自动改派）
 	{
 		const assign6 = await run({ op: "assign", team: "night-shift", key: "k8" }, { targetExpr: "team:night-shift/worker-a", payload: "换任测试" });

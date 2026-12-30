@@ -11296,7 +11296,7 @@ const u22Tool = u22Env.tool("team_agency_watch");
 check("U22 描述面（模型可见）: 新动词进 action 枚举，描述正文同时写清「幂等补挂自己队」「非现任 / 队不在名册 ⇒ 拒绝并点名原因」「不占这 3 条手工额度」三件事 —— 描述面与实现面同一批更新（本仓「描述与代码不一致」的教训）",
 	// ★ 批 U（2026-10-23）：看门狗新增 update / mute / unmute 三条运维口令 ⇒ 枚举**同批改准**
 	//   （描述面与实现面同一批更新，正是本条要守的那件事）。
-	u22Tool.parameters.properties.action.enum.join(",") === "register,update,mute,unmute,list,clear,arm-team"
+	u22Tool.parameters.properties.action.enum.join(",") === "register,update,mute,unmute,list,clear,arm-team,disarm-team"
 		&& u22Tool.parameters.properties.team !== undefined
 		&& u22Tool.description.includes("arm-team") && u22Tool.description.includes("幂等")
 		&& u22Tool.description.includes("非现任") && u22Tool.description.includes("不占这 3 条手工额度"));

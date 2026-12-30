@@ -6126,3 +6126,14 @@ FINAL_EXIT=0
 - 隔离 `DSH_HOME/TEMP`，Node 26.15.1，`--import` 只读解析 rc.1 依赖。`node host-half.test.mjs` 在 ed4ee61 先换契约：`U3 late attach keeps the file as source`、`U11 corrupt store never publishes phantom roster changes` 等红，Aw5 报 `expected EBUSY`。实现后上述转绿；第一次串行化暴露 #9 清扫、U20 幂等、U27 定时器读数红，把链尾放在首轮写入之后，三项转绿。该基线 1859/6，余项为并行 F2 尾行、Tr3、Rr7 字节及 Rr8/Tr7/X5 汇总，不作为整套绿。
 - `node test/policy-migration.test.mjs` → `policy migration: 7/7 PASS`：占锁、第二 store 旧修订、异步变换、冲突、替换来源/导出、重复 apply、遗留首导、损坏和 detach 都用临时文件或桩；无用户数据切换。
 - rebase 到 363348c 后同一隔离运行器：`node host-half.test.mjs` → `ALL PASS / assertion total: 1859 (failed: 0)`；`node test/agency-fork.test.mjs` → `FORK TESTS: 30/30 passed, 0 failed`；迁移仍 7/7。单独空 home 下 `node scripts/migrate-policy.mjs --dry-run` 报 `empty`。
+
+## t-84 F1–F5 · 注入文案 / 台账底座 / 统一寻址 / 任务流 / 轻观测（builder-flash）
+
+- 工作树 `D:\Dev_Root\dsh-team-agency-flash`（分支 t-84），rebase 到 A1 `c274809`；隔离 `DSH_HOME=D:\HarnessWorkspace\Team_Lanyi\t-84\test-home-all`，Node 26.15.1。
+- F1 元数据/README 锁：host 从 15 红收敛到 0（1859/0），`agency-fork.test.mjs` 30/30；改的是 README 版本与旧字面锁到当前文档/发行元数据一致性，功能断言未删。
+- F2 `test/ledger-io.test.mjs` → `F2 LEDGER TESTS: 10/10 passed, 0 failed`（快照、归档 claim→done、同文跨队隔离、16 并发 plan/12 并发 decisions、archive+确认期追加、尾行/seq 冲突/坏归档/缺页、同文去重、异常锁不盲删）。人为故障样本：无换行尾行、同 seq 异文、无正文标记归档、指向缺失归档的指针、遗留 `.lock`；均拒写且文件字节不变。
+- F3 `test/addressing.test.mjs` → 7/7（裸 ID、id: 转义、team 角色/通配、单目标拒 *、resident 预留解析、数组上限/去重）。
+- F4 `test/task-flow.test.mjs` → 8/8（assign 幂等/冲突/权限、claim→block→claim→done、finish 相邻两行同 opId、未知送达不重投 + notify、旧 team_append 同校验、rotation needs-reassign、preflight 拒绝零建账）。审批/预检已前移到 journal intent 与台账写入之前（`prepareDelivery` → intent/append/recorded → `sending` → `commitDelivery`）；旧 `deliverToTarget` 保持 prepare+commit 组合，普通 send 路径行为不变。
+- F5 `test/status-watch-f5.test.mjs` → 7/7（compact 只调 peek、不扫 sessions/日志/黑板，首行落点、≤8 行、分页/过滤；help；disarm 持久化/幂等/损坏 fail-closed；ensure 跳过已 disarm 队）。工具 description 瘦身后无 `**`/`★`；`team_agency_status` 保留八段/⑧语义，`watch` 保留 arm-team/事实源措辞。
+- 最终九套全绿：host `1859/0`、client `379/0`、adaptation-030 `8/8`、adaptation-040 `5/5`、agency-fork `30/30`、ledger-io `10/10`、addressing `7/7`、task-flow `8/8`、status-watch-f5 `7/7`。
+- 已知边界（交 reviewer 裁，未静默放过）：F4 的预检/批准虽已前移，但 `prepare` 获准后到最终 `commit` 之间没有再次重放全部屏蔽/配对/接收门（只落 `sending` 后 enqueue）；批准时的 rememberTargets / pairs / trustedSenders 副作用可能先落盘，若随后台账写入失败不回滚这些信任变更；`notify` 与普通 task 操作同样在写 journal 前预检。未发布、未 tag、未碰 live。

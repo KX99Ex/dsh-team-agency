@@ -18,10 +18,10 @@
 
 - **团队与名册**：团队 → 角色 → 当前会话 + 版本史；`coordinator` 负责管理/协调/评审/决策，worker 角色按团队约定实施与核验；支持 `sessions`（多会话，默认）与 `agent-team`（单会话子代理兜底）两种团队形态。
 - **团队黑板**（`<workspace>/team/<name>/`）：`decisions.md` 只追加裁决账本、`tasks.md` 只追加任务台账、`discipline.md` 整文件替换纪律条款；任务可派发、认领、汇报完成/卡住/存疑/撤回；旧行可显式归档（只搬不删，任务号/序号不回卷）；`team_agency_team_read` 同时给收件视图与派发后的派生回执。
-- **跨会话消息**：`team_agency_send` 单目标或 fan-out（最多 8 个目标表达式，如 `team:<name>/<role>`、`team:<name>/*`）；支持 `meta` 信封（`type`/`pri`/`ref`）；可按 `targetSessionId` 或 `targets` 广播。目标无活动代理时返回以 `❌ 未投递` 开头的结果并列出存活会话。
+- **跨会话消息**：`team_agency_send` 单目标或 fan-out（最多 8 个目标表达式，如 `team:<name>/<role>`、`team:<name>/*`、`resident:<name>`、`id:<字面id>`）；支持 `meta` 信封（`type`/`pri`/`ref`）；普通发送零台账副作用。可选 `task` 显式台账：`assign` / `claim` / `done` / `block` / `finish` / `notify`（幂等 key、journal、未知送达不重投、显式 notify 补发）。目标无活动代理时返回以 `❌ 未投递` 开头的结果并列出存活会话。
 - **审批与配对**：`receiveMode` 为 `ask`（默认）/`accept`/`reject`；支持手工配对（`pairs`，双向免确认）、`trustedSenders`、`rememberTargets`、`blockedSenders` 与配对屏蔽 `blocks`；换届可迁移域内信任，退役者对称吊销。审批/配对流程没有确认服务时 fail-closed。
 - **换届与恢复**：`team_agency_rotate` 提供 `prepare` / `prepare-batch` / `claim` 两阶段交接（一次性令牌、信任迁移、退役者吊销）；`team_agency_recover` 提供 `revive` / `reappoint` 窄恢复路径。revive 保留“**对此会话不再询问**”的 per-session 免问逻辑：首次由人确认并记住后，同一 team+role+session 后续自动跳过确认框，仍执行写前复检、模型/preset 继承、resume 与审计；consent 失效或缺失时仍 fail-closed。
-- **看门狗**：`team_agency_watch` 手工 `register`/`update`/`mute`/`unmute`/`list`/`clear` 盯人；被盯会话失联且观察者空闲时向观察者投固定文案提醒。任务级提醒设置由 `team_agency_roster action=alerting` 读写。
+- **看门狗**：`team_agency_watch` 手工 `register`/`update`/`mute`/`unmute`/`list`/`clear` 盯人；被盯会话失联且观察者空闲时向观察者投固定文案提醒。`arm-team` 由现任协调者显式补挂工作台；`disarm-team` 关闭本队自动注册并持久化（rearm 不会复挂）；`mute`/`unmute` 只暂停投递。任务级提醒设置由 `team_agency_roster action=alerting` 读写。
 - **团队面板 / 导出 / 深链**：`/team-agency/panel` 只读面板载荷、`/team-agency/export` 会话全量导出（md/json/both）、`/team-agency/alerting` 提醒设置写路由；支持 `dsh://session/<id>` 与 `/s/<id>` 深链打开、复制与只读快照注入。面板轮询对冷会话缓存 5 分钟、live 会话缓存 20 秒（按插件 ctx 隔离）。
 
 ### 团队形态与团队删除
@@ -98,6 +98,7 @@ team_agency_send targets=["team:night-shift/*"] message="全体注意" meta={typ
 - `team:<name>/*` 仅该队现任协调者可用；角色空缺时返回 no-holder（不算失败）；团队不存在则拒绝。
 - `meta` 只接受 `type`（ruling/receipt/report/ask）、`pri`（P0/P1/P2）与 `ref`（≤16 字符）；非法键/值直接拒绝。
 - 部分目标未投递时，回执首行是 `❌ N 个目标未投递`；目标空闲时自动唤醒为新回合。
+- 显式台账：`team_agency_send targetSessionId="team:night-shift/worker-a" message="修复导入" task={op:"assign",team:"night-shift",key:"import-7",summary:"修复导入"}`；被指派者向当前协调者 `claim`/`done`/`block`/`finish`；`task={op:"notify",team,id,key?}` 显式补发旧任务号。`assign` 仅现任协调者且必须带 key；`finish` 由被指派者同时 `claim+done`。
 
 ### 3. 团队黑板
 
@@ -119,13 +120,15 @@ team_agency_team_archive team=night-shift file=tasks keepTail=200
 
 ```
 team_agency_status team=night-shift
+team_agency_status view=compact team=night-shift limit=8 cursor=0
+team_agency_status action=help
 team_agency_status team=night-shift action=forensics
 team_agency_list_sessions
 team_agency_list_sessions offset=12
 team_agency_export sessionId=<session-id> format=both
 ```
 
-- `status` 给八段状态卡（含第 ⑧ 资源/预算与反面预警注记）；`action=forensics` 读崩溃前心跳现场。
+- `status` 默认给八段状态卡（含第 ⑧ 资源/预算与反面预警注记）；`view=compact` 给纯读短卡（默认 ≤8 行，`limit`/`cursor` 分页，不写盘、不扫会话历史/黑板正文）；`action=help` 看工具速查；`action=forensics` 读崩溃前心跳现场。
 - `list_sessions` 默认只读前 12 行的活性；窗口外用 `readIds` 点名或 `offset` 分页（单次 ≤12 次面读）。`includeOtherProjects=true` 可跨项目列表。
 - `export` 的 `format` 支持 `md`/`json`/`both`（默认 `both`），可指定 `outputDir`。
 
@@ -153,11 +156,12 @@ team_agency_watch action=unmute id=<watch-id>
 team_agency_watch action=list
 team_agency_watch action=clear id=<watch-id>
 team_agency_watch action=arm-team team=night-shift
+team_agency_watch action=disarm-team team=night-shift
 ```
 
 - 手工 `register` 只能给自己注册，`targets` 不能含自己；单会话最多 3 条手工注册；`silentMinutes>=10`、`intervalMinutes>=5`、`ttlHours<=24`。
 - `update` 就地调参并从现在起续租；`mute`/`unmute` 临时静音投递（默认 12h、上限 24h）；`clear` 只清自己手工注册，`origin=auto` 的全队工作台注册清不掉。
-- 自动工作台默认不注册（`autoWatchdog=false`）；显式 `arm-team` 或 policy 设 `autoWatchdog=true` 才走自动注册/续期/巡逻/摘要/告警。团队提醒设置用 `team_agency_roster action=alerting team=night-shift` 读写。
+- 自动工作台默认不注册（`autoWatchdog=false`）；显式 `arm-team` 或 policy 设 `autoWatchdog=true` 才走自动注册/续期/巡逻/摘要/告警。`disarm-team` 记 per-team 明确关闭并移除该队 auto 注册，之后 `arm-team`/自动 ensure 都不复挂；`mute`/`unmute` 不改变该开关。团队提醒设置用 `team_agency_roster action=alerting team=night-shift` 读写。
 
 ### 7. 团队面板、路由与深链
 
@@ -179,11 +183,11 @@ team_agency_watch action=arm-team team=night-shift
 
 | 工具 | 主要 action / 参数 | 用途 |
 |---|---|---|
-| `team_agency_status` | `team?`、`tasksTail?`（1..20）、`action?=forensics` | 只读八段团队状态卡（含资源/预算、第 ⑧ 段始终可读）；`forensics` 读崩溃前心跳现场 |
+| `team_agency_status` | `team?`、`tasksTail?`（1..20）、`view?=compact`、`limit?`、`cursor?`、`action?=forensics|help`、`topic?` | 只读八段状态卡；`view=compact` 纯读短卡（≤8 行+分页）；`forensics` 读崩溃前心跳现场；`help` 工具速查 |
 | `team_agency_list_sessions` | `readIds?` 或 `offset?`（互斥）、`includeOtherProjects?` | 列同工作区其他会话 + 活性信号；默认读前 12 行，单次面读 ≤12 |
 | `team_agency_export` | `sessionId?`、`format?=md|json|both`、`outputDir?` | 全量导出任意会话（md + 无损 JSON） |
-| `team_agency_send` | `targetSessionId?` 或 `targets?`（≤8，互斥）、`message`、`meta?` | 跨会话投递 / fan-out 广播；目标空闲自动唤醒；`meta` 信封进入 banner |
-| `team_agency_watch` | `action`: register/update/mute/unmute/list/clear/arm-team；`targets`、`silentMinutes`、`intervalMinutes`、`ttlHours`、`wake`、`hours`、`id`、`team` | 手工看门狗；默认只看 opt-in 自动补挂，手工注册不受 `autoWatchdog=false` 影响 |
+| `team_agency_send` | `targetSessionId?` 或 `targets?`（≤8，互斥）、`message`、`meta?`、`task?` | 跨会话投递 / fan-out 广播；`meta` 信封；`task` 显式台账（assign/claim/done/block/finish/notify） |
+| `team_agency_watch` | `action`: register/update/mute/unmute/list/clear/arm-team/disarm-team；`targets`、`silentMinutes`、`intervalMinutes`、`ttlHours`、`wake`、`hours`、`id`、`team` | 手工看门狗；`arm-team`/`disarm-team` 管本队自动注册；手工注册不受 `autoWatchdog=false` 影响 |
 | `team_agency_block` | `action`: list/unblock/clear-legacy；`a`/`b` 或 `sender` | 查看/解除配对屏蔽（仅发起方解）；按发送方清旧格式全局名单记录 |
 | `team_agency_roster` | `action`: get/upsert-team/set-role/retire/set-mode/delete/alerting；`team`、`role`、`session`、`note`、`mode`、`leadSessionId` + 提醒字段 | 团队/角色注册表、版本史、团队形态切换、删团队、每队提醒设置（读写同一 `teams[].alerting`） |
 | `team_agency_team_read` | `team`、`readIds?` | 一次读齐 roster、decisions/tasks 末 20 条、discipline、派生回执、收件视图与三个 baseHash |
@@ -246,11 +250,16 @@ node client-half.test.mjs               # 浏览器半边
 node test/adaptation-030.test.mjs       # 0.3 适配定向测试
 node test/adaptation-040.test.mjs       # 0.4 适配定向测试
 node test/agency-fork.test.mjs          # fork 专项：导入/改名/前缀/consent/watchdog/resources
-npm run test:all                        # 以上五套依次运行
+node test/ledger-io.test.mjs            # F2 台账快照/写锁/并发/归档
+node test/addressing.test.mjs           # F3 统一寻址（单/数组、team/resident/id:）
+node test/task-flow.test.mjs            # F4 send.task 显式台账/幂等/预检前置
+node test/status-watch-f5.test.mjs      # F5 compact status/help/disarm-team
+npm run test:refactor                   # 仅以上新增重构定向测试
+npm run test:all                        # 以上全部套件依次运行
 npm run test:fork                       # 仅 fork 专项
 ```
 
-当前读数（2026-12-30，`dsh-team-agency@0.9.0-agency.3`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
+当前读数（2026-12-31，`dsh-team-agency@0.9.0-agency.3`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **7/7**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
 
 ## License & Credits
 
