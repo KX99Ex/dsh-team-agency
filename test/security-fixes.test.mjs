@@ -5,7 +5,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import "../lib/index.js"; // module-level wiring (sessionLabel, textOutput, …) before exercising messaging directly
-import { deliverToTarget, prepareDelivery, revalidatePreparedDelivery, commitDelivery } from "../lib/messaging.js";
+import { deliverToTarget, prepareDelivery, revalidatePreparedDelivery, commitDelivery, fanout } from "../lib/messaging.js";
+import { resolveAddress, resolveTargetList } from "../lib/addressing.js";
 import { ledgerLockPath } from "../lib/ledger-io.js";
 import { runTaskOperation, taskJournalPath } from "../lib/task-flow.js";
 
@@ -32,6 +33,7 @@ function makePolicy(initial = {}) {
 		get: () => structuredClone(view),
 		peek: () => structuredClone(view),
 		snapshot: () => ({ view: structuredClone(view), rev, backend: "memory", health: "ok" }),
+		authoritativeSnapshot: () => ({ view: structuredClone(view), rev, backend: "memory", health: "ok" }),
 		raw: () => view,
 		async transact(expectedRev, mutate) {
 			if (expectedRev !== undefined && expectedRev !== null && expectedRev !== rev) {
@@ -404,6 +406,202 @@ try {
 		await rm(lockFile, { force: true });
 		const snap = JSON.parse(trustSnapshot(policy));
 		check("S1-remember-lock-busy: 选择「记住该目标并发送」后台账锁被占用（ELOCKED）⇒ 操作失败、rememberTargets 仍为空、零投递、无静默持久副作用", result.ok === false && result.error.includes("台账写锁被占用") && snap.rememberTargets.length === 0 && snap.pairs.length === 0 && registry.get(WORKER_A).inbox.length === 0);
+	}
+
+	// -----------------------------------------------------------------------
+	// B3-R: address/tenure binding captured in prepared and revalidated after approval
+	// -----------------------------------------------------------------------
+	{
+		const workspace = path.join(root, "b3r-role");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B]);
+		const newcomer = makeAgent("session-worker-new");
+		registry.set("session-worker-new", newcomer);
+		const resolved = resolveAddress("team:night-shift/worker-a", policy.get().teams, SENDER, { allowBroadcast: false });
+		const binding = resolved.rows[0]?.binding;
+		const fingerprintQuestions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const preparedOnly = await prepareDelivery(makeCtx(registry, fingerprintQuestions), policy, registry.get(SENDER), {}, WORKER_A, "fp", null, { addressBinding: binding });
+		const fingerprint = preparedOnly.kind === "prepared" ? preparedOnly.prepared.addressBinding : null;
+		const questions = makeQuestions([
+			{ choice: "发送", mutate: () => { policy.raw().teams[0].roles.find((role) => role.role === "worker-a").current = "session-worker-new"; } },
+			{ choice: "接收" },
+		]);
+		const outcome = await deliverToTarget(makeCtx(registry, questions), policy, registry.get(SENDER), {}, WORKER_A, "hello", null, { addressBinding: binding });
+		check("B3-R-role-holder: prepared 带地址/team+role/持有者/teamCreatedAt/workspace 指纹；team:<队>/<角色> 普通 send 在审批期间换人 ⇒ 拒绝原发送，旧持有人与新持有人都不收到", binding?.kind === "team-role" && binding.team === "night-shift" && binding.role === "worker-a" && binding.holder === WORKER_A && binding.teamCreatedAt === team.createdAt && binding.workspace === workspace && JSON.stringify(fingerprint) === JSON.stringify(binding) && outcome.outcome === "refused" && outcome.text.includes("现任") && registry.get(WORKER_A).inbox.length === 0 && newcomer.inbox.length === 0);
+	}
+	{
+		// Team deleted during approval
+		const workspace = path.join(root, "b3r-team-deleted");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([SENDER, WORKER_A]);
+		const binding = resolveAddress("team:night-shift/worker-a", policy.get().teams, SENDER, { allowBroadcast: false }).rows[0].binding;
+		const questions = makeQuestions([{ choice: "发送", mutate: () => { policy.raw().teams = []; } }, { choice: "接收" }]);
+		const outcome = await deliverToTarget(makeCtx(registry, questions), policy, registry.get(SENDER), {}, WORKER_A, "hello", null, { addressBinding: binding });
+		check("B3-R-team-deleted: 审批期间团队被删除 ⇒ revalidate 重新解析失败，拒绝原发送、不投旧持有人、不自动改投", outcome.outcome === "refused" && outcome.text.includes("无法解析") && registry.get(WORKER_A).inbox.length === 0);
+	}
+	{
+		// Team recreated / workspace changed during approval (same name + holder, different workspace/createdAt)
+		const workspace = path.join(root, "b3r-team-workspace");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([SENDER, WORKER_A]);
+		const binding = resolveAddress("team:night-shift/worker-a", policy.get().teams, SENDER, { allowBroadcast: false }).rows[0].binding;
+		const questions = makeQuestions([{ choice: "发送", mutate: () => { policy.raw().teams[0].workspace = path.join(root, "b3r-elsewhere"); } }, { choice: "接收" }]);
+		const outcome = await deliverToTarget(makeCtx(registry, questions), policy, registry.get(SENDER), {}, WORKER_A, "hello", null, { addressBinding: binding });
+		check("B3-R-team-rebuilt: 审批期间团队 workspace 变化（删除重建/迁移）⇒ revalidate 判 team 指纹不一致，拒绝原发送", outcome.outcome === "refused" && outcome.text.includes("workspace") && registry.get(WORKER_A).inbox.length === 0);
+	}
+	{
+		// Fanout: second target's role is rotated while the first target's dialog is open.
+		const workspace = path.join(root, "b3r-fanout");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B]);
+		const newcomerB = makeAgent("session-worker-new-b");
+		registry.set("session-worker-new-b", newcomerB);
+		const resolved = resolveTargetList(["team:night-shift/worker-a", "team:night-shift/worker-b"], policy.get().teams, SENDER);
+		const questions = makeQuestions([
+			{ choice: "发送" },
+			{ choice: "接收", mutate: () => { policy.raw().teams[0].roles.find((role) => role.role === "worker-b").current = "session-worker-new-b"; } },
+			{ choice: "发送" },
+			{ choice: "接收" },
+		]);
+		const report = await fanout(makeCtx(registry, questions), policy, registry.get(SENDER), {}, { rows: resolved.rows, duplicates: 0, meta: null, payload: "hello" });
+		check("B3-R-fanout: fanout 逐目标串行审批；首个目标审批期间第二个目标角色换人 ⇒ 第二个目标 refused，不投旧/新持有人，第一个目标不受影响", report.results.length === 2 && report.results[0].outcome === "delivered" && report.results[1].outcome === "refused" && report.results[1].text.includes("现任") && registry.get(WORKER_B).inbox.length === 0 && newcomerB.inbox.length === 0 && registry.get(WORKER_A).inbox.length === 1);
+	}
+	{
+		// Task path: rotation happens while applyTrustChanges writes (during the trust transact).
+		const workspace = path.join(root, "b3r-task-trust-apply");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([COORD, WORKER_A, WORKER_B]);
+		const ledgerFile = path.join(workspace, "team", "night-shift", "tasks.md");
+		const assign = await runTaskOperation({
+			ctx: makeCtx(registry, makeQuestions([])), policy, sender: registry.get(COORD), exec: {}, payload: "正式任务", meta: null,
+			targetExpr: "team:night-shift/worker-a", task: { op: "assign", team: "night-shift", key: "b3r-a" },
+			deliverToTarget: async () => ({ outcome: "delivered", text: "ok" }),
+		});
+		const baseTransact = policy.transact.bind(policy);
+		let rotateOnTransact = false;
+		policy.transact = async (expectedRev, mutate) => {
+			const result = await baseTransact(expectedRev, mutate);
+			if (rotateOnTransact) {
+				rotateOnTransact = false;
+				policy.raw().teams[0].roles.find((role) => role.role === "coordinator").current = "session-coord-new";
+			}
+			return result;
+		};
+		rotateOnTransact = true;
+		const questions = makeQuestions([{ choice: "记住该目标并发送" }, { choice: "接收" }]);
+		const claim = await runTaskOperation({
+			ctx: makeCtx(registry, questions), policy, sender: registry.get(WORKER_A), exec: {}, payload: "认领", meta: null,
+			targetExpr: "team:night-shift/coordinator", task: { op: "claim", team: "night-shift", id: "t-1" },
+			prepareDelivery, commitDelivery, deliverToTarget,
+		});
+		const rows = (await readFile(ledgerFile, "utf8")).split("\n").filter((line) => line.trim() !== "");
+		check("B3-R-task-applyTrust-rotation: task 在 applyTrustChanges 期间（文件锁/写盘窗口）协调者换届 ⇒ 发送前再跑 validateTaskAction，记 recorded+delivery=refused，旧协调者不收到", assign.ok === true && claim.ok === true && claim.receipt.ledger === "recorded" && claim.receipt.delivery === "refused" && claim.receipt.reason.includes("当前协调者") && rows.length === 2 && registry.get(COORD).inbox.length === 0);
+	}
+
+	// -----------------------------------------------------------------------
+	// R2-1: idempotent retry returns the old receipt even after rotation/state change
+	// -----------------------------------------------------------------------
+	{
+		const workspace = path.join(root, "r2-1-assign");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([COORD, WORKER_A, WORKER_B]);
+		const ctx = makeCtx(registry, makeQuestions([]));
+		const delivered = async () => ({ outcome: "delivered", text: "ok" });
+		const runAssign = (payload, key) => runTaskOperation({
+			ctx, policy, sender: registry.get(COORD), exec: {}, payload, meta: null,
+			targetExpr: "team:night-shift/worker-a", task: { op: "assign", team: "night-shift", key }, deliverToTarget: delivered,
+		});
+		const first = await runAssign("任务", "r21-a");
+		policy.raw().teams[0].roles.find((role) => role.role === "coordinator").current = "session-coord-new";
+		const duplicate = await runAssign("任务", "r21-a");
+		const conflict = await runAssign("不同内容", "r21-a");
+		check("R2-1-assign-retry: assign 成功后协调者换届，同 key 同内容重试仍返回 duplicate=true 旧回执（不再被权限预检遮蔽）；不同内容仍报幂等键冲突", first.ok === true && first.receipt.id === "t-1" && duplicate.ok === true && duplicate.receipt.duplicate === true && duplicate.receipt.id === "t-1" && duplicate.receipt.delivery === "delivered" && conflict.ok === false && conflict.error.includes("幂等键冲突"));
+	}
+	{
+		const workspace = path.join(root, "r2-1-unknown");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([COORD, WORKER_A, WORKER_B]);
+		const ctx = makeCtx(registry, makeQuestions([]));
+		const unknown = await runTaskOperation({
+			ctx, policy, sender: registry.get(COORD), exec: {}, payload: "可能中断", meta: null,
+			targetExpr: "team:night-shift/worker-a", task: { op: "assign", team: "night-shift", key: "r21-u" },
+			deliverToTarget: async () => { throw new Error("socket closed"); },
+		});
+		policy.raw().teams[0].roles.find((role) => role.role === "coordinator").current = "session-coord-new";
+		const retry = await runTaskOperation({
+			ctx, policy, sender: registry.get(COORD), exec: {}, payload: "可能中断", meta: null,
+			targetExpr: "team:night-shift/worker-a", task: { op: "assign", team: "night-shift", key: "r21-u" },
+			deliverToTarget: async () => ({ outcome: "delivered", text: "不应发生" }),
+		});
+		check("R2-1-unknown-retry: assign 送达 unknown 后协调者换届，同 key 同内容重试返回 duplicate=true + delivery=unknown 的旧回执，不重投", unknown.ok === true && unknown.receipt.ledger === "recorded" && unknown.receipt.delivery === "unknown" && retry.ok === true && retry.receipt.duplicate === true && retry.receipt.id === "t-1" && retry.receipt.delivery === "unknown");
+	}
+	{
+		const workspace = path.join(root, "r2-1-claim");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([COORD, WORKER_A, WORKER_B]);
+		const ctx = makeCtx(registry, makeQuestions([]));
+		const delivered = async () => ({ outcome: "delivered", text: "ok" });
+		const assign = await runTaskOperation({
+			ctx, policy, sender: registry.get(COORD), exec: {}, payload: "任务", meta: null,
+			targetExpr: "team:night-shift/worker-a", task: { op: "assign", team: "night-shift", key: "r21-ca" }, deliverToTarget: delivered,
+		});
+		const runClaim = () => runTaskOperation({
+			ctx, policy, sender: registry.get(WORKER_A), exec: {}, payload: "认领", meta: null,
+			targetExpr: "team:night-shift/coordinator", task: { op: "claim", team: "night-shift", id: "t-1", key: "r21-c" }, deliverToTarget: delivered,
+		});
+		const first = await runClaim();
+		policy.raw().teams[0].roles.find((role) => role.role === "worker-a").current = "session-worker-new";
+		const duplicate = await runClaim();
+		check("R2-1-claim-retry: claim 成功后职责角色换届，同 key 同内容重试仍返回 duplicate=true 旧回执（不报 needs-reassign）", assign.ok === true && first.ok === true && first.receipt.delivery === "delivered" && duplicate.ok === true && duplicate.receipt.duplicate === true && duplicate.receipt.id === "t-1" && duplicate.receipt.delivery === "delivered");
+	}
+
+	// -----------------------------------------------------------------------
+	// R2-5: task-flow reads the authoritative policy snapshot, not the cached peek()
+	// -----------------------------------------------------------------------
+	{
+		const workspace = path.join(root, "r2-5-health");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([COORD, WORKER_A, WORKER_B]);
+		policy.authoritativeSnapshot = () => ({ view: policy.get(), rev: null, backend: "file", health: "revision-conflict" });
+		let prepareCalls = 0;
+		const result = await runTaskOperation({
+			ctx: makeCtx(registry, makeQuestions([])), policy, sender: registry.get(COORD), exec: {}, payload: "任务", meta: null,
+			targetExpr: "team:night-shift/worker-a", task: { op: "assign", team: "night-shift", key: "r25-h" },
+			prepareDelivery: async () => { prepareCalls += 1; return { kind: "prepared", prepared: {} }; },
+			commitDelivery: async () => ({ outcome: "delivered", text: "不应发生" }),
+		});
+		check("R2-5-health: authoritativeSnapshot 返回 health=revision-conflict ⇒ task 预检 fail-closed（不发弹框/不建账）", result.ok === false && result.error.includes("策略当前不可用/待核对") && prepareCalls === 0 && !(await exists(path.join(workspace, "team", "night-shift", "tasks.md"))) && !(await exists(taskJournalPath(team, path.join(workspace, "team", "night-shift", "tasks.md")))));
+	}
+	{
+		const workspace = path.join(root, "r2-5-lock");
+		const team = makeTeam(workspace);
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([COORD, WORKER_A, WORKER_B]);
+		const oldView = policy.get();
+		const newView = structuredClone(oldView);
+		newView.teams[0].roles.find((role) => role.role === "coordinator").current = "session-coord-new";
+		let snapshots = 0;
+		policy.authoritativeSnapshot = () => {
+			snapshots += 1;
+			return { view: snapshots >= 3 ? structuredClone(newView) : structuredClone(oldView), rev: snapshots, backend: "file", health: "ok" };
+		};
+		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const result = await runTaskOperation({
+			ctx: makeCtx(registry, questions), policy, sender: registry.get(COORD), exec: {}, payload: "任务", meta: null,
+			targetExpr: "team:night-shift/worker-a", task: { op: "assign", team: "night-shift", key: "r25-l" },
+			prepareDelivery, commitDelivery, deliverToTarget,
+		});
+		const ledgerFile = path.join(workspace, "team", "night-shift", "tasks.md");
+		check("R2-5-lock-recheck: 预检后另一写端改名册（authoritativeSnapshot 第 3 次读返回新协调者）⇒ 锁内复检拒绝旧协调者，零台账/journal/投递", result.ok === false && result.error.includes("现任协调者") && snapshots >= 3 && questions.calls.length === 2 && !(await exists(ledgerFile)) && !(await exists(taskJournalPath(team, ledgerFile))) && registry.get(WORKER_A).inbox.length === 0);
 	}
 } finally {
 	delete process.env.DSH_HOME;

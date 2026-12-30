@@ -4,7 +4,7 @@ import {
 	formatSummonResult, runSummonAction, validateSummonArgs,
 } from "../lib/summon-tools.js";
 import {
-	AUTO_MODES, GC_SCOPES, buildRecoverConfirm, formatRecoverShellResult, runRecoverShellAction,
+	AUTO_MODES, GC_SCOPES, buildRecoverConfirm, formatRecoverShellResult, isDeadCandidate, runRecoverShellAction,
 } from "../lib/recover-shell.js";
 
 const checks = [];
@@ -152,6 +152,18 @@ const policy = { get: () => ({ teams }) };
 	const applied = await runRecoverShellAction({ action: "gc", args: { team: "demo", scope: "expired", expectedRevision: "r1" }, policy, lifecycle, exec: { agent: { id: "session-coord" } }, confirm: async (p) => p.action === "gc" && p.expectedRevision === "r1" });
 	const unsupported = await runRecoverShellAction({ action: "gc", args: { team: "demo", scope: "expired", expectedRevision: "r1" }, policy, lifecycle: {}, exec: { agent: { id: "session-coord" } } });
 	check("A81-recover-gc: scope 闭集/expectedRevision 必填；先 gcPreview 再确认后 gcApply（带 scope/expectedRevision）；拒绝确认不 apply；未接 GC 接口报 unsupported", badScope.error?.code === "invalid-args" && missingRev.error?.code === "invalid-args" && denied.error?.code === "confirmation-denied" && applied.ok === true && applied.result?.removed === 1 && calls.filter(([n]) => n === "apply").length === 1 && calls.find(([n]) => n === "apply")?.[1]?.expectedRevision === "r1" && unsupported.error?.code === "unsupported" && GC_SCOPES.join(",") === "expired,consents,forensics,lifecycle" && formatRecoverShellResult(applied).includes("恢复操作完成"));
+}
+// 9) R2-3: live-external is a live member; deleted members are never dead candidates
+{
+	const members = [
+		{ team: "demo", role: "coordinator", id: "session-coord", actual: "live-external", desired: "active" },
+		{ team: "demo", role: "worker-a", id: "session-worker-a", actual: "offline", desired: "deleted" },
+	];
+	let resumeCalls = 0;
+	let confirmCalls = 0;
+	const lifecycle = { listMembers: () => members, resumeMember: async () => { resumeCalls += 1; return { ok: true }; } };
+	const batch = await runRecoverShellAction({ action: "revive-batch", args: { team: "demo" }, policy, lifecycle, exec: { agent: { id: "session-coord" } }, confirm: async () => { confirmCalls += 1; return true; } });
+	check("A81-recover-dead-predicate: live-external 视为活、deleted 排除；revive-batch 候选为空、不弹框不恢复；offline/retrying/blocked 才是 dead 候选", isDeadCandidate({ desired: "active", actual: "live-external" }) === false && isDeadCandidate({ desired: "deleted", actual: "offline" }) === false && isDeadCandidate({ desired: "retired", actual: "offline" }) === false && isDeadCandidate({ desired: "active", actual: "offline" }) === true && isDeadCandidate({ desired: "active", actual: "retrying" }) === true && isDeadCandidate({ desired: "active", actual: "blocked" }) === true && batch.ok === true && batch.candidates.length === 0 && batch.results.length === 0 && batch.message.includes("没有符合条件的 dead") && resumeCalls === 0 && confirmCalls === 0);
 }
 
 const failed = checks.filter((entry) => !entry.ok);

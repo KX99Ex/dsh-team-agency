@@ -129,7 +129,7 @@ team_agency_list_sessions offset=12
 team_agency_export sessionId=<session-id> format=both
 ```
 
-- `status` 默认给八段状态卡（含第 ⑧ 资源/预算与反面预警注记）；`view=compact` 给纯读短卡（默认 ≤8 行，`limit`/`cursor` 分页，不写盘、不扫会话历史/黑板正文）；`action=help` 看工具速查；`action=forensics` 读崩溃前心跳现场。
+- `status` 默认给八段状态卡（含第 ⑧ 资源/预算与反面预警注记）；`view=compact` 给纯读短卡（默认 ≤8 行，`limit`/`cursor` 分页，不写盘、不扫会话历史；任务摘要只读活跃 `tasks.md` 的有界尾部（最近 500 行），读失败标未索引）；`action=help` 看工具速查；`action=forensics` 读崩溃前心跳现场。`status` 只支持 `action=forensics|help`，`action=gc-preview` 未实现（t-81 遗留）。
 - `list_sessions` 默认只读前 12 行的活性；窗口外用 `readIds` 点名或 `offset` 分页（单次 ≤12 次面读）。`includeOtherProjects=true` 可跨项目列表。
 - `export` 的 `format` 支持 `md`/`json`/`both`（默认 `both`），可指定 `outputDir`。
 
@@ -195,7 +195,7 @@ team_agency_watch action=disarm-team team=night-shift
 | `team_agency_team_append` | `team`、`file=decisions|discipline|tasks`、`line`、`baseHash?`、`kind?`、`task?` | 写黑板：decisions 只追加；discipline 整文件替换带乐观锁；tasks 追加任务主张 |
 | `team_agency_team_archive` | `team`、`file=decisions|tasks`、`keepTail?`（默认 200） | 显式归档旧行到 `archive/`（只搬不删，号不回卷） |
 | `team_agency_rotate` | `action=prepare|prepare-batch|claim`；`team`、`role`、`successor`、`handoff`、`token`、`note` | 两阶段换届：一次性令牌 + 信任迁移/吊销；批量仅现任协调者 |
-| `team_agency_recover` | `action=revive|reappoint|revive-batch|auto|gc`；`team`、`role`、`roles`、`mode`、`scope`、`expectedRevision`、`sessionId` | 恢复当前现任/改任；批量恢复 dead 现任、成员启动恢复授权查询/启停、GC 入口（GC 后端待接时返回 unsupported） |
+| `team_agency_recover` | `action=revive|reappoint|revive-batch|auto|gc`；`team`、`role`、`roles`、`mode`、`scope`、`expectedRevision`、`sessionId` | 恢复当前现任/改任；批量恢复 dead 现任（live-external 视为活、deleted 不入选）、成员启动恢复授权查询/启停；`gc` 未实现（GC 后端尚未接线，仅返回 unsupported，列为 t-81 遗留项） |
 | `team_agency_summon` | `action=create|workspaces|list|get|retire|resume|remove`；`name`、`workspaceId`、`preset`、`provider`、`model`、`scope`、`sessionId`、`limit`、`cursor` | 独立 resident 管理；默认当前工作区，跨区需 `scope=profile`+确认；create 仅现有 workspaceId |
 
 ## 配置
@@ -255,9 +255,9 @@ node test/agency-fork.test.mjs          # fork 专项：导入/改名/前缀/con
 node test/ledger-io.test.mjs            # F2 台账快照/写锁/并发/归档
 node test/addressing.test.mjs           # F3 统一寻址（单/数组、team/resident/id:）
 node test/task-flow.test.mjs            # F4 send.task 显式台账/幂等/预检前置
-node test/status-watch-f5.test.mjs      # F5 compact status/help/disarm-team
+node test/status-watch-f5.test.mjs      # F5 compact status/help/disarm-team + t-85 R2-2/R2-3 残留
 node test/summon-recover-shell.test.mjs # F6 summon 壳层 + recover lifecycle 外壳（桩注入）
-node test/security-fixes.test.mjs       # t-85 B2/B3/S1：预检权限、投递前复验、信任变更延后
+node test/security-fixes.test.mjs       # t-85 B2/B3/S1 + R2：B3-R 地址任期绑定、幂等重试、权威快照
 node test/lifecycle.test.mjs            # A2 lifecycle 引擎（隔离 profile 桩）
 node test/policy-migration.test.mjs     # A1 单写策略/离线迁移
 npm run test:refactor                   # 仅以上新增重构定向测试
@@ -266,7 +266,7 @@ npm run test:all                        # 以上全部套件依次运行
 npm run test:fork                       # 仅 fork 专项
 ```
 
-当前读数（2026-12-31，`dsh-team-agency@0.9.0-agency.3`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **9/9**、`summon-recover-shell` **8/8**、`security-fixes` **20/20**、`lifecycle` **14/14**、`policy-migration` **7/7**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
+当前读数（2026-12-31，`dsh-team-agency@0.9.0-agency.3`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **13/13**、`summon-recover-shell` **9/9**、`security-fixes` **30/30**、`lifecycle` **14/14**、`policy-migration` **7/7**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
 
 ## License & Credits
 

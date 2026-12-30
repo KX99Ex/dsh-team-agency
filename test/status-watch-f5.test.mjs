@@ -2,7 +2,7 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { compactStatusLines, helpText, readCompactPaging } from "../lib/status-compact.js";
+import { compactStatusLines, helpText, pendingRecoveryMembers, readCompactPaging, readTasksTailRows } from "../lib/status-compact.js";
 import { disarmFilePath, disarmTeam, disarmedTeamSet, disarmedTeamSetSync, isTeamDisarmed, readDisarmStateSync } from "../lib/watchdog-disarm.js";
 import { armTeamDisarmGuard, ensureTeamAutoWatchdogs } from "../lib/watchdog-helpers.js";
 
@@ -101,6 +101,54 @@ try {
 		const lines = await compactStatusLines({ policy, ctx, exec: {}, limit: 8, cursor: 0 });
 		const joined = lines.join("\n");
 		check("A81-disarm-corrupt-fail-closed: 损坏的 watchdog-disarm.json ⇒ disarmTeam 报错且不覆盖原字节；状态读取报 error 且不抛；arm-team 守卫拒绝；ensure 整轮 skip 且零写入/零调度；compact 显示不可读与看门狗未知", bad.error !== undefined && (await readFile(disarmFilePath(), "utf8")) === "{not-json" && set.size === 0 && state.error !== null && state.teams.size === 0 && disarmedTeamSetSync().size === 0 && guard.error !== undefined && guard.error.includes("不可读") && reports.length === 1 && reports[0].team === "*" && reports[0].state === "skip" && reports[0].reason.includes("fail-closed") && updates === 0 && joined.includes("watchdog-disarm 状态不可读") && joined.includes("看门狗 未知(disarm 不可读)"));
+	}
+	// 7b) R2-2：可解析但结构损坏的 JSON（{}、teams 非数组、teams 元素非字符串）同样必须报错
+	{
+		const badDocs = ['{}', '{"teams":5}', '{"teams":[1]}', '{"schema":1,"teams":[123]}', '{"schema":2,"teams":[]}'];
+		const results = [];
+		for (const doc of badDocs) {
+			await writeFile(disarmFilePath(), doc, "utf8");
+			const state = readDisarmStateSync();
+			const guard = armTeamDisarmGuard([teamA]);
+			let updates = 0;
+			const policyStub = { get: () => ({ autoWatchdog: true, teams: [teamA], watchdogs: [] }), update: async () => { updates += 1; } };
+			const reports = await ensureTeamAutoWatchdogs({}, policyStub, { schedule: () => { throw new Error("must not schedule"); }, cancel: () => {} }, { teams: [teamA], explicit: true });
+			const lines = await compactStatusLines({ policy, ctx, exec: {}, teamName: "team-a", limit: 8, cursor: 0 });
+			const disarmWrite = await disarmTeam("team-x");
+			const unchanged = (await readFile(disarmFilePath(), "utf8")) === doc;
+			results.push(state.error !== null && state.teams.size === 0 && guard.error !== undefined && reports.length === 1 && reports[0].state === "skip" && updates === 0 && lines.join("\n").includes("watchdog-disarm 状态不可读") && disarmWrite.error !== undefined && unchanged);
+		}
+		check("A81-disarm-structural-corrupt: {}、teams 非数组、teams 元素非字符串、schema≠1 ⇒ 读取报 error、ensure skip 零写入、arm-team 拒、compact 不可读、disarmTeam 不改原字节", results.every(Boolean));
+		await writeFile(disarmFilePath(), '{"schema":1,"teams":[]}', "utf8");
+		const state = readDisarmStateSync();
+		const guard = armTeamDisarmGuard([teamA]);
+		let updates = 0;
+		const policyStub = { get: () => ({ autoWatchdog: true, teams: [teamA], watchdogs: [] }), update: async () => { updates += 1; } };
+		const reports = await ensureTeamAutoWatchdogs({}, policyStub, { schedule: () => { throw new Error("must not schedule"); }, cancel: () => {} }, { teams: [teamA], explicit: true });
+		check("A81-disarm-valid-empty: 合法空档 {schema:1,teams:[]} 视为有效空集合（error=null）；arm-team 不因不可读拒绝；ensure 走正常路径不报不可读", state.error === null && state.teams.size === 0 && guard.error === undefined && reports.length === 1 && (reports[0].state !== "skip" || !String(reports[0].reason ?? "").includes("不可读")));
+	}
+	// 7c) R2-3：live-external 是活；deleted 不可作为 dead 候选
+	{
+		const records = [
+			{ team: "team-a", role: "worker-a", id: "s-live-external", desired: "active", actual: "live-external" },
+			{ team: "team-a", role: "worker-b", id: "s-deleted", desired: "deleted", actual: "offline" },
+			{ team: "team-a", role: "coordinator", id: "s-offline", desired: "active", actual: "offline" },
+			{ team: "team-a", role: "worker-b", id: "s-retrying", desired: "active", actual: "retrying" },
+			{ team: "team-a", role: "worker-b", id: "s-blocked", desired: "active", actual: "blocked" },
+			{ team: "team-a", role: "worker-b", id: "s-live", desired: "active", actual: "live" },
+			{ team: "team-a", role: "worker-b", id: "s-manual", desired: "manual", actual: "offline" },
+			{ team: "team-b", role: "worker-a", id: "s-other-team", desired: "active", actual: "offline" },
+		];
+		const pending = pendingRecoveryMembers(records, "team-a").map((record) => record.id);
+		check("A81-compact-recovery-predicate: 待恢复成员只含 desired=active 且实际非 live 的成员；live-external/deleted/live/手动/其它队均不列入（offline/retrying/blocked 列入）", pending.length === 3 && pending.includes("s-offline") && pending.includes("s-retrying") && pending.includes("s-blocked") && !pending.includes("s-live-external") && !pending.includes("s-deleted") && !pending.includes("s-live") && !pending.includes("s-manual") && !pending.includes("s-other-team"));
+	}
+	// 7d) 有界读：readTasksTailRows 取尾部最近 N 行，不整档读；maxBytes 窗口裁切时丢掉首部残行
+	{
+		const file = path.join(root, "tail-tasks.md");
+		await writeFile(file, ["1 | 2026-12-31T00:00:01.000Z | a | plan | t-1 | x", "2 | 2026-12-31T00:00:02.000Z | a | claim | t-1 | y", "3 | 2026-12-31T00:00:03.000Z | a | done | t-1 | z", ""].join("\n"), "utf8");
+		const last2 = await readTasksTailRows(file, 2);
+		const windowed = await readTasksTailRows(file, 500, 80);
+		check("A81-tasks-tail-bounded: readTasksTailRows 只取最近 N 行；字节窗口裁切后首部残行被丢弃、保留完整尾行", last2.length === 2 && last2[0].startsWith("2 |") && last2[1].startsWith("3 |") && windowed.every((line) => /^\d+\s*\|/u.test(line)) && windowed.length >= 1 && windowed[windowed.length - 1].startsWith("3 |"));
 	}
 } finally {
 	delete process.env.DSH_HOME;
