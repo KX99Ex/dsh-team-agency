@@ -7,6 +7,10 @@ import { setPolicyHomeInject } from '../lib/policy-store.js';
 import { createPolicyStore } from '../lib/policy-store-lifecycle.js';
 import { migratePolicy } from '../lib/policy-migration.js';
 import { withFileLock } from '../lib/state-io.js';
+import { registerTools } from '../lib/registration.js';
+import { registerRosterTool } from '../lib/team-registration.js';
+import { createRotation } from '../lib/rotation.js';
+import { deliverToTarget } from '../lib/messaging.js';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'agency-policy-'));
 const bytes = file => readFileSync(file, 'utf8');
@@ -28,6 +32,72 @@ function settings(data) {
 		effect: fn => { cleanup = fn(); },
 	};
 	return { ctx, writes: () => writes, detach() { active = false; cleanup(); } };
+}
+// Cross-domain races use registered tools and the real rotation and messaging paths.
+async function concurrentPolicyWrites(backend) {
+	const { home: cwd } = fixture(`parallel-${backend}`);
+	const sessions = new Map(['self', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(id => [id, {
+		id, status: 'idle', session: { header: { id, cwd } }, followup() {},
+	}]));
+	const tools = new Map(), scheduled = new Set();
+	const provider = backend === 'settings' ? settings({}).ctx : {};
+	const ctx = {
+		agents: { get: id => sessions.get(id) }, effect: cb => cb(), tools: { register: t => tools.set(t.name, t) },
+		get(key) {
+			if (key === 'settings') return provider.get?.(key);
+			if (key === 'userQuestions') return { async ask({ questions: [q], agent }) {
+				const choice = q.id === 'send-confirm' ? '记住该目标并发送' : ['b', 'd'].includes(agent.id) ? '配对：双向免确认' : '总是接收该会话';
+				return { answers: [{ id: q.id, selected: [choice] }] };
+			} };
+		},
+	};
+	const policy = createPolicyStore(ctx);
+	assert.equal(policy.snapshot().backend, backend);
+	registerTools(ctx, policy, { schedule: row => scheduled.add(row.id), cancel: id => scheduled.delete(id) }, {});
+	const exec = { agent: sessions.get('self') };
+	const watch = args => tools.get('team_agency_watch').execute(args, exec);
+	const register = target => watch({ action: 'register', targets: [target] });
+	const messages = await Promise.all([register('a'), register('b')]);
+	assert(messages.every(result => result.includes('已注册看门狗')), messages.join('\n'));
+	assert.equal(scheduled.size, 2);
+	assert.deepEqual(new Set(policy.peek().watchdogs.map(w => w.id)), scheduled, `${backend}: no ghost timers`);
+	ok(`${backend}: both concurrent watch registrations persisted, no ghost timers`);
+	const send = (s, t) => deliverToTarget(ctx, policy, sessions.get(s), { agent: sessions.get(s) }, t, 'fixture', {});
+	const sent = await Promise.all([send('a','b'), send('c','d'), send('e','f'), send('g','h')]);
+	assert(sent.every(result => result.outcome === 'delivered'), JSON.stringify(sent));
+	const view = policy.peek();
+	assert.deepEqual(view.pairs.map(r => [r.a, r.b].sort().join('/')).sort(), ['a/b', 'c/d']);
+	assert.deepEqual(view.rememberTargets.sort(), ['b', 'd', 'f', 'h']);
+	assert.deepEqual(view.trustedSenders.sort(), ['e', 'g']);
+	ok(`${backend}: four approvals retain both pairs, four targets and two trusted senders`);
+	const rotation = createRotation(ctx, policy);
+	registerRosterTool(ctx, policy, rotation);
+	const roster = args => tools.get('team_agency_roster').execute({ team: 'alpha', ...args }, exec);
+	await policy.transact(null, draft => draft.teams.push({ name: 'alpha', createdAt: 1, workspace: cwd, roles: [{ role: 'coordinator', current: 'self', history: [] }] }));
+	const [alerting, prepared, registered] = await Promise.all([
+		roster({ action: 'alerting', muted: true }),
+		rotation.prepare({ teamName: 'alpha', roleName: 'coordinator', caller: 'self', successor: 'a', now: Date.now() }),
+		register('c'),
+	]);
+	assert.match(alerting, /已保存/u); assert.equal(prepared.error, undefined); assert.match(registered, /已注册看门狗/u);
+	const after = policy.peek();
+	assert.equal(after.teams[0].alerting.muted, true);
+	assert.equal(after.teams[0].roles[0].pending?.session, 'a');
+	assert.equal(after.watchdogs.length, 3);
+	ok(`${backend}: rotation pending survives parallel roster alerting and watchdog addition`);
+	const id = after.watchdogs[0].id;
+	await Promise.all([watch({ action: 'update', id, silentMinutes: 37 }), watch({ action: 'mute', id, hours: 1 })]);
+	const updated = policy.peek().watchdogs.find(w => w.id === id);
+	assert.equal(updated.silentMinutes, 37); assert(updated.mutedUntil > Date.now());
+	await watch({ action: 'clear', id });
+	const quota = await Promise.all([register('d'), register('e')]);
+	assert.equal(quota.filter(msg => msg.includes('已注册看门狗')).length, 1);
+	assert.equal(policy.peek().watchdogs.length, 3);
+	assert.deepEqual(new Set(policy.peek().watchdogs.map(w => w.id)), scheduled);
+	const result = await Promise.allSettled([policy.update({ receiveMode: 'reject' }), policy.update({ receiveMode: 'accept' })]);
+	assert.equal(result.filter(r => r.reason?.code === 'revision-conflict').length, 1);
+	assert.equal(policy.peek().receiveMode, 'reject');
+	ok(`${backend}: update plus mute, quota race and compatibility CAS`);
 }
 try {
 	const a = fixture('file');
@@ -117,6 +187,7 @@ try {
 		assert.equal(bytes(c.file), bad);
 	}
 	ok('bad JSON, block and authority metadata are never overwritten');
+	for (const backend of ['settings', 'file']) await concurrentPolicyWrites(backend);
 	console.log(`policy migration: ${count}/${count} PASS`);
 } finally {
 	setPolicyHomeInject(null);

@@ -4787,12 +4787,8 @@ check("§11.9.6 同源锁: 迁移/未迁移/对称撤销/回退窗口四类行�
 // §11.2 successor:"auto"（③a 主路径）：自建继任者 · 写交接文档 · 铸令牌 · followup 投递
 // ---------------------------------------------------------------------------
 
-/** 这一组自己的 policy 门面（文件后面那一个定义在更晚处，顶层 const 的 TDZ 让这里
- * 借不到它）：形状与它逐字相同——只有 get/update，够 sweep 与启动清扫用。 */
-const handoffPolicy = (env) => ({
-	get: () => ({ ...env.ns.data, teams: env.ns.data.teams ?? [], pairs: env.ns.data.pairs ?? [], watchdogs: env.ns.data.watchdogs ?? [], trustedSenders: env.ns.data.trustedSenders ?? [], blockedSenders: env.ns.data.blockedSenders ?? [], rememberTargets: env.ns.data.rememberTargets ?? [], receiveMode: env.ns.data.receiveMode ?? "ask", pendingCreates: env.ns.data.pendingCreates ?? [] }),
-	update: async (patch) => { Object.assign(env.ns.data, structuredClone(patch)); },
-});
+/** Exercise the same transaction queue as the registered tools. */
+const handoffPolicy = env => __testing.policyFor(env.ctx);
 const handoffTeam = (workspace) => [{ name: "night-shift", createdAt: 1_700_000_000_000, workspace, policy: { writer: "coordinator" }, roles: rotRoles() }];
 
 const autoEnv = rotateEnv({ askScript: ["创建并交班"], pairs: [rotPair("session-worker-a"), rotPair("session-worker-b"), rotPair(ROT_OUTSIDE)], trustedSenders: [ROT_SELF], rememberTargets: [ROT_SELF] });
@@ -7510,11 +7506,7 @@ const staleEnv = teamSessionEnv({
 });
 staleEnv.ns.data.pendingCreates = [{ team: "night-shift", role: "worker-a", sessionId: "team-agency-night-shift-worker-a-deadbeef", createdAt: Date.now() - 600000, expiresAt: Date.now() - 300000, by: "session-self" }];
 const { sweepPendingCreates: sweepPending } = __testing;
-/** A minimal policy facade over a namespace's data, for the sweep's own tests. */
-const sweepPolicy = (env) => ({
-	get: () => ({ ...env.ns.data, teams: env.ns.data.teams ?? [], pairs: env.ns.data.pairs ?? [], watchdogs: env.ns.data.watchdogs ?? [], trustedSenders: env.ns.data.trustedSenders ?? [], blockedSenders: env.ns.data.blockedSenders ?? [], rememberTargets: env.ns.data.rememberTargets ?? [], receiveMode: env.ns.data.receiveMode ?? "ask", pendingCreates: env.ns.data.pendingCreates ?? [] }),
-	update: async (patch) => { Object.assign(env.ns.data, structuredClone(patch)); },
-});
+const sweepPolicy = handoffPolicy;
 const staleSweep = await sweepPending(staleEnv.ctx, sweepPolicy(staleEnv));
 check("U18 清扫: an intent past its TTL is reported as an ADOPTABLE session, with the id a human can go find", staleSweep.reported.length === 1 && staleSweep.lines.length === 1 && staleSweep.lines[0].includes("team-agency-night-shift-worker-a-deadbeef") && staleSweep.lines[0].includes("打开收编") && staleSweep.lines[0].includes("写于创建之前"));
 check("U18 清扫: ... and it never claims the session exists or does not — the row is handed over, not judged (asymmetric report)", staleSweep.lines[0].includes("可能已创建但未登记，也可能根本没建成") && staleSweep.lines[0].includes("插件不删任何会话"));
@@ -10321,7 +10313,10 @@ check("G① 留痕与补救（t-14 B）: 该分支留**恰一行** warn 点名�
 		&& wbIsoWatchdog.timers.has(wbIsoAuto()[0]?.id ?? "wd-"));
 // 两条分支各自的文案（单元级 · 判据直接驱动真函数，夹具给最小 policy/watchdog 替身）：
 const wbIsoUnitCtx = { logger: { warn: () => {} } };
-const wbIsoUnitPolicy = (update) => ({ get: () => ({ watchdogs: [] }), update });
+const wbIsoUnitPolicy = persist => ({
+	get: () => ({ watchdogs: [], teams: [{ name: "wb-iso-unit", roles: [{ role: "coordinator", current: "session-self" }, { role: "worker", current: "session-target" }] }] }),
+	async transact(_rev, mutate) { const view = this.get(); mutate(view); await persist(view); return { view }; },
+});
 const wbIsoUnitWatchdog = (schedule) => ({ schedule, rearm: () => {}, timers: new Map() });
 const wbIsoUnitRequest = { watcherSession: "session-self", team: "wb-iso-unit", targets: ["session-target"], now: 1_700_000_000_000 };
 const wbIsoWriteFail = await __testing.armTeamWatchdog(wbIsoUnitCtx, wbIsoUnitPolicy(async () => { throw new Error("update refused"); }), wbIsoUnitWatchdog(() => {}), wbIsoUnitRequest);
@@ -14257,8 +14252,8 @@ const aw3SeqView = aw3Store.get();
 let aw3SeqDoc = null;
 try { aw3SeqDoc = JSON.parse(await readFile(aw3File, "utf8")); } catch { aw3SeqDoc = null; }
 await Promise.all([
-	aw3Store.update({ teams: [teamRow({ name: "aw3-c" })] }),
-	aw3Store.update({ teams: [teamRow({ name: "aw3-d" })] }),
+	aw3Store.transact(undefined, draft => { draft.teams = [teamRow({ name: "aw3-c" })]; }),
+	aw3Store.transact(undefined, draft => { draft.teams = [teamRow({ name: "aw3-d" })]; }),
 ]);
 let aw3RaceDoc = null;
 try { aw3RaceDoc = JSON.parse(await readFile(aw3File, "utf8")); } catch { aw3RaceDoc = null; }

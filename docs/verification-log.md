@@ -6156,3 +6156,9 @@ FINAL_EXIT=0
 - 测试读数（全部 exit 0）：host `1859/0`、client `379/0`、`adaptation-030` `8/8`、`adaptation-040` `5/5`、`agency-fork` `30/30`、`ledger-io` `10/10`、`addressing` `7/7`、`task-flow` `8/8`、`status-watch-f5` `9/9`、`summon-recover-shell` `8/8`、`security-fixes` `20/20`（B2/B3/S1 新回归套件）、`lifecycle` `14/14`、`policy-migration` `7/7`。
 - 合规档：`lib/` 40 个 `.js`（宿主 39 + client 1），规范化 LF 最大 `lib/index.js` = **247,900** < 262,144（余量 14,244），逐档表已按最终字节刷新。
 - 未验证/边界：未在真实宿主 UI / 用户 profile 上验证 F6 端到端启动恢复（仅桩与隔离夹具）；GC 写端未提供（返回 unsupported）；未读计数无既有索引，如实标未知；F6 的 B1 并发写端迁移由 Astra 另行处理。
+
+## t-83 / t-85 B1 · 策略写入方的并发回归
+
+- 修前 `0a7853c`：外部夹具直接调用 `registerTools`、`deliverToTarget`、`createRotation`、`registerRosterTool`。file 和 settings 均复现：2 次注册均报成功、2 个定时器却只有 1 个持久行；4 次 delivered 只留 pairs/rememberTargets/trustedSenders 各 1（应为 2/4/2）；换届 prepare、alerting、watch 均报成功但 `pending` 被整队替换抹去。`settings: no ghost timers` 首条即红。
+- 重放至 `4f376fe` 后：13 个业务域共 33 处 `await policy.transact`，含锁中重算的角色/换届/信任/HTTP 提醒/清扫/续期。四类投递信任意图共用一处，不再退回整键补丁；兼容 `update` 绑定调用时修订。旧服务不提供跨进程 CAS，仍需单一服务写方；提交后复检所改键。G①/U31 的旧 update-only 桩改用同形事务；Aw3 原子双写用两个独立 draft，另测竞争旧补丁只能成功一笔。规范化 LF 最大 `lib/index.js` 248,023 B。
+- Node 26.15.1，按 `test:all` 的 13 个入口逐个运行，分别隔离 home 和临时目录，`--import` 仅解析现有依赖。host `1859/0`、client `379/0`、adaptation-030 `8/8`、adaptation-040 `5/5`、agency-fork `30/30`、ledger-io `10/10`、addressing `7/7`、task-flow `8/8`、status-watch-f5 `9/9`、summon-recover-shell `8/8`、security-fixes `20/20`、lifecycle `14/14`、policy-migration `15/15`；均 exit 0。并发用例已纳入 `test/policy-migration.test.mjs`，两后端独立验证，含并发 mute/update 和额度边界。未操作实际会话。
