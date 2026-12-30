@@ -74,11 +74,11 @@
 ## 六、达标状态（原「未达标项」；批 R 收口后逐条改准）
 
 **商城口径**：单文件 **≤ 262,144 字节**（自动审查上限）。
-**最大单档字节 = 253,785**（`lib/index.js`；**现行值 = 2026-12-30 dsh-team-agency 0.9.0-agency.3 按规范化 LF 字节全表实测**；仍 < 262,144，余量 **8,359 字节**。Rr1/Rr7 改用规范化 LF 字节，避免 CRLF/LF 工作树误红；fork 新增 `lib/legacy-import.js`、`lib/revive-consents.js`、`lib/ledger-io.js`、`lib/addressing.js`，并把 turn/start 同步钩子移入 `lib/sections-lifecycle.js`，入口保持低于上限；下表 29 档全部按本轮实测刷新。历史值见 upstream 0.9.0 版本文档。）
+**最大单档字节 = 253,938**（`lib/index.js`；**现行值 = 2026-12-30 dsh-team-agency 0.9.0-agency.3 按规范化 LF 字节全表实测**；仍 < 262,144，余量 **8,206 字节**。Rr1/Rr7 改用规范化 LF 字节，避免 CRLF/LF 工作树误红；fork 新增 `lib/legacy-import.js`、`lib/revive-consents.js`、`lib/ledger-io.js`、`lib/addressing.js`，并把 turn/start 同步钩子移入 `lib/sections-lifecycle.js`，入口保持低于上限；逐档表在收尾轮刷新。历史值见 upstream 0.9.0 版本文档。）
 
 | # | 商城口径 | 现状 | 判据 / 说明 |
 | --- | --- | --- | --- |
-| 1 | 单文件 **≤ 262,144 字节** | **已达标**：`lib/` 共 **29** 个 `.js` —— 宿主半边 **28 档**（入口 `lib/index.js` **253,785 字节** ＋ **27** 个域档，逐档见下表）＋ 浏览器半边 `lib/client.js`（**225,406 字节**） | 判据 `Rr1`（遍历 `lib/*.js`、按规范化 LF 字节逐档打印）；域档清单见设计档 §5/§6 |
+| 1 | 单文件 **≤ 262,144 字节** | **已达标**：`lib/` 共 **30** 个 `.js` —— 宿主半边 **29 档**（入口 `lib/index.js` **253,938 字节** ＋ **28** 个域档，逐档见下表）＋ 浏览器半边 `lib/client.js`（**225,406 字节**） | 判据 `Rr1`（遍历 `lib/*.js`、按规范化 LF 字节逐档打印）；域档清单见设计档 §5/§6 |
 | 2 | 「固定源扫描不完整」/「未观察的能力信号未知」 | 很可能是 #1 的**连带结果**（单文件过大 ⇒ 自动扫描做不完）；#1 已达标，等商城复检判定 | 本档**不猜死**：复检结论按新开单另行跟进 |
 | 3 | 「运行时或可选依赖需要单独的供应链审查」 | 运行时依赖**恰 1 个** `schemastery`（已在 §二声明用途 / 许可 / 不内联的理由） | 若商城仍要求单独审查材料，按 §二扩写（固定版本 + 完整性哈希） |
 
@@ -86,7 +86,7 @@
 
 | 档 | 字节 | 档 | 字节 |
 | --- | --- | --- | --- |
-| `lib/index.js`（入口） | 253,785 | `lib/client.js` | 225,406 |
+| `lib/index.js`（入口） | 253,938 | `lib/client.js` | 225,406 |
 | `lib/rotation.js` | 167,428 | `lib/read-surface.js` | 102,702 |
 | `lib/registration.js` | 74,634 | `lib/policy-store-lifecycle.js` | 65,835 |
 | `lib/team-session-surface.js` | 65,659 | `lib/handover.js` | 65,646 |
