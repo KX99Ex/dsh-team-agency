@@ -17,6 +17,7 @@
     "dsh-open.cmd",
     "register-protocol.ps1",
     "LICENSE",
+    "LICENSE-MITNC",
     "README.md",
     "CHANGELOG.md",
     "docs"
@@ -58,7 +59,7 @@
     "cross-session",
     "plugin"
   ],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE-MITNC",
   "dependencies": {
     "schemastery": "^3.0.0"
   },

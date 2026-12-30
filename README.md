@@ -4,11 +4,14 @@
 >
 > **fork of [`dsh-team-link`](https://github.com/shenhuanageshei/dsh-team-link)**（上游 v0.9.0，commit `14c6a36a56ac1937249b327f78109cfb40a5f9ea`）。本仓库保留上游 MIT LICENSE 与版权声明；它基于上游 0.9.0 继续演进，新增 `dsh-team-agency` 新身份、旧数据一次性导入、面板缓存、revive 免问、自动看门狗默认关闭与资源行默认关闭等改动。
 >
+> **License**：**fork additions/modifications**（本 fork 新增与修改部分）按 **MITNC-1.0**（MIT + No Claude，target Anthropic）授权，全文见 [`LICENSE-MITNC`](LICENSE-MITNC)；版权署名 `Copyright (c) 2026 KX99Ex`。**upstream `dsh-team-link` parts** 仍按上游 **MIT** 授权，见 [`LICENSE`](LICENSE)；上游归属与版权声明保留不变。MITNC-1.0 正文取自 `the-shop/mitnc` 的 `versions/MITNC-1.0/LICENSE`，除版权行外保留原文。
+>
 > **DeepSeek Harness (DSH) 的「多会话协作」插件** —— 让同一个 DSH 实例里并行干活的多个会话**互相看得见、说得上话、交接得了班**。
 
 [![tests](https://img.shields.io/badge/tests-1859%20%2B%20379%20%2B%2030%20assertions-brightgreen)](#十测试)
 [![version](https://img.shields.io/badge/version-0.9.0--agency.1-blue)](CHANGELOG.md)
-[![license](https://img.shields.io/badge/license-MIT-green)](#license)
+[![upstream license: MIT](https://img.shields.io/badge/upstream%20license-MIT-green)](#license)
+[![fork additions license: MITNC-1.0](https://img.shields.io/badge/fork%20additions-MITNC--1.0-orange)](LICENSE-MITNC)
 
 Fork 自 [PwnKY/dsh-session-link](https://github.com/PwnKY/dsh-session-link)——深链复制、`/s/<id>` 打开器与深链上下文注入保留自上游；本仓库在其上长出了完整的多会话协作层。
 
