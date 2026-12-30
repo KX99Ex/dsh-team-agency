@@ -10548,12 +10548,23 @@ const wb2Records = wb2EnvBase.systemPrompt.sections;
 const wb2TextAt = (list, index) => { const record = at(list, index); return record === undefined ? "" : record.text({}); };
 const wb2CoordText = () => wb2TextAt(wb2Records, 0);
 const wb2WorkerText = () => wb2TextAt(wb2Records, 1);
+const u2ExpectedCharter = [
+	"你是团队 wb2-team 的协调者（现任会话 session-self）。职责边界：",
+	"1. 只做管理、协调、决策、评审、设计；不实施：不改源码、不跑测试、不执行 git 提交、不做排查。",
+	"2. 实施一律派给团队成员（team_agency_send 用 team:<团队>/<角色> 寻址）；单点实现派给实现角色。",
+	"3. 开工先看 team_agency_status（谁在跑 / 谁空闲待派 / 谁需处置）；开了工作台摘要时会自动推送，不必轮询。要看某成员在干什么 ⇒ team_agency_team_read 读团队黑板 tasks.md，不读它的会话历史。",
+	"4. 成员「空闲」= 待派工，不是故障；只有「需处置」（silent-idle / dead）才复核。成员自述「上下文耗尽」不作判据；上下文读数只看状态卡资源段（资源行启用时也可看）。",
+	"5. 派活与收活都记账：team_agency_team_append file=tasks（kind=plan/claim/done）。",
+	"6. 用户直接命令你实施时先确认该派还是自己做；只有用户明确说「你自己做」才自己做。团队结构变更（新建会话、换届、删团队）一律先问用户，不自行发起。",
+].join("\n");
+const u2ExpectedWorkerDuty = "你是团队 wb2-team 的角色 worker-a：向本队协调者汇报（team_agency_send 用 team:wb2-team/coordinator 寻址，投递时按当时现任解析）。收到指派先 claim，干完 done 并回报结论、证据、下一步；需要授权或遇到阻塞就明说。上下文占用不是停手理由（宿主自动压缩；读数看状态卡资源段）。";
 // ★ 批 C 注记：这一段只断言**文本分叉**（宪章 vs 义务行）。资源行已按批 C 移出段面、
 //   改挂动态运行时上下文通道 —— 「段里零资源行」由下面的「批 C · U2 段文本零命中」钉住，
 //   这里不再重复。red-phase: 把资源行塞回段渲染体 ⇒ U1/U2 两条红。
-check("U2 宪章只给现任协调者: 协调者那一段是宪章（含「职责边界」与「你是团队 wb2-team 的协调者」）；worker 那段是义务行（点名角色与向谁汇报 + 不要静默等待），**不含**宪章",
-	wb2Records.length === 2 && wb2CoordText().startsWith("你是团队 wb2-team 的协调者（现任会话 session-self）") && wb2CoordText().includes("职责边界")
-		&& wb2WorkerText().startsWith("你是团队 wb2-team 的角色 worker-a") && wb2WorkerText().includes("向本队协调者汇报") && wb2WorkerText().includes("不要静默等待")
+check("U2 宪章只给现任协调者: 协调者那一段是宪章（含「职责边界」与「你是团队 wb2-team 的协调者」）；worker 那段是义务行（点名角色与向谁汇报 + 收到指派先 claim），**不含**宪章，且两段与新注入文案逐字一致",
+	wb2Records.length === 2 && wb2CoordText() === u2ExpectedCharter && wb2WorkerText() === u2ExpectedWorkerDuty
+		&& wb2CoordText().startsWith("你是团队 wb2-team 的协调者（现任会话 session-self）") && wb2CoordText().includes("职责边界")
+		&& wb2WorkerText().startsWith("你是团队 wb2-team 的角色 worker-a") && wb2WorkerText().includes("向本队协调者汇报") && wb2WorkerText().includes("收到指派先 claim")
 		&& !wb2WorkerText().includes("职责边界"));
 // --- task-11（t-9 存疑 #2 的裁定）: worker 义务行走**角色寻址**，不含裸会话 id ----------
 // 红相（见交付报告）：把义务行改回嵌裸 id（或按 coordinatorId 渲染）⇒ 本条红。
@@ -10631,7 +10642,7 @@ const wb2SectionTexts = wb2EnvBase.systemPrompt.live().map((record) => record.te
 check("批 C · U2 段文本零命中: 两个活段里都没有「[team-agency 会话资源]」字面量，也没有 压力 / 累计 / 第 <数字> 轮 三个模式（★ 禁词模式写成 `第 <数字> 轮`、**不用**裸『轮』—— 宪章第 3 条含「不必轮询」，裸『轮』会假红）",
 	wb2SectionTexts.length === 2 && wb2SectionTexts.every((text) => text.length > 0 && !text.includes("[team-agency 会话资源]")
 		&& !/压力/u.test(text) && !/累计/u.test(text) && !/第 \d+ 轮/u.test(text))
-		&& wb2WorkerSectionText.includes("不要静默等待") && !wb2WorkerSectionText.includes("[team-agency 会话资源]"));
+		&& wb2WorkerSectionText.includes("收到指派先 claim") && !wb2WorkerSectionText.includes("[team-agency 会话资源]"));
 check("批 C · U2 对照（★ 负相：模式写准了、不是恒真）: 同一时刻资源行**确实**命中那三个模式；而宪章里唯一的「轮」是「不必轮询」⇒ 裸『轮』会假红、`第 <数字> 轮` 不会",
 	/压力/u.test(wb2SelfLine) && /累计/u.test(wb2SelfLine) && /第 \d+ 轮/u.test(wb2SelfLine)
 		&& /轮/u.test(wb2CharterText) && !/第 \d+ 轮/u.test(wb2CharterText));
@@ -10798,12 +10809,12 @@ check("批 C · U5 resources=false: 段里**没有**资源行（段只剩角色�
 	})());
 check("批 C · U5（★ 前置：夹具真的推得动开关）: 同一个 `wb2Env` 在**缺省**（不传 sections）时上下文通道**确实注册了**（两条）—— 这条是上一条的对照，证明「零注册」读的是开关、不是夹具把开关丢了（D1 静默丢参 ⇒ 上一条恒红、本条仍绿）",
 	wb2Env({ projections: wb2Readings() }).systemPrompt.contexts.length === 2);
-check("批 C · U5 对照（★ 负相：不牵连）: role=true 时宪章仍在场（协调者那段仍含「职责边界」、worker 那段仍含「不要静默等待」）—— 关资源行不许把角色文本一起关掉（红相：开关只接到 context 一处、把段面一起关掉 ⇒ 本条红）",
+check("批 C · U5 对照（★ 负相：不牵连）: role=true 时宪章仍在场（协调者那段仍含「职责边界」、worker 那段仍含「收到指派先 claim」）—— 关资源行不许把角色文本一起关掉（红相：开关只接到 context 一处、把段面一起关掉 ⇒ 本条红）",
 	(() => {
 		const env = wb2Env({ sections: { resources: false }, projections: wb2Readings() });
 		return env.systemPrompt.sections.length === 2
 			&& wb2TextAt(env.systemPrompt.sections, 0).startsWith("你是团队 wb2-team 的协调者") && wb2TextAt(env.systemPrompt.sections, 0).includes("职责边界")
-			&& wb2TextAt(env.systemPrompt.sections, 1).includes("不要静默等待");
+			&& wb2TextAt(env.systemPrompt.sections, 1).includes("收到指派先 claim");
 	})());
 
 // --- 批 C · U7：代理消失 ⇒ 两个 disposer 各被调用一次（合计 2） ----------------------
@@ -10908,7 +10919,7 @@ check("批 C · U9 两类会话同覆盖（★ 批 D 按 §5.2 第 2 行改写�
 		return sameTurn && nextTurn
 			&& liveSections[0].text({}) === coordSection && liveSections[1].text({}) === workerSection
 			&& coordSection.startsWith("你是团队 wb2-team 的协调者") && coordSection.includes("职责边界") && !coordSection.includes("[team-agency 会话资源]")
-			&& workerSection.startsWith("你是团队 wb2-team 的角色 worker-a") && workerSection.includes("不要静默等待") && !workerSection.includes("职责边界")
+			&& workerSection.startsWith("你是团队 wb2-team 的角色 worker-a") && workerSection.includes("收到指派先 claim") && !workerSection.includes("职责边界")
 			&& !workerSection.includes("[team-agency 会话资源]")
 			&& coordLine.startsWith("[team-agency 会话资源]") && workerLine.startsWith("[team-agency 会话资源]");
 	})());
@@ -11061,7 +11072,9 @@ const wb4EnvBase = wb4Env();
 const wb4Status = await wb4StatusLines(wb4EnvBase);
 const wb4StatusText = wb4Status.join("\n");
 check("U16 首行与第 2 行: 首行仍是 placementLine（可核落点，R2 红线），第 2 行是 FR-4 的角色重钉（调用方是现任协调者）",
-	wb4Status[0].startsWith("存储：") && wb4Status[1] === wb4CharterLine("wb4-team") && wb4Status[2].includes("团队状态卡"));
+	wb4Status[0].startsWith("存储：")
+		&& wb4CharterLine("wb4-team") === "角色重钉：你是团队 wb4-team 的协调者（现任）——只做管理、协调、决策、评审、设计，不亲手实施；实施派给成员（team_agency_send 用角色寻址）。"
+		&& wb4Status[1] === wb4CharterLine("wb4-team") && wb4Status[2].includes("团队状态卡"));
 check("U16 描述: team_agency_status 的工具描述由「七段」改「八段」并列出新段（⑧ 资源/预算）",
 	(() => { const desc = String(wb4EnvBase.tool("team_agency_status").description ?? ""); return desc.includes("八段") && desc.includes("⑧") && !desc.includes("七段"); })());
 
@@ -14763,8 +14776,8 @@ const cjU5Digest = __testing.renderWatchdogDigest(
 	{ running: [], justFinished: [], idleAwait: [{ target: "session-peer", signal: { silenceMs: 180_000, lastAssistantAt: 1, lastInboundAt: null }, previous: undefined }], alarm: [] },
 	CJ_NOW,
 );
-check("批 J · U5 事实源指路在场（红相①＝去掉宪章第 3 条尾部那半句 ⇒ 宪章那半边红；红相②＝去掉摘要脚注那半句 ⇒ 脚注那半边红；两处各自可红，且两处必须**同批**在场）: ① 宪章文本含三段必经字样「黑板」/「tasks」/「不要读…会话历史」，并点名 `team_agency_team_read`，且宪章**仍在行数预算内**（读真常量 `CHARTER_MAX_LINES`）；② 同一时刻渲染出的摘要**脚注**含同一句指路（同样的三段字样）",
-	cjU5Charter.includes("黑板") && cjU5Charter.includes("tasks") && cjU5Charter.includes("不要读它的会话历史")
+check("批 J · U5 事实源指路在场（红相①＝去掉宪章第 3 条尾部那半句 ⇒ 宪章那半边红；红相②＝去掉摘要脚注那半句 ⇒ 脚注那半边红；两处各自可红，且两处必须**同批**在场）: ① 宪章文本含必经字样「黑板」/「tasks」/「不读它的会话历史」，并点名 `team_agency_team_read`，且宪章**仍在行数预算内**（读真常量 `CHARTER_MAX_LINES`）；② 同一时刻渲染出的摘要**脚注**含同一句指路（同样的三段字样）",
+	cjU5Charter.includes("黑板") && cjU5Charter.includes("tasks") && cjU5Charter.includes("不读它的会话历史")
 		&& cjU5Charter.includes("team_agency_team_read")
 		&& cjU5Charter.split("\n").length <= __testing.CHARTER_MAX_LINES
 		&& cjU5Digest.includes("要看某位成员在干什么") && cjU5Digest.includes("黑板")
@@ -16557,19 +16570,22 @@ check("批 V · V6 发起前自检（红相＝description 里没有这三条 ⇒
 	dvRotateDescription.includes("必须先得到用户的明确同意") && dvRotateDescription.includes("用户不在场时发起") && dvRotateDescription.includes("成员自述的百分比一律不可采信")
 		&& dvRotateDescription.includes("换届不是重启手段") && dvRotateDescription.includes("结构上不存在「预算耗尽」"));
 const dvCharter = __testing.renderCharterLines("dv-team", "session-self");
-check("批 V · V7 宪章与义务行（红相＝两处任一缺句 ⇒ 本条红）: ① 协调者宪章写明「团队结构变更（新建会话 / 换届 / 删团队）一律先问用户」且「成员自述上下文耗尽不算判据」；② worker 义务行写明「上下文压力不是停手理由」；③ 宪章行数仍在 CHARTER_MAX_LINES 内（不是靠删规则换来的）",
-	dvCharter.includes("团队结构变更（新建会话 / 换届 / 删团队）一律先问用户") && dvCharter.includes("成员自述「上下文耗尽」不算判据")
+check("批 V · V7 宪章与义务行（红相＝两处任一缺句 ⇒ 本条红）: ① 协调者宪章写明「团队结构变更（新建会话、换届、删团队）一律先问用户」且「成员自述上下文耗尽不作判据」；② worker 义务行写明「上下文占用不是停手理由」且「收到指派先 claim」；③ 宪章行数仍在 CHARTER_MAX_LINES 内（不是靠删规则换来的）",
+	dvCharter.includes("团队结构变更（新建会话、换届、删团队）一律先问用户") && dvCharter.includes("成员自述「上下文耗尽」不作判据")
 		&& __testing.renderWorkerDutyLine("dv-team", "worker-1").includes("上下文占用不是停手理由")
+		&& __testing.renderWorkerDutyLine("dv-team", "worker-1").includes("收到指派先 claim")
 		&& dvCharter.split("\n").length <= __testing.CHARTER_MAX_LINES);
 // V8：状态卡第 ⑧ 段的轮换标记 —— 候选只在用户点头之后才变成动作。
 check("批 V · V8 轮换标记（红相＝只给现成命令、不写判断权与「先问用户」⇒ 本条红）: 第 ⑧ 段的标记行仍以「→ 轮换（只标记、不自动」开头，且明写判断权在用户、换届前先问用户、上下文压力不是换届理由",
 	b7Section.some((line) => line.startsWith("→ 轮换（只标记、不自动") && line.includes("判断权在用户") && line.includes("先问用户") && line.includes("上下文压力不是换届理由")));
 // V9/V10：读数本身要给出结论 —— 「上下文占用不是停工理由」，且按团队形态区分（用户 2026-11-04 裁定）。
 const dvResourceLine = String(wb2SelfLine ?? "");
-check("批 V · V9 资源行自带结论（红相＝只有数字、没有「这不是停工理由」的结论 ⇒ 本条红）: 每回合的资源行仍是**单行**、以 [team-agency 会话资源] 开头、四项读数在场，**且**明写「独立会话（宿主自动压缩；占用高不是停工理由）」——模型不必再从百分比自行推断「该不该干活」",
+check("批 V · V9 资源行自带结论（红相＝只有数字、没有「这不是停工理由」的结论，或重新加入固定压缩阈值项 ⇒ 本条红）: 每回合的资源行仍是**单行**、以 [team-agency 会话资源] 开头、窗口/压力/累计/轮次四项按顺序在场（不再输出固定「压缩阈值」项，分隔符仍为 ` · `），**且**明写「独立会话（宿主自动压缩；占用高不是停工理由）」",
 	dvResourceLine.startsWith("[team-agency 会话资源]") && !dvResourceLine.includes("\n")
 		&& dvResourceLine.includes("窗口 1.00M") && dvResourceLine.includes("压力 250.0K（25.0%）")
-		&& dvResourceLine.includes("独立会话（宿主自动压缩；占用高不是停工理由）"));
+		&& dvResourceLine.includes("累计 ≈1.0K") && dvResourceLine.includes("第 7 轮")
+		&& dvResourceLine === "[team-agency 会话资源] · 窗口 1.00M · 压力 250.0K（25.0%） · 累计 ≈1.0K · 第 7 轮 · 独立会话（宿主自动压缩；占用高不是停工理由）"
+		&& !dvResourceLine.includes("压缩阈值"));
 const dvBudgetHeader = String(at(__testing.budgetSectionLines(b7Env.ctx, ["b7-1"]), 0, ""));
 check("批 V · V10 第 ⑧ 段标题说清两种形态（红相＝只报读数、不写「sessions 档成员是独立 session / agent-team 档是子代理」⇒ 本条红）: 段头仍以「--- 资源/预算（⑧」开头且只有一行，明写 sessions 档成员各自是独立 session（宿主自动压缩）、agent-team 档成员是**本会话子代理**，并给出「占用都不是停工/换届判据」的结论",
 	dvBudgetHeader.startsWith("--- 资源/预算（⑧") && !dvBudgetHeader.includes("\n")
