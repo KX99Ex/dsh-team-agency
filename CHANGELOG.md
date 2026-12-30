@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0-agency.2 — 2026-12-30（README 重写与 npm 元数据刷新）
+
+- README 重写为当前版本的精简说明（261 行），删去上游历史/批次编年史/旧版本支持矩阵等过时内容。
+- `package.json` description 更新为当前项目简介；重新发布 npm 以刷新页面 README 与 description。
+- 无代码或行为变更。
+
 ## 0.9.0-agency.1 — 2026-12-30（fork 为 dsh-team-agency：改名、旧数据导入、痛点修复）
 
 **一句话**：fork 自上游 `dsh-team-link` v0.9.0，改名为 **dsh-team-agency**（tagline: a team full of agent）；全套工具改名为 `team_agency_*`（如 `team_agency_block`、`team_agency_roster`、`team_agency_status` 等 12 个工具同规则；历史批 I / 批 T 的 `team_agency_block`、`team_agency_team_archive` 命名随 fork 更新），路由改为 `/team-agency/*`，新会话前缀 `team-agency-...`，数据目录改为 `DSH_HOME/team-agency`。

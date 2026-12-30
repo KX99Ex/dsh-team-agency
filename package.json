@@ -1,7 +1,7 @@
 {
   "name": "dsh-team-agency",
-  "version": "0.9.0-agency.1",
-  "description": "a team full of agent — team identity, cross-session messaging and lifecycle for DeepSeek Harness (dsh). Fork of dsh-team-link.",
+  "version": "0.9.0-agency.2",
+  "description": "a team full of agent — multi-session team collaboration for DeepSeek Harness (dsh). Maintained fork of dsh-team-link.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
