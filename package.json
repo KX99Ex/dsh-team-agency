@@ -1,7 +1,7 @@
 {
-  "name": "dsh-team-link",
-  "version": "0.9.0",
-  "description": "Session deep links + full session export + approved cross-session messaging + team identity/lifecycle (roster, watchdog, broadcast, rotation) for DeepSeek Harness (dsh). Formerly dsh-session-link-pro.",
+  "name": "dsh-team-agency",
+  "version": "0.9.0-agency.1",
+  "description": "a team full of agent — team identity, cross-session messaging and lifecycle for DeepSeek Harness (dsh). Fork of dsh-team-link.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -12,6 +12,7 @@
   },
   "files": [
     "lib",
+    "scripts",
     "cordis.patch.yml",
     "dsh-open.cmd",
     "register-protocol.ps1",
@@ -22,6 +23,8 @@
   ],
   "scripts": {
     "test": "node host-half.test.mjs && node client-half.test.mjs",
+    "test:fork": "node test/agency-fork.test.mjs",
+    "test:all": "node host-half.test.mjs && node client-half.test.mjs && node test/adaptation-030.test.mjs && node test/adaptation-040.test.mjs && node test/agency-fork.test.mjs",
     "test:adaptation": "node test/adaptation-030.test.mjs",
     "test:adaptation:040": "node test/adaptation-040.test.mjs"
   },
@@ -56,10 +59,6 @@
     "plugin"
   ],
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/shenhuanageshei/dsh-team-link.git"
-  },
   "dependencies": {
     "schemastery": "^3.0.0"
   },

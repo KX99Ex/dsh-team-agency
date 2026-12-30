@@ -30,7 +30,7 @@
 ## 四、部署（改完代码怎么让它生效）
 
 **接线 = `link:`（目录链接直指本仓目录）**：desktop profile 的 `package.json` 写
-`"dsh-team-link": "link:D:/workspace/dsh-plugins/dsh-team-link"`，且 `<profile>/node_modules/dsh-team-link`
+`"dsh-team-agency": "link:D:/workspace/dsh-plugins/dsh-team-agency"`，且 `<profile>/node_modules/dsh-team-agency`
 是指向本仓的目录链接（本机实测为符号链接 `SymbolicLink`：`fsutil reparsepoint query` → reparse tag
 `0xA000000C`；旧措辞的 `junction` 即指这条链接）⇒ **改完代码重启即生效**，没有拷贝步骤。
 
@@ -58,7 +58,7 @@
 [`docs/verification-log.md`](docs/verification-log.md) 的「2026-09-29 DSH 0.2.0-rc.1 preset pin 换代」一节。
 
 **宿主换代还必复核动态运行时上下文两面（2026-10-10 批 C 补立，与上面那条 preset pin 并列）**：批 C 起，资源行不再挂在
-`systemPrompt.section()` 上，而是挂在宿主的**动态运行时上下文**通道 `systemPrompt.context()`（`name="team-link:resources"`、
+`systemPrompt.section()` 上，而是挂在宿主的**动态运行时上下文**通道 `systemPrompt.context()`（`name="team-agency:resources"`、
 `order=130` 裸常量）⇒ 换代复核的**静态核对清单里必须点名这两个名字：`context` 与 `getContextOrder`**。
 **为什么泛化句抓不到它**：上面那条纪律只说「静态核对本仓实际调用的宿主服务方法名」，而**本仓并不调用 `getContextOrder`**
 （`order` 走的是契约允许的任意有限常量）—— 按「实际调用面」核对，这个名字永远不会进清单；而宿主一旦把它改名或移走，
@@ -67,7 +67,7 @@
 （`SANDBOX_POLICY 110` / `APPROVAL_POLICY 115` / `SUBAGENT_DELEGATION 120`）与 130 未被占用。
 判据与读数见 [`docs/verification-log.md`](docs/verification-log.md) 的「2026-10-10 批 C」与其分歧修复轮两节。
 
-**宿主换代还必复核「HTTP 读路由的准入面」与「agentTeams 读面」（2026-11-19 0.6.2 补立；2026-12-08 按真机读数**改写**，与上面三条并列）**：两条读路由（`GET /team-link/export`、`GET /team-link/panel`）的准入**只能由本插件自己在 handler 里向 `connection` 服务要**，不能假设平台代劳。**0.6.2 曾写反过**：它断言「0.2.2-rc.2 删了 `connection.requestRejection`、改由平台在 handler 之前准入并把 `peer` 作第三参数交进来」—— 2026-12-08 对 0.2.2-rc.5 桌面版逐条复核，**两半都不成立**：`requestRejection` 仍在（`dsh-client-connection/lib/index.js:737`，是 `admit` 的一层薄包装，`admit` 在 `:742`），而 `WebRoute` **没有 `auth` 字段**、handler 只有两个参数（`dsh-host-webserver/src/index.ts:52-57`；调用点 `lib/index.js:471` 是 `await responder.handler(req, res)`）。后果是面板恒回 **503**（真机症状：「⚠ 面板数据不可用：面板路由返回 HTTP 503」），0.6.3 才修好。
+**宿主换代还必复核「HTTP 读路由的准入面」与「agentTeams 读面」（2026-11-19 0.6.2 补立；2026-12-08 按真机读数**改写**，与上面三条并列）**：两条读路由（`GET /team-agency/export`、`GET /team-agency/panel`）的准入**只能由本插件自己在 handler 里向 `connection` 服务要**，不能假设平台代劳。**0.6.2 曾写反过**：它断言「0.2.2-rc.2 删了 `connection.requestRejection`、改由平台在 handler 之前准入并把 `peer` 作第三参数交进来」—— 2026-12-08 对 0.2.2-rc.5 桌面版逐条复核，**两半都不成立**：`requestRejection` 仍在（`dsh-client-connection/lib/index.js:737`，是 `admit` 的一层薄包装，`admit` 在 `:742`），而 `WebRoute` **没有 `auth` 字段**、handler 只有两个参数（`dsh-host-webserver/src/index.ts:52-57`；调用点 `lib/index.js:471` 是 `await responder.handler(req, res)`）。后果是面板恒回 **503**（真机症状：「⚠ 面板数据不可用：面板路由返回 HTTP 503」），0.6.3 才修好。
 ⇒ 换代复核的静态清单必须点名三处，且**每处都要有源档读数**（不许拿「升级指南说」当证据）：① 宿主 `@deepseek-ai/dsh-host-webserver` 的 `WebRoute` 是否新增了 `auth` 或第三个 `peer` 参数（`src/index.ts` 的接口定义 ＋ `lib/index.js` 的调用点**两处都要看**，只看其一必错）；② `@deepseek-ai/dsh-client-connection` 的 `connection` 服务是否仍提供 `admit(request)` / `requestRejection(request)`，以及 `admit` 返回的形状（`{ peer }` 还是 `{ rejection }`）；③ `agentTeams` 服务的公开面有没有再变（0.6.2 的读数是：`tryMembership` / `listMembers` 已被删除，名册改由 `subagentCatalog` 投影给出 —— 该读数**本轮未复核**，换代时要自己重取）。
 **动态判据（必做，静态读数不足以证明路由可用）**：重启后 `curl` 两条路由各一次 —— 没有浏览器 cookie 时**必须回 401**（`connection.admit` 的裁决），回 503 就说明「准入没问出结论」，回 404 就说明路由没挂上。401/503/404 三态各自指向不同的断层，本仓 2026-12-08 正是靠这条区分出「路由在了但裁决没走通」。夹具侧对应两条 `U2（★ 适配回归锁）`（`omitConnection` / `connectionWithoutRejection` 下都要求**路由存在**）与两条 handler 级判据（只有两个参数时：已认证 ⇒ 200、`connection` 缺席 ⇒ 503）。读数见 `docs/verification-log.md` 的 2026-11-19 与 2026-12-08 两节。
 
@@ -90,11 +90,11 @@
 
 ## 七、状态的落点（settings ↔ 插件自己的文件）
 
-- **一个时刻只写一处**：`settings`（命名空间 `team-link`）在场时状态**只在 settings 里**，插件一个字节都不碰文件；
-  `settings` 不在场时，同一份状态原子写到 `<DSH_HOME 或 ~/.dsh>/team-link/policy.json`。**不要改成双写** —— 设计档
+- **一个时刻只写一处**：`settings`（命名空间 `team-agency`）在场时状态**只在 settings 里**，插件一个字节都不碰文件；
+  `settings` 不在场时，同一份状态原子写到 `<DSH_HOME 或 ~/.dsh>/team-agency/policy.json`。**不要改成双写** —— 设计档
   [`docs/policy-persistence-design-2026-09-27.md`](docs/policy-persistence-design-2026-09-27.md) §7 已把双写列为明确不做。
-- **落点可核是红线**：`team_link_roster action=get` 与 `team_link_status` 的**首行**必须继续给出三态之一
-  （`存储：设置服务（team-link 命名空间）` / `存储：文件 <绝对路径>` / `⚠ 存储：仅进程内存（重启即失）—— 原因：…`）。
+- **落点可核是红线**：`team_agency_roster action=get` 与 `team_agency_status` 的**首行**必须继续给出三态之一
+  （`存储：设置服务（team-agency 命名空间）` / `存储：文件 <绝对路径>` / `⚠ 存储：仅进程内存（重启即失）—— 原因：…`）。
   改读面时**先确认首行还在**：它是「状态此刻存在哪」唯一的用户可见出口。
 - **损坏档 = 插件不覆盖、落内存、如实报因（代码评审修复轮 🟡#1）**：`policy.json` 读不出 / 非法 JSON / 没有 `policy`
   对象时，插件**一律不覆盖**那份文件（每一次写都直接在留痕里说「未落盘、该文件未被覆盖」），状态落进程内存，
@@ -113,9 +113,9 @@
 
 代码里永远不要去读 `<profile>/cordis.patch.yml`。迁移是一次性手工动作，由父侧/实做者执行：
 
-1. 读出宿主配置里 `team-link.config.teams` 的内容（本仓不代劳，见上）；
-2. 写成 `<DSH_HOME 或 ~/.dsh>/team-link/policy.json`，形状 `{ "schema": 1, "savedAt": "<ISO>", "foldedAt": null, "policy": { …与 settings 命名空间同键集… } }`；
-3. **可核（别跳过）**：在该会话里跑 `team_link_roster action=get` —— 期望**首行**是 `存储：文件 <绝对路径>`，且名册里**看得见**迁移过来的团队（如 `threat-intel`）。
+1. 读出宿主配置里 `team-agency.config.teams` 的内容（本仓不代劳，见上）；
+2. 写成 `<DSH_HOME 或 ~/.dsh>/team-agency/policy.json`，形状 `{ "schema": 1, "savedAt": "<ISO>", "foldedAt": null, "policy": { …与 settings 命名空间同键集… } }`；
+3. **可核（别跳过）**：在该会话里跑 `team_agency_roster action=get` —— 期望**首行**是 `存储：文件 <绝对路径>`，且名册里**看得见**迁移过来的团队（如 `threat-intel`）。
    这两步读数各抄一条进 `docs/verification-log.md`（迁移前 / 迁移后）。
 4. 导入本身**不产生任何写**（`savedAt` 应保持你写进去的那一个）；此后由插件按上面的折叠规则接手。
 
@@ -133,7 +133,7 @@
   但要在回复里**说清「这一轮白跑了」**（不假装修复过）。另外：**动手前先给未提交的工作上保险**
   （`git stash create` + `git update-ref refs/wip/<名字>` 不碰工作树 ✓）。
 - **本部署的状态事实源是 `policy.json`，不是设置 UI 的 `teams` 键**：宿主没有可用的 `settings.register()`（落点行原因码 `no-register`），
-  插件的状态落在 `<DSH_HOME>/team-link/policy.json`。**改团队状态请用工具**（`team_link_roster` 等）；
+  插件的状态落在 `<DSH_HOME>/team-agency/policy.json`。**改团队状态请用工具**（`team_agency_roster` 等）；
   **在设置 UI 里改 `teams` 键不会生效**（插件不读宿主配置）。roster 的恢复梯子里那句「设置 UI 直接改 teams 键」在本部署**不可用**。
 - **★ `fs.rmSync(dir, { recursive: true })` 会跟随目录 junction，删掉链接目标的内容**（2026-10-13 实测事故，代价 = 本仓 `node_modules` 被清空）：
   本仓既有做法（`docs/verification-log.md:1068` 记录的「`%TEMP%` 临时副本 + junction 指回仓内 `node_modules`」）**必须补上这一条规避** ——

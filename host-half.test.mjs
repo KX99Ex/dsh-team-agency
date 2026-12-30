@@ -1,4 +1,4 @@
-// Unit smoke test for the dsh-team-link host half: drives the
+// Unit smoke test for the dsh-team-agency host half: drives the
 // registered agent/pre-step listener through a real cordis waterfall with a
 // stubbed sessionReferenceResolver (upstream deep-link behavior, unchanged),
 // then exercises the three -pro tools against stubbed services.
@@ -89,7 +89,7 @@ const CWD = "C:/dev/demo";
 // `.test-tmp/session-target-<ts>.json` 上 ENOENT 崩、退出码 1。
 // 落在 os.tmpdir() 之下，顺带让跑测期间的工作树保持干净（不必再靠 .gitignore）。
 // ---------------------------------------------------------------------------
-const TEST_ROOT = mkdtempSync(path.join(tmpdir(), "dsh-team-link-test-"));
+const TEST_ROOT = mkdtempSync(path.join(tmpdir(), "dsh-team-agency-test-"));
 // t-8/task-9 F: 崩溃路径的兜底 —— 套件末尾的 rmSync 只在**跑完**时执行，中途 uncaught 会留一份
 // 临时根（本轮调试期实测留了 8 份）。挂一个 exit 钩子：正常退出与 uncaught 崩溃都会走到它。
 process.on("exit", () => { try { rmSync(TEST_ROOT, { recursive: true, force: true }); } catch { /* 收尾不许再抛 */ } });
@@ -149,7 +149,7 @@ function makeTargetAgent(status = "idle") {
 
 /**
  * Settings service stub covering the two namespaces the plugin registers
- * (`team-link` and, for the one-time rename migration, `session-link-pro`).
+ * (`team-agency` and, for the one-time rename migration, `session-link-pro`).
  * `register` returns the same `get()`/`update(patch)` scope shape the real
  * `settings` service does, so the policy store (and the watchdog list it now
  * carries) is exercised through its real settings path, not the memory fallback.
@@ -212,7 +212,7 @@ function makeSettings(seed = {}, { settingsRegisterThrows = false, legacyRegiste
 					// 插件调的是 `settings.register()` **返回的那个 scope** 的 `update`
 					// （`lib/index.js:1967 await scope.update(patch)`，scope 在 `attach()` 里由本工厂的返回值捕获），
 					// 而 `namespaces` Map 里存的是 `state`（`{ base, data, updates }`）—— 它**根本没有 `update` 字段**。
-					// ⇒ 旧夹具 `namespaces.get("team-link").update = …` 打在死代码上：异常一次都没抛过，
+					// ⇒ 旧夹具 `namespaces.get("team-agency").update = …` 打在死代码上：异常一次都没抛过，
 					// 续期**真的写盘成功了**，而 U12 照样绿（哪天 try/catch 被删，它还是绿）。
 					// 这一格是活查开关：夹具把它设成 Error ⇒ 下面这一句就在**真到达路径**上抛出来。
 					// 缺省 `undefined` ⇒ 一字不差地保留本桩的历史行为（其余夹具零影响）。
@@ -1111,7 +1111,7 @@ function makeFencedConnection() {
 
 /**
  * One request/response pair for driving a registered route handler by hand —
- * the same seam the existing /team-link/export traversal case uses. A Node
+ * the same seam the existing /team-agency/export traversal case uses. A Node
  * IncomingMessage always carries `method` and a response always has writeHead
  * / setHeader / end, so this stub carries them too (the route code under test
  * is exercised through the real handler, never a re-implementation).
@@ -1346,7 +1346,7 @@ function setup({
 	resumeRecords.push(...sessions, ...[senderAgent, targetAgent, runnerAgent, ...extraAgentObjects].map((agent) => ({ header: { id: agent.id, cwd: agent.session?.header?.cwd ?? CWD }, live: !hidden.has(agent.id), persisted: true })));
 	const uq = makeUserQuestions([...askScript]);
 	const settings = useSettings || lateSettings
-		? makeSettings(pendingSeed === undefined ? settingsSeed : { ...(settingsSeed ?? {}), "team-link": { ...((settingsSeed ?? {})["team-link"] ?? {}), pendingCreates: [...((settingsSeed ?? {})["team-link"]?.pendingCreates ?? []), ...(Array.isArray(pendingSeed) ? pendingSeed : [pendingSeed])] } }, { settingsRegisterThrows, legacyRegisterThrows, legacyGetThrows, settingsUpdateThrows, settingsUpdateDelayMs })
+		? makeSettings(pendingSeed === undefined ? settingsSeed : { ...(settingsSeed ?? {}), "team-agency": { ...((settingsSeed ?? {})["team-agency"] ?? {}), pendingCreates: [...((settingsSeed ?? {})["team-agency"]?.pendingCreates ?? []), ...(Array.isArray(pendingSeed) ? pendingSeed : [pendingSeed])] } }, { settingsRegisterThrows, legacyRegisterThrows, legacyGetThrows, settingsUpdateThrows, settingsUpdateDelayMs })
 		: undefined;
 	ctx.provide("sessionReferenceResolver", resolver);
 	ctx.provide("tools", { register(tool) { registeredTools.push(tool); return () => {}; } });
@@ -1440,10 +1440,10 @@ function setup({
 	// 于是「既无路径又给了种子」会一路走到 `path.join(null, …)` 抛 TypeError。现在两种输入在
 	// setup 里就明确互斥：没有路径就没有落点可种，种子被跳过。
 	if (policyDir !== null && policySeed !== undefined) {
-		mkdirSync(path.join(policyDir, "team-link"), { recursive: true });
+		mkdirSync(path.join(policyDir, "team-agency"), { recursive: true });
 		// `policySeed` 也可以是**原文**（字符串）：U11 的损坏档夹具要的正是**一份坏 JSON**，而
 		// 这一步发生在 `apply(ctx)` 之前 —— 只有这样 `loadPolicyFile` 才读得到它。
-		writeFileSync(path.join(policyDir, "team-link", "policy.json"), typeof policySeed === "string" ? policySeed : JSON.stringify(policySeed, null, 2), "utf8");
+		writeFileSync(path.join(policyDir, "team-agency", "policy.json"), typeof policySeed === "string" ? policySeed : JSON.stringify(policySeed, null, 2), "utf8");
 	}
 	__testing.setPolicyHomeInject(policyDir === null ? { env: {}, homedir: () => "" } : { env: { DSH_HOME: policyDir }, homedir: () => policyDir });
 	apply(ctx);
@@ -1571,15 +1571,15 @@ check("dsh:// in markdown destination injected", decision9.messages.length === 2
 // -pro: registration surface
 // ---------------------------------------------------------------------------
 
-check("four tools registered", ["team_link_list_sessions", "team_link_export", "team_link_send", "team_link_watch"].every((name) => env.tool(name) !== undefined));
-check("export route registered", env.routes.filter((route) => route.kind === "exact" && route.path === "/team-link/export").length === 1);
-check("C 批 W1 前置: the read-only team panel route is registered beside it, on the same exact-path shape", env.routes.filter((route) => route.path === "/team-link/panel").length === 1);
+check("four tools registered", ["team_agency_list_sessions", "team_agency_export", "team_agency_send", "team_agency_watch"].every((name) => env.tool(name) !== undefined));
+check("export route registered", env.routes.filter((route) => route.kind === "exact" && route.path === "/team-agency/export").length === 1);
+check("C 批 W1 前置: the read-only team panel route is registered beside it, on the same exact-path shape", env.routes.filter((route) => route.path === "/team-agency/panel").length === 1);
 
 // ---------------------------------------------------------------------------
 // -pro: list tool
 // ---------------------------------------------------------------------------
 
-const listTool = env.tool("team_link_list_sessions");
+const listTool = env.tool("team_agency_list_sessions");
 const listOut = await listTool.execute({}, execFor(env.senderAgent));
 check("list shows same-project sessions", listOut.includes("session-target") && listOut.includes("session-runner") && listOut.includes("session-cold"));
 check("list hides other-project sessions by default", !listOut.includes("session-other"));
@@ -1657,7 +1657,7 @@ const lvEnv = setup({
 		"session-lv-blocked": { phase: "blocked", activation: "disarmed", roundsStarted: 70, maxGoalRounds: 70, blockedReason: { code: "round-limit", message: "round limit reached" } },
 	},
 });
-const lvOut = await lvEnv.tool("team_link_list_sessions").execute({}, execFor(lvEnv.senderAgent));
+const lvOut = await lvEnv.tool("team_agency_list_sessions").execute({}, execFor(lvEnv.senderAgent));
 check("liveness: every listed session carries one 活性 row", (lvOut.match(/^    活性：/gmu) ?? []).length === lvIds.length);
 check("liveness: all five verdicts are rendered", ["verdict=silent-idle", "verdict=ok", "verdict=goal-disarmed", "verdict=long-running", "verdict=dead"].every((needle) => lvOut.includes(needle)));
 check("liveness: goal phase/activation/rounds are rendered", lvOut.includes("goal=active/armed(12/70)") && lvOut.includes("goal=active/disarmed(3/70)"));
@@ -1673,7 +1673,7 @@ const noGoalsEnv = setup({
 	eventsBySession: { "session-lv-silent": ancientEvents("silent") },
 	extraAgents: [{ id: "session-lv-silent", status: "idle" }],
 });
-const noGoalsOut = await noGoalsEnv.tool("team_link_list_sessions").execute({}, execFor(noGoalsEnv.senderAgent));
+const noGoalsOut = await noGoalsEnv.tool("team_agency_list_sessions").execute({}, execFor(noGoalsEnv.senderAgent));
 check("liveness: without the goals service the goal face degrades to ? and the list still works", noGoalsOut.includes("goal=?") && !noGoalsOut.includes("列出会话失败"));
 check("liveness: without the goals service the no-goal verdict path still fires", noGoalsOut.includes("verdict=silent-idle"));
 
@@ -1704,7 +1704,7 @@ const winEnv = setup({
 		if (winInFlightAtFirstResolve === 0) winInFlightAtFirstResolve = winStarted;
 	},
 });
-const winOut = await winEnv.tool("team_link_list_sessions").execute({}, execFor(winEnv.senderAgent));
+const winOut = await winEnv.tool("team_agency_list_sessions").execute({}, execFor(winEnv.senderAgent));
 const winRows = winOut.split(/\n(?=- session-win-)/u).filter((block) => block.startsWith("- session-win-"));
 const winRowOf = (id) => winRows.find((block) => block.startsWith(`- ${id} `));
 
@@ -1742,7 +1742,7 @@ const exportEvents = [
 const exportEnv = setup({ sessions, eventsBySession: { "session-target": exportEvents } });
 const tmpDir = path.join(TEST_ROOT, "export");
 rmSync(tmpDir, { recursive: true, force: true });
-const exportTool = exportEnv.tool("team_link_export");
+const exportTool = exportEnv.tool("team_agency_export");
 const exportOut = await exportTool.execute({ sessionId: "session-target", outputDir: tmpDir }, execFor(exportEnv.senderAgent));
 check("export reports two files", exportOut.includes("已导出会话") && exportOut.includes(".md") && exportOut.includes(".json"));
 const mdPath = exportOut.split("\n").map((line) => line.replace("- ", "").trim()).find((line) => line.endsWith(".md"));
@@ -1755,7 +1755,7 @@ check("markdown renders tool result", md.includes("结果文本") && md.includes
 check("markdown has header block", md.includes("# 会话导出") && md.includes("session-target"));
 const json = jsonPath !== undefined ? JSON.parse(await readFile(jsonPath, "utf8")) : {};
 check("json keeps full event log", json.eventCount === 4 && Array.isArray(json.events) && json.events.length === 4);
-check("json marks exporter", json.exporter === "dsh-team-link");
+check("json marks exporter", json.exporter === "dsh-team-agency");
 const exportMissing = await exportTool.execute({ sessionId: "session-nope", outputDir: tmpDir }, execFor(exportEnv.senderAgent));
 check("export of unknown session reports failure", exportMissing.includes("导出失败"));
 
@@ -1768,16 +1768,16 @@ const escEvents = [{ type: "user/message", seq: 1, time: 1, data: { id: "e1", ro
 const escEnv = setup({ sessions: [{ header: { id: "../../escaped", createdAt: 1000, cwd: CWD }, live: true, persisted: true }], eventsBySession: { "../../escaped": escEvents } });
 const escDir = path.join(TEST_ROOT, "escape");
 rmSync(escDir, { recursive: true, force: true });
-const escOut = await escEnv.tool("team_link_export").execute({ sessionId: "../../escaped", outputDir: escDir }, execFor(escEnv.senderAgent));
+const escOut = await escEnv.tool("team_agency_export").execute({ sessionId: "../../escaped", outputDir: escDir }, execFor(escEnv.senderAgent));
 const escFiles = escOut.split("\n").map((line) => line.replace("- ", "").trim()).filter((line) => line.endsWith(".md") || line.endsWith(".json"));
 check("评审 #2: the export tool and the download route share one filename invariant — a traversal-shaped id is written inside the export dir under the sanitised name", escFiles.length === 2 && escFiles.every((file) => path.dirname(path.resolve(file)) === escDir && /^\.\._\.\._escaped-\d{8}-\d{6}\.(md|json)$/u.test(path.basename(file))) && !existsSync(path.resolve(escDir, "..", "escaped-")));
 
 const routeEnv = setup({ sessions: [{ header: { id: "../../escaped", createdAt: 1000, cwd: CWD }, live: true, persisted: true }], eventsBySession: { "../../escaped": escEvents } });
-const exportRoute = routeEnv.routes.find((route) => route.path === "/team-link/export");
+const exportRoute = routeEnv.routes.find((route) => route.path === "/team-agency/export");
 let routeResult;
 // 批次 1 (§4.1 ③): the fixture now states its method — a real IncomingMessage
 // always carries one, and the route has a method whitelist to answer.
-await exportRoute.handler({ method: "GET", url: "/team-link/export?session=../../escaped&format=md" }, { writeHead(code, headers) { routeResult = { code, headers }; }, end() {} }, ADMITTED_PEER);
+await exportRoute.handler({ method: "GET", url: "/team-agency/export?session=../../escaped&format=md" }, { writeHead(code, headers) { routeResult = { code, headers }; }, end() {} }, ADMITTED_PEER);
 check("评审 #2: the download header uses the same invariant (no separator can reach content-disposition)", routeResult.code === 200 && routeResult.headers["content-disposition"] === 'attachment; filename=".._.._escaped.md"');
 
 // ---------------------------------------------------------------------------
@@ -1785,7 +1785,7 @@ check("评审 #2: the download header uses the same invariant (no separator can 
 // ---------------------------------------------------------------------------
 
 const sendEnv = setup({ sessions, askScript: ["发送", "接收"] });
-const sendTool = sendEnv.tool("team_link_send");
+const sendTool = sendEnv.tool("team_agency_send");
 const sendOut = await sendTool.execute({ targetSessionId: "session-target", message: "联调提醒：接口地址已切换" }, execFor(sendEnv.senderAgent));
 check("send reports wake delivery", sendOut.includes("已投递") && sendOut.includes("唤醒"));
 check("idle target received followup() once", sendEnv.targetCalls.followedup.length === 1 && sendEnv.targetCalls.injected.length === 0 && sendEnv.targetCalls.steered.length === 0);
@@ -1808,7 +1808,7 @@ check("receiver confirmation asked on target agent", sendEnv.uq.requests[1].ques
 // ---------------------------------------------------------------------------
 
 const steerEnv = setup({ sessions, askScript: ["发送", "接收"], targetStatus: "running" });
-const steerOut = await steerEnv.tool("team_link_send").execute({ targetSessionId: "session-target", message: "快停，发现冲突" }, execFor(steerEnv.senderAgent));
+const steerOut = await steerEnv.tool("team_agency_send").execute({ targetSessionId: "session-target", message: "快停，发现冲突" }, execFor(steerEnv.senderAgent));
 check("running target reports current-turn injection", steerOut.includes("已投递") && steerOut.includes("当前回合"));
 check("running target received steer() once", steerEnv.targetCalls.steered.length === 1 && steerEnv.targetCalls.injected.length === 0 && steerEnv.targetCalls.followedup.length === 0);
 
@@ -1817,7 +1817,7 @@ check("running target received steer() once", steerEnv.targetCalls.steered.lengt
 // ---------------------------------------------------------------------------
 
 const pairEnv = setup({ sessions, askScript: ["发送", "配对：双向免确认"] });
-const pairTool = pairEnv.tool("team_link_send");
+const pairTool = pairEnv.tool("team_agency_send");
 const pairOut1 = await pairTool.execute({ targetSessionId: "session-target", message: "建对第一条" }, execFor(pairEnv.senderAgent));
 check("pairing send delivers", pairOut1.includes("已投递") && pairEnv.targetCalls.followedup.length === 1);
 check("pair option offered on receiver confirm", pairEnv.uq.requests[1].questions[0].options.some((option) => option.label.startsWith("配对")));
@@ -1831,10 +1831,10 @@ check("pairing auto-relays in reverse direction", revOut.includes("已配对") &
 // ---------------------------------------------------------------------------
 
 const rejectEnv = setup({ sessions, askScript: ["发送", "拒绝并屏蔽该会话", "发送"] });
-const rejectOut = await rejectEnv.tool("team_link_send").execute({ targetSessionId: "session-target", message: "第一条" }, execFor(rejectEnv.senderAgent));
+const rejectOut = await rejectEnv.tool("team_agency_send").execute({ targetSessionId: "session-target", message: "第一条" }, execFor(rejectEnv.senderAgent));
 check("rejection reports block", rejectOut.includes("拒绝并屏蔽"));
 check("rejected message not delivered", rejectEnv.targetCalls.injected.length === 0 && rejectEnv.targetCalls.followedup.length === 0);
-const blockedOut = await rejectEnv.tool("team_link_send").execute({ targetSessionId: "session-target", message: "第二条" }, execFor(rejectEnv.senderAgent));
+const blockedOut = await rejectEnv.tool("team_agency_send").execute({ targetSessionId: "session-target", message: "第二条" }, execFor(rejectEnv.senderAgent));
 check("follow-up blocked without receiver ask", blockedOut.includes("已屏蔽") && rejectEnv.uq.requests.length === 2);
 
 // ---------------------------------------------------------------------------
@@ -1842,7 +1842,7 @@ check("follow-up blocked without receiver ask", blockedOut.includes("已屏蔽")
 // ---------------------------------------------------------------------------
 
 const cancelEnv = setup({ sessions, askScript: ["取消"] });
-const cancelOut = await cancelEnv.tool("team_link_send").execute({ targetSessionId: "session-target", message: "算了" }, execFor(cancelEnv.senderAgent));
+const cancelOut = await cancelEnv.tool("team_agency_send").execute({ targetSessionId: "session-target", message: "算了" }, execFor(cancelEnv.senderAgent));
 check("cancel reports refusal", cancelOut.includes("已取消"));
 check("canceled message not delivered", cancelEnv.targetCalls.injected.length === 0 && cancelEnv.targetCalls.followedup.length === 0 && cancelEnv.uq.requests.length === 1);
 
@@ -1851,9 +1851,9 @@ check("canceled message not delivered", cancelEnv.targetCalls.injected.length ==
 // ---------------------------------------------------------------------------
 
 const guardEnv = setup({ sessions, askScript: [] });
-const selfOut = await guardEnv.tool("team_link_send").execute({ targetSessionId: "session-self", message: "自发自收" }, execFor(guardEnv.senderAgent));
+const selfOut = await guardEnv.tool("team_agency_send").execute({ targetSessionId: "session-self", message: "自发自收" }, execFor(guardEnv.senderAgent));
 check("self-send refused", selfOut.includes("不能是当前会话"));
-const deadOut = await guardEnv.tool("team_link_send").execute({ targetSessionId: "session-cold", message: "喂" }, execFor(guardEnv.senderAgent));
+const deadOut = await guardEnv.tool("team_agency_send").execute({ targetSessionId: "session-cold", message: "喂" }, execFor(guardEnv.senderAgent));
 check("dead target refused", deadOut.includes("没有活动代理"));
 
 // ---------------------------------------------------------------------------
@@ -1879,23 +1879,23 @@ const hintEnv = setup({
 		{ id: "session-child", status: "idle", cwd: `${CWD}/ws`, origin: "subagent" },
 	],
 });
-const hintOut = await hintEnv.tool("team_link_send").execute({ targetSessionId: "session-typo", message: "喂" }, execFor(hintEnv.senderAgent));
+const hintOut = await hintEnv.tool("team_agency_send").execute({ targetSessionId: "session-typo", message: "喂" }, execFor(hintEnv.senderAgent));
 check("no-agent: the refusal leads with ❌ 未投递 — a failure may never be read as a queued send", hintOut.startsWith("❌ 未投递：目标会话 session-typo 没有活动代理"));
 check("no-agent: the legacy sentence stays word for word", hintOut.includes("（未在本壳中打开或已退出）。仅支持投递到存活会话。"));
 check("no-agent: it lists the caller's own workspace, one live session per line with its state", hintOut.includes("当前工作区其他存活会话（共 2 个）：") && hintOut.includes("\n  - session-peer-a（运行中）") && hintOut.includes("\n  - session-peer-b（空闲）"));
 check("no-agent: ...and only those — another workspace, a subagent, the caller and the other roots stay out", !hintOut.includes("session-elsewhere") && !hintOut.includes("session-child") && !hintOut.includes("session-self") && !hintOut.includes("session-target") && !hintOut.includes("session-runner"));
-check("no-agent: the recovery hint names the id check, the sidebar re-open and list_sessions", hintOut.includes("请对照上列 id 核对目标 id（常见错误：转录错位）") && hintOut.includes("在侧边栏打开目标会话一次使其恢复为活动代理") && hintOut.includes("team_link_list_sessions"));
+check("no-agent: the recovery hint names the id check, the sidebar re-open and list_sessions", hintOut.includes("请对照上列 id 核对目标 id（常见错误：转录错位）") && hintOut.includes("在侧边栏打开目标会话一次使其恢复为活动代理") && hintOut.includes("team_agency_list_sessions"));
 
 const hintCapEnv = setup({
 	sessions: [],
 	selfCwd: `${CWD}/ws`,
 	extraAgents: Array.from({ length: 12 }, (_, index) => ({ id: `session-peer-${index}`, status: index === 0 ? "running" : "idle", cwd: `${CWD}/ws` })),
 });
-const hintCapOut = await hintCapEnv.tool("team_link_send").execute({ targetSessionId: "session-typo", message: "喂" }, execFor(hintCapEnv.senderAgent));
+const hintCapOut = await hintCapEnv.tool("team_agency_send").execute({ targetSessionId: "session-typo", message: "喂" }, execFor(hintCapEnv.senderAgent));
 check("no-agent: the hint list stops at 10 and declares the bound instead of hiding it", hintCapOut.includes("当前工作区其他存活会话（共 12 个，仅列前 10 个）：") && (hintCapOut.match(/\n  - session-peer-/gu) ?? []).length === 10);
 
 const hintSoloEnv = setup({ sessions: [], selfCwd: `${CWD}/solo` });
-const hintSoloOut = await hintSoloEnv.tool("team_link_send").execute({ targetSessionId: "session-typo", message: "喂" }, execFor(hintSoloEnv.senderAgent));
+const hintSoloOut = await hintSoloEnv.tool("team_agency_send").execute({ targetSessionId: "session-typo", message: "喂" }, execFor(hintSoloEnv.senderAgent));
 check("no-agent: with no other live session in the workspace the list degrades to one honest sentence", hintSoloOut.startsWith("❌ 未投递") && hintSoloOut.includes("当前工作区无其他存活会话。") && !hintSoloOut.includes("当前工作区其他存活会话"));
 
 // ---------------------------------------------------------------------------
@@ -1925,7 +1925,7 @@ const loneEnv = setup({
 	sessions: [{ header: { id: "session-emoji", createdAt: 5000, cwd: CWD }, live: false, persisted: true }],
 	eventsBySession: { "session-emoji": loneTopicEvents },
 });
-const loneListTool = loneEnv.tool("team_link_list_sessions");
+const loneListTool = loneEnv.tool("team_agency_list_sessions");
 const setLoneTopic = (text) => { loneTopicEvents[0].data.content[0].text = text; };
 /** Run the list tool on one topic and return the whole output plus its 主题段. */
 const listForTopic = async (topic) => {
@@ -1967,7 +1967,7 @@ const truncEnv = setup({
 });
 const truncDir = path.join(TEST_ROOT, "lone");
 rmSync(truncDir, { recursive: true, force: true });
-const truncOut = await truncEnv.tool("team_link_export").execute({ sessionId: "session-long", outputDir: truncDir }, execFor(truncEnv.senderAgent));
+const truncOut = await truncEnv.tool("team_agency_export").execute({ sessionId: "session-long", outputDir: truncDir }, execFor(truncEnv.senderAgent));
 const truncMdPath = truncOut.split("\n").map((line) => line.replace("- ", "").trim()).find((line) => line.endsWith(".md"));
 const truncMd = truncMdPath === undefined ? "" : await readFile(truncMdPath, "utf8");
 check("export md artifact written for the oversized text", truncMdPath !== undefined);
@@ -1981,7 +1981,7 @@ rmSync(truncDir, { recursive: true, force: true });
 //     must not be written into the TARGET session's log by the relay banner.
 const poisonText = `${"y".repeat(5)}\uD83D 断开的负载`;
 const poisonEnv = setup({ sessions, askScript: ["发送", "接收"] });
-await poisonEnv.tool("team_link_send").execute({ targetSessionId: "session-target", message: poisonText }, execFor(poisonEnv.senderAgent));
+await poisonEnv.tool("team_agency_send").execute({ targetSessionId: "session-target", message: poisonText }, execFor(poisonEnv.senderAgent));
 check("sender confirm dialog has no lone surrogate", poisonEnv.uq.requests[0] !== undefined && !hasLone(dialogTextOf(poisonEnv.uq.requests[0].questions)));
 check("receiver confirm dialog has no lone surrogate", poisonEnv.uq.requests[1] !== undefined && !hasLone(dialogTextOf(poisonEnv.uq.requests[1].questions)));
 const poisonDelivered = poisonEnv.targetCalls.followedup[0];
@@ -2002,7 +2002,7 @@ check("injected snapshot keeps its text", linkDecision.messages.length === 2 && 
 //     targetSessionId must not have that half-emoji echoed into its own history
 //     by the refusal text.
 const echoEnv = setup({ sessions, askScript: [] });
-const echoOut = await echoEnv.tool("team_link_send").execute({ targetSessionId: "session-nope\uD83D", message: "x" }, execFor(echoEnv.senderAgent));
+const echoOut = await echoEnv.tool("team_agency_send").execute({ targetSessionId: "session-nope\uD83D", message: "x" }, execFor(echoEnv.senderAgent));
 check("a refusal echoing a poisoned target id is repaired", !hasLone(echoOut));
 check("a refusal still names the target id it was given", echoOut.includes("session-nope"));
 
@@ -2015,18 +2015,18 @@ check("a missing snapshot context drops the injection instead of splicing undefi
 check("the direct prompt still survives without a snapshot", noContextDecision.messages.length === 1 && noContextDecision.messages[0]?.content?.[0]?.text === "参考 @session-abc123 继续");
 
 // ---------------------------------------------------------------------------
-// M1b (§3.2.2 / §3.2.4): team_link_watch registration surface
+// M1b (§3.2.2 / §3.2.4): team_agency_watch registration surface
 // ---------------------------------------------------------------------------
 
 const watchEnv = setup({
 	sessions: [{ header: { id: "session-target", createdAt: 1000, cwd: CWD }, live: true, persisted: true }],
 	useSettings: true,
 });
-const watchTool = watchEnv.tool("team_link_watch");
+const watchTool = watchEnv.tool("team_agency_watch");
 const watchExec = () => execFor(watchEnv.senderAgent);
-const teamLinkNs = () => watchEnv.settings.namespaces.get("team-link");
+const teamLinkNs = () => watchEnv.settings.namespaces.get("team-agency");
 check("watch tool registered", watchTool !== undefined);
-check("settings stub carries both namespaces (team-link + the pre-rename one)", watchEnv.settings.namespaces.has("team-link") && watchEnv.settings.namespaces.has("session-link-pro"));
+check("settings stub carries both namespaces (team-agency + the pre-rename one)", watchEnv.settings.namespaces.has("team-agency") && watchEnv.settings.namespaces.has("session-link-pro"));
 
 const noAgentOut = await watchTool.execute({ action: "register", targets: ["session-target"] }, { signal: new AbortController().signal });
 check("register without a live agent is refused", noAgentOut.includes("需要可交互的活动代理"));
@@ -2060,7 +2060,7 @@ check("register defaults to silent 10min / interval 5min / TTL 12h and de-duplic
 const regId = (reg1.match(/(wd-[0-9a-f-]{36})/u) ?? [])[1];
 check("registration id uses the wd- prefix", typeof regId === "string" && regId.startsWith("wd-"));
 check("the rejected requests wrote nothing to the store", teamLinkNs().data.watchdogs.length === 1);
-check("the accepted registration is persisted under the team-link watchdogs key", teamLinkNs().data.watchdogs[0].watcherSession === "session-self" && teamLinkNs().data.watchdogs[0].team === null);
+check("the accepted registration is persisted under the team-agency watchdogs key", teamLinkNs().data.watchdogs[0].watcherSession === "session-self" && teamLinkNs().data.watchdogs[0].team === null);
 
 const okBoundary = await watchTool.execute({ action: "register", targets: ["session-target"], silentMinutes: 10, intervalMinutes: 5, ttlHours: 24 }, watchExec());
 check("the documented boundaries are accepted (silent 10 / interval 5 / ttl 24)", okBoundary.includes("已注册看门狗") && okBoundary.includes("TTL 24.00h"));
@@ -2117,10 +2117,11 @@ const oneShotSurface = (time, text = "在干活") => [{
  * @param goals - goal views by session id.
  * @param targets - `{ sessionId: { events, status } }`.
  */
-function watchdogEnv({ goals = {}, targets = {}, selfStatus, selfGoal, watchdogs = undefined, teams = undefined, sections = undefined } = {}) {
+function watchdogEnv({ goals = {}, targets = {}, selfStatus, selfGoal, watchdogs = undefined, teams = undefined, sections = undefined, autoWatchdog = false } = {}) {
 	const ids = Object.keys(targets);
 	const eventsBySession = {};
 	for (const id of ids) eventsBySession[id] = targets[id].events;
+	const watchdogSeed = { ...(autoWatchdog ? { autoWatchdog: true } : {}), ...(watchdogs === undefined ? {} : { watchdogs }), ...(teams === undefined ? {} : { teams }), ...(sections === undefined ? {} : { sections }) };
 	const env = setup({
 		sessions: ids.map((id, index) => ({ header: { id, createdAt: 1000 + index, cwd: CWD }, live: true, persisted: true })),
 		eventsBySession,
@@ -2131,9 +2132,9 @@ function watchdogEnv({ goals = {}, targets = {}, selfStatus, selfGoal, watchdogs
 		// 批 1（FR-3/FR-7）：把一个既有注册直接种进命名空间 —— 这就是「重启后盘上的注册」
 		// 那一档夹具（本批的两条新判据面都活在**已有注册**上：workbench digest 只对
 		// origin:"auto" 那一条开放，attach 重挂整件事也只在持久化注册上有意义）。
-		...(watchdogs === undefined && teams === undefined && sections === undefined ? {} : { settingsSeed: { "team-link": { ...(watchdogs === undefined ? {} : { watchdogs }), ...(teams === undefined ? {} : { teams }), ...(sections === undefined ? {} : { sections }) } } }),
+		...(Object.keys(watchdogSeed).length === 0 ? {} : { settingsSeed: { "team-agency": watchdogSeed } }),
 	});
-	return { ...env, eventsBySession, watch: env.tool("team_link_watch"), watchdog: __testing.watchdogFor(env.ctx) };
+	return { ...env, eventsBySession, watch: env.tool("team_agency_watch"), watchdog: __testing.watchdogFor(env.ctx) };
 }
 
 const armedGoal = (rounds = 12) => ({ phase: "active", activation: "armed", roundsStarted: rounds, maxGoalRounds: 70 });
@@ -2169,10 +2170,10 @@ await policyEnv.watchdog.patrol({ now: WD_NOW });
 // active-but-disarmed one — and nothing for armed / paused / blocked / running.
 check("only silent-idle, goal-disarmed and dead targets are ticked (§3.2.3)", policyEnv.senderCalls.followedup.length === 3);
 const disarmedTick = policyEnv.senderCalls.followedup.find((message) => message.content[0].text.includes("session-disarmed"));
-check("goal-disarmed tick carries the diagnosis and the legal resume loop (§3.2.3/§3.7)", disarmedTick !== undefined && disarmedTick.content[0].text === `[watchdog] 目标 session-disarmed 的 goal 处于 active-but-disarmed（可能原因：max-tokens 回合结束 / DSH 重启 / agent error，读数 ${stampOf(WD_NOW)}）。该状态不会自愈：请向用户说明并请求授权 resume；用户同意后调用 update_goal(action:"resume") 恢复续跑。复核用 team_link_list_sessions。`);
+check("goal-disarmed tick carries the diagnosis and the legal resume loop (§3.2.3/§3.7)", disarmedTick !== undefined && disarmedTick.content[0].text === `[watchdog] 目标 session-disarmed 的 goal 处于 active-but-disarmed（可能原因：max-tokens 回合结束 / DSH 重启 / agent error，读数 ${stampOf(WD_NOW)}）。该状态不会自愈：请向用户说明并请求授权 resume；用户同意后调用 update_goal(action:"resume") 恢复续跑。复核用 team_agency_list_sessions。`);
 check("armed-active / paused / blocked / running targets are never ticked (§3.7 four-state table)", policyEnv.senderCalls.followedup.every((message) => !/session-armed|session-paused|session-blocked|session-busy/u.test(message.content[0].text)));
 const silentTick = policyEnv.senderCalls.followedup.find((message) => message.content[0].text.includes("session-silent"));
-check("silent-idle tick body is exactly the §3.2.3 constant with status fields only", silentTick !== undefined && silentTick.content[0].text === `[watchdog] 目标 session-silent 失联征兆：verdict=silent-idle 静默 ${((WD_NOW - 1) / 60000).toFixed(1)}min（读数 ${stampOf(WD_NOW)}）。请用 team_link_list_sessions 复核后处置；误报或不再需要盯人可用 team_link_watch clear。`);
+check("silent-idle tick body is exactly the §3.2.3 constant with status fields only", silentTick !== undefined && silentTick.content[0].text === `[watchdog] 目标 session-silent 失联征兆：verdict=silent-idle 静默 ${((WD_NOW - 1) / 60000).toFixed(1)}min（读数 ${stampOf(WD_NOW)}）。请用 team_agency_list_sessions 复核后处置；误报或不再需要盯人可用 team_agency_watch clear。`);
 const deadTick = policyEnv.senderCalls.followedup.find((message) => message.content[0].text.includes("session-dead"));
 check("a target whose agent is gone ticks too (verdict=dead is tickable, §3.2.3)", deadTick !== undefined && /verdict=dead 静默 [\d.]+min（读数 /u.test(deadTick.content[0].text));
 
@@ -2229,7 +2230,7 @@ goneEnv.setHiddenAgent("session-self", true);
 await goneEnv.watchdog.patrol({ now: WD_NOW });
 check("a missing observer agent produces no tick", goneEnv.senderCalls.followedup.length === 0);
 check("the missing observer is marked on the signal face", goneEnv.watchdog.deadWatchers.size === 1);
-check("the registration survives a dead observer (kept until its TTL)", goneEnv.settings.namespaces.get("team-link").data.watchdogs.length === 1);
+check("the registration survives a dead observer (kept until its TTL)", goneEnv.settings.namespaces.get("team-agency").data.watchdogs.length === 1);
 goneEnv.setHiddenAgent("session-self", false);
 const goneList = await goneEnv.watch.execute({ action: "list" }, execFor(goneEnv.senderAgent));
 check("the signal face reports the dead observer while the registration is kept", goneList.includes("观察者=dead") && goneList.includes("共 1 个"));
@@ -2247,10 +2248,10 @@ const ttlEnv = watchdogEnv({ targets: { "session-armed": { events: oneShotSurfac
 // with no dependency on how long the rest of the test then takes.
 const ttlRegisteredAt = Date.now();
 const ttlReg = await ttlEnv.watch.execute({ action: "register", targets: ["session-armed"], ttlHours: 0.001 }, execFor(ttlEnv.senderAgent));
-const ttlEntry = ttlEnv.settings.namespaces.get("team-link").data.watchdogs[0];
+const ttlEntry = ttlEnv.settings.namespaces.get("team-agency").data.watchdogs[0];
 check("a fractional TTL is accepted and reflected in the expiry", ttlReg.includes("已注册看门狗") && ttlEntry.expiresAt > ttlEntry.createdAt && ttlEntry.expiresAt > ttlRegisteredAt);
 await ttlEnv.watchdog.patrol({ now: ttlEntry.expiresAt + 1 });
-check("an expired registration cleans itself up (§3.2.3 TTL)", ttlEnv.settings.namespaces.get("team-link").data.watchdogs.length === 0);
+check("an expired registration cleans itself up (§3.2.3 TTL)", ttlEnv.settings.namespaces.get("team-agency").data.watchdogs.length === 0);
 const afterTtl = await ttlEnv.watch.execute({ action: "list" }, execFor(ttlEnv.senderAgent));
 check("the expired registration is gone from the list", afterTtl.includes("共 0 个") && !afterTtl.includes(ttlEntry.id));
 
@@ -2262,24 +2263,24 @@ const expiredEnv = (options) => watchdogEnv({ targets: { "session-silent": { eve
 
 const ttlDeadEnv = expiredEnv({});
 await ttlDeadEnv.watch.execute({ action: "register", targets: ["session-silent"], ttlHours: 0.001 }, execFor(ttlDeadEnv.senderAgent));
-const ttlDeadEntry = ttlDeadEnv.settings.namespaces.get("team-link").data.watchdogs[0];
+const ttlDeadEntry = ttlDeadEnv.settings.namespaces.get("team-agency").data.watchdogs[0];
 ttlDeadEnv.setHiddenAgent("session-self", true);
 await ttlDeadEnv.watchdog.patrol({ now: ttlDeadEntry.expiresAt + 1 });
-check("an expired registration drops itself even when the observer is gone (D1)", ttlDeadEnv.settings.namespaces.get("team-link").data.watchdogs.length === 0);
+check("an expired registration drops itself even when the observer is gone (D1)", ttlDeadEnv.settings.namespaces.get("team-agency").data.watchdogs.length === 0);
 check("the expired registration's patrol timer is gone with it (D1: no empty timer)", ttlDeadEnv.watchdog.timers.size === 0);
 check("the expired registration produces no tick", ttlDeadEnv.senderCalls.followedup.length === 0);
 
 const ttlRunningEnv = expiredEnv({ selfStatus: "running" });
 await ttlRunningEnv.watch.execute({ action: "register", targets: ["session-silent"], ttlHours: 0.001 }, execFor(ttlRunningEnv.senderAgent));
-const ttlRunningEntry = ttlRunningEnv.settings.namespaces.get("team-link").data.watchdogs[0];
+const ttlRunningEntry = ttlRunningEnv.settings.namespaces.get("team-agency").data.watchdogs[0];
 await ttlRunningEnv.watchdog.patrol({ now: ttlRunningEntry.expiresAt + 1 });
-check("an expired registration drops itself while the observer is running (D1)", ttlRunningEnv.settings.namespaces.get("team-link").data.watchdogs.length === 0);
+check("an expired registration drops itself while the observer is running (D1)", ttlRunningEnv.settings.namespaces.get("team-agency").data.watchdogs.length === 0);
 
 const ttlArmedEnv = expiredEnv({ selfGoal: armedGoal(4) });
 await ttlArmedEnv.watch.execute({ action: "register", targets: ["session-silent"], ttlHours: 0.001 }, execFor(ttlArmedEnv.senderAgent));
-const ttlArmedEntry = ttlArmedEnv.settings.namespaces.get("team-link").data.watchdogs[0];
+const ttlArmedEntry = ttlArmedEnv.settings.namespaces.get("team-agency").data.watchdogs[0];
 await ttlArmedEnv.watchdog.patrol({ now: ttlArmedEntry.expiresAt + 1 });
-check("an expired registration drops itself while the observer is armed-active (D1)", ttlArmedEnv.settings.namespaces.get("team-link").data.watchdogs.length === 0);
+check("an expired registration drops itself while the observer is armed-active (D1)", ttlArmedEnv.settings.namespaces.get("team-agency").data.watchdogs.length === 0);
 check("the expiry pass delivers no tick either (sweep only, §3.2.3)", ttlArmedEnv.senderCalls.followedup.length === 0);
 
 // --- dispose kills the timers, not the store (plugin lifecycle) ------------
@@ -2323,11 +2324,11 @@ function teamRow({ name = "night-shift", writer = "coordinator", current = "sess
 	};
 }
 
-/** A plugin environment whose `team-link` namespace is seeded with a roster.
+/** A plugin environment whose `team-agency` namespace is seeded with a roster.
  * `selfCwd` points the caller at the throwaway workspace the blackboard lives in. */
 function teamEnv({ teams = [], askScript = [], omitUserQuestions = false, selfCwd = TEAM_WS, extraAgents = [], sessions = [], workspaceRegistryOptions = undefined, omitWorkspaceRegistry = false, projectionsReadings = undefined } = {}) {
 	const env = setup({ sessions, useSettings: true, askScript, selfCwd, omitUserQuestions, extraAgents, workspaceRegistryOptions, omitWorkspaceRegistry, projectionsReadings });
-	const ns = env.settings.namespaces.get("team-link");
+	const ns = env.settings.namespaces.get("team-agency");
 	ns.data.teams = structuredClone(teams);
 	return { ...env, ns, store: () => ns.data.teams };
 }
@@ -2345,8 +2346,8 @@ const teamStore = (env) => env.store();
 
 // --- upsert-team: creation, validation, workspace capture --------------------
 const createEnv = teamEnv({ teams: [] });
-const createRoster = createEnv.tool("team_link_roster");
-check("M2: the roster and blackboard tools are registered", ["team_link_roster", "team_link_team_read", "team_link_team_append"].every((toolName) => createEnv.tool(toolName) !== undefined));
+const createRoster = createEnv.tool("team_agency_roster");
+check("M2: the roster and blackboard tools are registered", ["team_agency_roster", "team_agency_team_read", "team_agency_team_append"].every((toolName) => createEnv.tool(toolName) !== undefined));
 
 const listEmpty = await createRoster.execute({ action: "get" }, execFor(createEnv.senderAgent));
 check("roster get on an empty registry says so instead of failing", listEmpty.includes("团队注册表（共 0 个团队）") && listEmpty.includes("（无团队"));
@@ -2376,7 +2377,7 @@ const noAgentCreate = await createRoster.execute({ action: "upsert-team", team: 
 check("upsert-team without a live agent is refused — the workspace must come from a real agentCwd", noAgentCreate.includes("需要可交互的活动代理") && teamStore(createEnv).length === 1);
 
 // --- L2（真机冒烟修复轮）：镜像与新建路径都不许渲染 undefined --------------------
-// 现象（真机实测）：`team_link_roster action=upsert-team` 新建的团队，它的 roster.md 里两行是
+// 现象（真机实测）：`team_agency_roster action=upsert-team` 新建的团队，它的 roster.md 里两行是
 //   - 形态（mode）：undefined（闭集 sessions / agent-team；默认 sessions）
 //   - Lead 会话（leadSessionId）：undefined
 // 根因（本轮核实）：镜像渲染器读的是**未归一化**的团队对象，而新建那条路当时没把这两个字段
@@ -2397,7 +2398,7 @@ check("L2 ②: `upsert-team` 新建时**显式写入**两个形态字段的默�
 check("L2 ②（新建路径的镜像）: 新建团队后**不经过 set-mode**，镜像里就已经是 sessions 与空 Lead —— 一个 undefined 都没有",
 	mirrorText.includes(`- 形态（mode）：sessions（闭集 sessions / agent-team；默认 sessions）`) && mirrorText.includes("- Lead 会话（leadSessionId）：（空；") && !mirrorText.includes("undefined"));
 const l2Get = await createRoster.execute({ action: "get", team: "night-shift" }, execFor(createEnv.senderAgent));
-const l2Status = await createEnv.tool("team_link_status").execute({ team: "night-shift" }, execFor(createEnv.senderAgent));
+const l2Status = await createEnv.tool("team_agency_status").execute({ team: "night-shift" }, execFor(createEnv.senderAgent));
 check("L2 ★ 负相（覆盖缺口类）: 两个读面（roster get 的形态段 / 状态卡 ⑦ 段）同样**零 undefined 泄漏**，形态照出 sessions —— 它们读的是归一化后的团队行（新字段之前的团队也走这条路），所以本条在旧实现上本就绿：它是给「同类泄漏」上的护栏，**不冒充红相**",
 	!l2Get.includes("undefined") && l2Get.includes("- night-shift：形态=sessions") && !l2Status.includes("undefined") && l2Status.includes("- night-shift：形态=sessions"));
 
@@ -2406,7 +2407,7 @@ check("L2 ★ 负相（覆盖缺口类）: 两个读面（roster get 的形态�
 // reach that state, so the old fixture (create a team, then write to it) would
 // now assert the opposite of what it was written for.
 const vacantEnv = teamEnv({ teams: [teamRow({ current: null })] });
-const vacantRoster = vacantEnv.tool("team_link_roster");
+const vacantRoster = vacantEnv.tool("team_agency_roster");
 const vacantSetRole = await vacantRoster.execute({ action: "set-role", team: "night-shift", role: "coordinator", session: "session-self" }, execFor(vacantEnv.senderAgent));
 check("U4: set-role is refused for every session while coordinator.current is null — the settings UI is the writable path", vacantSetRole.includes("当前空缺") && vacantSetRole.includes("设置 UI") && teamStore(vacantEnv)[0].roles[0].current === null);
 const vacantUpsert = await vacantRoster.execute({ action: "upsert-team", team: "night-shift" }, execFor(vacantEnv.senderAgent));
@@ -2415,7 +2416,7 @@ check("§9.2.2: an existing team is never re-seeded — upsert-team left the han
 
 // --- U4: writer policy on a seated team -------------------------------------
 const permEnv = teamEnv({ teams: [teamRow({ current: "session-self" })] });
-const permRoster = permEnv.tool("team_link_roster");
+const permRoster = permEnv.tool("team_agency_roster");
 const foreignExec = () => execFor(permEnv.targetAgent);
 const foreignSetRole = await permRoster.execute({ action: "set-role", team: "night-shift", role: "coordinator", session: "session-target" }, foreignExec());
 check("U4: a non-coordinator session cannot set-role under writer=coordinator", foreignSetRole.includes("只有现任协调者会话 session-self 可写") && teamStore(permEnv)[0].roles[0].current === "session-self");
@@ -2431,18 +2432,18 @@ const newWriter = await permRoster.execute({ action: "set-role", team: "night-sh
 check("the new incumbent writes from its own session id", newWriter.includes("已设置") && teamStore(permEnv)[0].roles[0].current === "session-self");
 
 const anyEnv = teamEnv({ teams: [teamRow({ writer: "any", current: "session-self" })] });
-const anySetRole = await anyEnv.tool("team_link_roster").execute({ action: "set-role", team: "night-shift", role: "reviewer", session: "session-target" }, execFor(anyEnv.targetAgent));
+const anySetRole = await anyEnv.tool("team_agency_roster").execute({ action: "set-role", team: "night-shift", role: "reviewer", session: "session-target" }, execFor(anyEnv.targetAgent));
 check("U4: writer=any admits any session — and set-role creates a role that did not exist", anySetRole.includes("已设置") && teamStore(anyEnv).length === 1 && teamStore(anyEnv)[0].roles.length === 2 && teamStore(anyEnv)[0].roles[1].role === "reviewer" && teamStore(anyEnv)[0].roles[1].current === "session-target");
 
 const idemEnv = teamEnv({ teams: [teamRow({ writer: "any", current: "session-self" })] });
-await idemEnv.tool("team_link_roster").execute({ action: "set-role", team: "night-shift", role: "reviewer", session: "session-target", note: "评审岗" }, execFor(idemEnv.senderAgent));
+await idemEnv.tool("team_agency_roster").execute({ action: "set-role", team: "night-shift", role: "reviewer", session: "session-target", note: "评审岗" }, execFor(idemEnv.senderAgent));
 const beforeIdempotent = structuredClone(teamStore(idemEnv)[0]);
-const idemOut = await idemEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(idemEnv.senderAgent));
+const idemOut = await idemEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(idemEnv.senderAgent));
 check("U4: upsert-team is idempotent — roles, history and createdAt are not reset", idemOut.includes("已存在") && idemOut.includes("幂等") && JSON.stringify(teamStore(idemEnv)[0].roles) === JSON.stringify(beforeIdempotent.roles) && teamStore(idemEnv)[0].createdAt === beforeIdempotent.createdAt && teamStore(idemEnv)[0].workspace === beforeIdempotent.workspace);
 check("U4: upsert-team leaves the stored policy alone (the tool has no policy parameter)", JSON.stringify(teamStore(idemEnv)[0].policy) === JSON.stringify({ writer: "any" }));
 
 const captureEnv = teamEnv({ teams: [teamRow({ writer: "any", workspace: "" })] });
-const captureOut = await captureEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(captureEnv.senderAgent));
+const captureOut = await captureEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(captureEnv.senderAgent));
 check("upsert-team captures the workspace of a settings-created team that has none yet", captureOut.includes("补记") && teamStore(captureEnv)[0].workspace === TEAM_WS);
 
 // --- U4: retirement and its optional trust cleanup --------------------------
@@ -2450,11 +2451,11 @@ const retireEnv = teamEnv({ teams: [teamRow({ current: "session-self" })], askSc
 retireEnv.ns.data.pairs = [{ a: "session-self", b: "session-target", createdAt: 1 }, { a: "session-child", b: "session-other", createdAt: 2 }];
 retireEnv.ns.data.trustedSenders = ["session-self"];
 retireEnv.ns.data.rememberTargets = ["session-self", "session-target"];
-const retireRoster = retireEnv.tool("team_link_roster");
+const retireRoster = retireEnv.tool("team_agency_roster");
 const retireForeign = await retireRoster.execute({ action: "retire", team: "night-shift", role: "coordinator" }, foreignExec());
 check("U4: retire is refused for a non-coordinator session (§3.3.2 v1.3 仅现任协调者会话或用户发起)", retireForeign.includes("只有现任协调者会话 session-self 可以发起退役") && teamStore(retireEnv)[0].roles[0].current === "session-self");
 const anyRetireEnv = teamEnv({ teams: [teamRow({ writer: "any", current: "session-self" })] });
-const anyRetireForeign = await anyRetireEnv.tool("team_link_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(anyRetireEnv.targetAgent));
+const anyRetireForeign = await anyRetireEnv.tool("team_agency_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(anyRetireEnv.targetAgent));
 check("retire stays with the incumbent coordinator even under writer=any (the clause names the coordinator, not the policy)", anyRetireForeign.includes("只有现任协调者会话 session-self 可以发起退役") && teamStore(anyRetireEnv)[0].roles[0].current === "session-self");
 const retireOut = await retireRoster.execute({ action: "retire", team: "night-shift", role: "coordinator", note: "下班交班" }, execFor(retireEnv.senderAgent));
 check("U4: retire empties current and records the retirement in the version history", retireOut.includes("已退役") && teamStore(retireEnv)[0].roles[0].current === null && teamStore(retireEnv)[0].roles[0].history.length === 1 && typeof teamStore(retireEnv)[0].roles[0].history[0].until === "number" && teamStore(retireEnv)[0].roles[0].history[0].note === "下班交班");
@@ -2466,16 +2467,16 @@ check("retire leaves the role vacant and the mirror agrees", teamStore(retireEnv
 
 const keepEnv = teamEnv({ teams: [teamRow({ current: "session-self" })], askScript: ["保留"] });
 keepEnv.ns.data.pairs = [{ a: "session-self", b: "session-target", createdAt: 1 }];
-const keepOut = await keepEnv.tool("team_link_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(keepEnv.senderAgent));
+const keepOut = await keepEnv.tool("team_agency_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(keepEnv.senderAgent));
 check("U4: choosing 保留 keeps every trust reference untouched", keepOut.includes("已保留") && keepEnv.ns.data.pairs.length === 1 && teamStore(keepEnv)[0].roles[0].current === null);
 
 const noRefEnv = teamEnv({ teams: [teamRow({ current: "session-self" })] });
-const noRefOut = await noRefEnv.tool("team_link_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(noRefEnv.senderAgent));
+const noRefOut = await noRefEnv.tool("team_agency_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(noRefEnv.senderAgent));
 check("with nothing pointing at the retired session there is no dialog at all", noRefEnv.uq.requests.length === 0 && noRefOut.includes("无需清理") && teamStore(noRefEnv)[0].roles[0].current === null);
 
 const noUqEnv = teamEnv({ teams: [teamRow({ current: "session-self" })], omitUserQuestions: true });
 noUqEnv.ns.data.pairs = [{ a: "session-self", b: "session-target", createdAt: 1 }];
-const noUqOut = await noUqEnv.tool("team_link_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(noUqEnv.senderAgent));
+const noUqOut = await noUqEnv.tool("team_agency_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(noUqEnv.senderAgent));
 check("without the confirmation service retire still completes and reports the skipped cleanup", noUqOut.includes("确认服务（userQuestions）不可用") && noUqOut.includes("已退役") && noUqEnv.ns.data.pairs.length === 1 && teamStore(noUqEnv)[0].roles[0].current === null);
 
 // --- R3 (M2 review): applyRetire's two error branches, purely ---------------
@@ -2488,7 +2489,7 @@ check("R3: applyRetire refuses a role the team does not have (and returns no tea
 const vacantRole = __testing.applyRetire(retireFixture([{ role: "coordinator", current: null, pending: null, history: [{ session: "session-old", from: 1, until: 4 }] }]), { role: "coordinator", now: 5 });
 check("R3: applyRetire refuses an already vacant role (and returns no team)", vacantRole.error !== undefined && vacantRole.error.includes("已经空缺") && vacantRole.team === undefined);
 const branchEnv = teamEnv({ teams: [teamRow({ current: "session-self" })] });
-const branchRoster = branchEnv.tool("team_link_roster");
+const branchRoster = branchEnv.tool("team_agency_roster");
 const unknownRoleOut = await branchRoster.execute({ action: "retire", team: "night-shift", role: "reviewer" }, execFor(branchEnv.senderAgent));
 check("R3: the tool reports the unknown-role branch and changes nothing", unknownRoleOut.includes("退役失败：团队 night-shift 没有角色 reviewer") && teamStore(branchEnv)[0].roles[0].current === "session-self");
 await branchRoster.execute({ action: "set-role", team: "night-shift", role: "reviewer", session: "session-target" }, execFor(branchEnv.senderAgent));
@@ -2511,24 +2512,24 @@ const raceEnv = teamEnv({
 });
 raceEnv.ns.data.pairs = [{ a: "session-self", b: "session-target", createdAt: 1 }];
 raceEnv.ns.data.trustedSenders = ["session-self"];
-const raceOut = await raceEnv.tool("team_link_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(raceEnv.senderAgent));
+const raceOut = await raceEnv.tool("team_agency_roster").execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(raceEnv.senderAgent));
 check("R1: a pair created while the dialog was open survives the cleanup (no read-modify-write rollback)", raceEnv.ns.data.pairs.length === 1 && raceEnv.ns.data.pairs[0].a === "session-worker-a" && raceEnv.ns.data.pairs[0].createdAt === 99);
 check("R1: the references the dialog actually listed are gone", raceOut.includes("已清理：1 个 pairs") && raceEnv.ns.data.trustedSenders.length === 0);
 check("R1: the result states the write-back basis honestly", raceOut.includes("按最新设置视图过滤"));
 
 // --- reads are open, detail carries the version history ---------------------
 const detailEnv = teamEnv({ teams: [teamRow({ current: "session-self" })] });
-await detailEnv.tool("team_link_roster").execute({ action: "set-role", team: "night-shift", role: "reviewer", session: "session-target", note: "评审岗" }, execFor(detailEnv.senderAgent));
-const detailOut = await detailEnv.tool("team_link_roster").execute({ action: "get", team: "night-shift" }, foreignExec());
+await detailEnv.tool("team_agency_roster").execute({ action: "set-role", team: "night-shift", role: "reviewer", session: "session-target", note: "评审岗" }, execFor(detailEnv.senderAgent));
+const detailOut = await detailEnv.tool("team_agency_roster").execute({ action: "get", team: "night-shift" }, foreignExec());
 check("roster get is readable by any session (the write gate does not gate reads)", detailOut.includes("角色 coordinator：现任 session-self") && detailOut.includes("角色 reviewer：现任 session-target") && detailOut.includes("评审岗") && detailOut.includes("→ 现任"));
 check("the detail view reports the blackboard root", detailOut.includes(path.join(TEAM_WS, "team", "night-shift")));
-const summaryOut = await detailEnv.tool("team_link_roster").execute({ action: "get" }, foreignExec());
+const summaryOut = await detailEnv.tool("team_agency_roster").execute({ action: "get" }, foreignExec());
 check("roster get without a team returns the registry summary only", summaryOut.includes("团队注册表（共 1 个团队）") && !summaryOut.includes("版本史（共"));
 
 // --- the mirror is best-effort: a failure never blocks the settings write ----
 const mirrorEnv = teamEnv({ teams: [teamRow({ writer: "any", current: "session-self" })] });
 const mirrorLineNote = `${"n".repeat(3)} 备注带 emoji 🔵`;
-await mirrorEnv.tool("team_link_roster").execute({ action: "set-role", team: "night-shift", role: "reviewer", session: "session-target", note: mirrorLineNote }, execFor(mirrorEnv.senderAgent));
+await mirrorEnv.tool("team_agency_roster").execute({ action: "set-role", team: "night-shift", role: "reviewer", session: "session-target", note: mirrorLineNote }, execFor(mirrorEnv.senderAgent));
 const writtenMirror = await readFile(mirrorFile, "utf8");
 check("the mirror agrees with the settings source of truth (role, incumbent, note)", writtenMirror.includes("### reviewer") && writtenMirror.includes("现任：session-target") && writtenMirror.includes("🔵"));
 check("the mirror is well-formed (no lone surrogate leaves the plugin)", !hasLone(writtenMirror));
@@ -2536,7 +2537,7 @@ check("the mirror is well-formed (no lone surrogate leaves the plugin)", !hasLon
 const blockedRoot = path.join(TEAM_TMP, "blocked-root");
 await writeFile(blockedRoot, "not a directory", "utf8");
 const blockedEnv = teamEnv({ teams: [teamRow({ name: "blocked-team", writer: "any", workspace: blockedRoot })] });
-const blockedMirrorOut = await blockedEnv.tool("team_link_roster").execute({ action: "set-role", team: "blocked-team", role: "reviewer", session: "session-target" }, execFor(blockedEnv.senderAgent));
+const blockedMirrorOut = await blockedEnv.tool("team_agency_roster").execute({ action: "set-role", team: "blocked-team", role: "reviewer", session: "session-target" }, execFor(blockedEnv.senderAgent));
 check("a mirror-write failure is a warning only — the settings change still lands (§3.3.1 best-effort)", blockedMirrorOut.includes("已设置") && blockedMirrorOut.includes("镜像写入失败") && blockedMirrorOut.includes("settings 是本插件的事实源") && teamStore(blockedEnv)[0].roles.some((entry) => entry.role === "reviewer" && entry.current === "session-target"));
 check("the failed mirror leaves no half-written file", !existsSync(path.join(blockedRoot, "team", "blocked-team", "roster.md")));
 // ---------------------------------------------------------------------------
@@ -2582,8 +2583,8 @@ const tasksHashOf = (out) => {
 };
 
 const boardEnv = teamEnv({ teams: [teamRow({ current: "session-self" })] });
-const boardRead = boardEnv.tool("team_link_team_read");
-const boardAppend = boardEnv.tool("team_link_team_append");
+const boardRead = boardEnv.tool("team_agency_team_read");
+const boardAppend = boardEnv.tool("team_agency_team_append");
 rmSync(decisionsPath, { force: true });
 rmSync(disciplinePath, { force: true });
 
@@ -2601,9 +2602,9 @@ check("R4: the returned text labels the absent decisions hash as reference/audit
 check("R4: the returned text labels the absent discipline hash as the optimistic lock", freshRead.includes("（空内容哈希；乐观锁：整文件替换必须携带此值）"));
 
 // --- decisions: append-only ledger with a plugin-assigned seq ----------------
-const dec1 = await boardAppend.execute({ team: "night-shift", file: "decisions", line: "统一用 team_link_send 汇报" }, execFor(boardEnv.senderAgent));
+const dec1 = await boardAppend.execute({ team: "night-shift", file: "decisions", line: "统一用 team_agency_send 汇报" }, execFor(boardEnv.senderAgent));
 const ledger1 = (await readFile(decisionsPath, "utf8")).trim().split("\n");
-check("decisions append writes exactly the documented row (§3.3.3)", ledger1.length === 1 && /^1 \| \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| session-self \| 统一用 team_link_send 汇报$/u.test(ledger1[0]) && dec1.includes("已追加 decisions #1"));
+check("decisions append writes exactly the documented row (§3.3.3)", ledger1.length === 1 && /^1 \| \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| session-self \| 统一用 team_agency_send 汇报$/u.test(ledger1[0]) && dec1.includes("已追加 decisions #1"));
 const dec2 = await boardAppend.execute({ team: "night-shift", file: "decisions", line: "冲突升级给协调者" }, execFor(boardEnv.targetAgent));
 const ledger2 = (await readFile(decisionsPath, "utf8")).trim().split("\n");
 check("decisions seq is monotonic and plugin-assigned, and any session may write it", ledger2.length === 2 && ledger2[1].startsWith("2 | ") && ledger2[1].includes("| session-target | 冲突升级给协调者") && dec2.includes("已追加 decisions #2"));
@@ -2634,16 +2635,16 @@ check("an unterminated last row is repaired, not merged, and the seq follows the
 
 // --- discipline: whole-file replace behind the baseHash optimistic lock ------
 const hashA = disciplineHashOf(freshRead);
-const disc1 = await boardAppend.execute({ team: "night-shift", file: "discipline", line: "第一版：汇报走 team_link_send", baseHash: hashA }, execFor(boardEnv.senderAgent));
-check("discipline replace with team_read's baseHash succeeds (optimistic lock)", disc1.includes("已替换 discipline.md") && (await readFile(disciplinePath, "utf8")) === "第一版：汇报走 team_link_send");
-check("the result announces the new baseHash the next writer must carry", disc1.includes(`baseHash ${hashOf("第一版：汇报走 team_link_send")} →`) || disc1.includes(hashOf("第一版：汇报走 team_link_send")));
+const disc1 = await boardAppend.execute({ team: "night-shift", file: "discipline", line: "第一版：汇报走 team_agency_send", baseHash: hashA }, execFor(boardEnv.senderAgent));
+check("discipline replace with team_read's baseHash succeeds (optimistic lock)", disc1.includes("已替换 discipline.md") && (await readFile(disciplinePath, "utf8")) === "第一版：汇报走 team_agency_send");
+check("the result announces the new baseHash the next writer must carry", disc1.includes(`baseHash ${hashOf("第一版：汇报走 team_agency_send")} →`) || disc1.includes(hashOf("第一版：汇报走 team_agency_send")));
 const staleDisc = await boardAppend.execute({ team: "night-shift", file: "discipline", line: "第二版（并发覆盖）", baseHash: hashA }, execFor(boardEnv.targetAgent));
-check("a stale baseHash is refused, the file is untouched, and a re-read is demanded (§3.3.3 乐观锁)", staleDisc.includes("baseHash 不匹配") && staleDisc.includes("重新 team_link_team_read") && (await readFile(disciplinePath, "utf8")) === "第一版：汇报走 team_link_send");
+check("a stale baseHash is refused, the file is untouched, and a re-read is demanded (§3.3.3 乐观锁)", staleDisc.includes("baseHash 不匹配") && staleDisc.includes("重新 team_agency_team_read") && (await readFile(disciplinePath, "utf8")) === "第一版：汇报走 team_agency_send");
 const missingHash = await boardAppend.execute({ team: "night-shift", file: "discipline", line: "第二版" }, execFor(boardEnv.senderAgent));
-check("discipline without a baseHash is refused", missingHash.includes("必须携带") && (await readFile(disciplinePath, "utf8")) === "第一版：汇报走 team_link_send");
+check("discipline without a baseHash is refused", missingHash.includes("必须携带") && (await readFile(disciplinePath, "utf8")) === "第一版：汇报走 team_agency_send");
 const reread = await boardRead.execute({ team: "night-shift" }, execFor(boardEnv.senderAgent));
 const hashB = disciplineHashOf(reread);
-check("team_read hands back the hash of the current content after a change", hashB === hashOf("第一版：汇报走 team_link_send") && hashB !== hashA && decisionsHashOf(reread) === hashOf(await readFile(decisionsPath, "utf8")));
+check("team_read hands back the hash of the current content after a change", hashB === hashOf("第一版：汇报走 team_agency_send") && hashB !== hashA && decisionsHashOf(reread) === hashOf(await readFile(decisionsPath, "utf8")));
 check("R4: with content present the decisions hash still says reference/audit, the discipline hash still says lock", reread.includes("（仅供参考/审计：decisions 只追加、不接受 baseHash 参数）") && reread.includes("baseHash=") && /baseHash=\w+（乐观锁：整文件替换必须携带此值）/u.test(reread));
 const disc2 = await boardAppend.execute({ team: "night-shift", file: "discipline", line: "第二版：改由 reviewer 汇总", baseHash: hashB }, execFor(boardEnv.targetAgent));
 check("a re-read followed by the fresh baseHash succeeds (the two-worker flow §3.3.3 exists for)", disc2.includes("已替换 discipline.md") && (await readFile(disciplinePath, "utf8")) === "第二版：改由 reviewer 汇总");
@@ -2654,12 +2655,12 @@ check("an empty replacement is accepted — discipline is a whole-file replace",
 
 // --- the read window, the author field, and the guards ----------------------
 const windowEnv = teamEnv({ teams: [teamRow({ writer: "any" })] });
-const windowAppend = windowEnv.tool("team_link_team_append");
+const windowAppend = windowEnv.tool("team_agency_team_append");
 rmSync(decisionsPath, { force: true });
 for (let n = 1; n <= 25; n += 1) {
 	await windowAppend.execute({ team: "night-shift", file: "decisions", line: `第 ${n} 条裁决` }, execFor(windowEnv.targetAgent));
 }
-const windowOut = await windowEnv.tool("team_link_team_read").execute({ team: "night-shift" }, execFor(windowEnv.senderAgent));
+const windowOut = await windowEnv.tool("team_agency_team_read").execute({ team: "night-shift" }, execFor(windowEnv.senderAgent));
 check("team_read shows only the trailing 20 decisions of 25 (§3.3.3 K=20)", windowOut.includes("共 25 条，显示 20 条") && windowOut.includes("| 第 6 条裁决") && windowOut.includes("| 第 25 条裁决") && !windowOut.includes("| 第 5 条裁决"));
 check("the window keeps the plugin-assigned seq visible", windowOut.includes("6 | ") && windowOut.includes("25 | "));
 const anonAppend = await windowAppend.execute({ team: "night-shift", file: "decisions", line: "无会话身份的写入" }, { signal: new AbortController().signal });
@@ -2677,9 +2678,9 @@ const traversalTeam = await boardRead.execute({ team: "../etc" }, execFor(boardE
 check("the team name is validated before it ever reaches a path", traversalTeam.includes("非法"));
 
 const noWsEnv = teamEnv({ teams: [teamRow({ workspace: "" })] });
-const noWsRead = await noWsEnv.tool("team_link_team_read").execute({ team: "night-shift" }, execFor(noWsEnv.senderAgent));
+const noWsRead = await noWsEnv.tool("team_agency_team_read").execute({ team: "night-shift" }, execFor(noWsEnv.senderAgent));
 check("a team with no captured workspace reports the blackboard unusable instead of guessing a root", noWsRead.includes("没有 workspace 记录"));
-const noWsAppend = await noWsEnv.tool("team_link_team_append").execute({ team: "night-shift", file: "decisions", line: "x" }, execFor(noWsEnv.senderAgent));
+const noWsAppend = await noWsEnv.tool("team_agency_team_append").execute({ team: "night-shift", file: "decisions", line: "x" }, execFor(noWsEnv.senderAgent));
 check("team_append refuses the same way without a workspace root", noWsAppend.includes("没有 workspace 记录"));
 // ---------------------------------------------------------------------------
 // §9 (docs/team-ledger-and-mode-design-2026-09-26.md) 第一批：追加式台账 tasks.md
@@ -2935,9 +2936,9 @@ check("team_append refuses the same way without a workspace root", noWsAppend.in
 	//   '§9 U14: the discipline success text is BYTE-IDENTICAL to the pre-batch copy'
 	//   （断言名一字未改，改的只是它里面 `单行上限 500 字符` → `单行上限 2000 字符`）。
 	//   保留的意图：**回执文案的形状**（行格式说明 / 本次 N 字符 / 共 M 行）本批一个字节都没动。
-	const u14Append = u14Env.tool("team_link_team_append");
+	const u14Append = u14Env.tool("team_agency_team_append");
 	rmSync(decisionsPath, { force: true });
-	const u14DecisionBody = "统一用 team_link_send 汇报";
+	const u14DecisionBody = "统一用 team_agency_send 汇报";
 	const u14Decisions = await u14Append.execute({ team: "night-shift", file: "decisions", line: u14DecisionBody }, execFor(u14Env.targetAgent));
 	check("§9 U14: the decisions success text is BYTE-IDENTICAL to the pre-batch copy", u14Decisions === [
 		`已追加 decisions #1（author=session-target）→ ${decisionsPath}`,
@@ -2945,7 +2946,7 @@ check("team_append refuses the same way without a workspace root", noWsAppend.in
 		`单行上限 2000 字符（本次 ${[...u14DecisionBody].length} 字符，§4.1）。`,
 		].join("\n"));
 	const u14DisciplineBefore = await readFile(disciplinePath, "utf8");
-	const u14DisciplineBody = "第一版：汇报走 team_link_send";
+	const u14DisciplineBody = "第一版：汇报走 team_agency_send";
 	const u14Discipline = await u14Append.execute({ team: "night-shift", file: "discipline", line: u14DisciplineBody, baseHash: hashOf(u14DisciplineBefore) }, execFor(u14Env.senderAgent));
 	check("§9 U14: the discipline success text is BYTE-IDENTICAL to the pre-batch copy", u14Discipline === [
 		`已替换 discipline.md（author=session-self）→ ${disciplinePath}`,
@@ -2963,14 +2964,14 @@ check("team_append refuses the same way without a workspace root", noWsAppend.in
 	rmSync(tasksPath, { force: true });
 
 // ---------------------------------------------------------------------------
-// 批 34 · FR-7（**跨仓交付** · team-link 侧）：台账写门
+// 批 34 · FR-7（**跨仓交付** · team-agency 侧）：台账写门
 // 权威规格 = `dsh-thincoder-suite/docs/2026-10-14-anti-drift-design.md` §5 **FR-7**
 // （规则① `done` 需 `claim` 来历 · 规则② `retract` 需**同任务**真实存在的指针 ·
 //  失败朝向 fail-closed）+ §14 **L-9**（开关 = 本仓 `PolicyConfig` 的**嵌套**键
 //  `antiDrift.ledgerTransitionGate`，默认 **OFF**；**开门 = 两侧各设一次** —— suite 侧
 //  `anti_drift_config` 写的是**它自己**配置面上的同名键，对这里的门完全无效）。
 // 判据 = 该档 §8 的腿 **A-7**。落点刻意与写入口一致：全部走**真工具**
-// `team_link_team_append`（门住在 tasks 分支**内部**，没有第二条路径）。
+// `team_agency_team_append`（门住在 tasks 分支**内部**，没有第二条路径）。
 // ---------------------------------------------------------------------------
 
 const A7_TEAM = "night-shift";
@@ -2986,7 +2987,7 @@ const a7Env = (gate) => {
 	if (gate !== undefined) env.ns.data.antiDrift = { ledgerTransitionGate: gate };
 	return env;
 };
-const a7Append = (env, args) => env.tool("team_link_team_append").execute({ team: A7_TEAM, file: "tasks", ...args }, execFor(env.senderAgent));
+const a7Append = (env, args) => env.tool("team_agency_team_append").execute({ team: A7_TEAM, file: "tasks", ...args }, execFor(env.senderAgent));
 
 // --- A-7 ①：规则①（done 需 claim 来历） ---------------------------------------
 rmSync(tasksPath, { force: true });
@@ -3029,7 +3030,7 @@ check("A-7 ② 指向**本任务**真实存在的 `#<seq>` ⇒ 通过（与既�
 const a7GoodTask = await a7Append(a7On, { kind: "retract", task: "t-1", line: "撤回 t-1 上那条 claim" });
 check("A-7 ② 指向**本任务号**的 `t-<n>` ⇒ 通过", a7GoodTask.includes("已追加 tasks #6") && (await a7Rows()) === 6);
 const a7DecisionsPristine = await readFile(decisionsPath, "utf8");
-const a7Decisions = await a7On.tool("team_link_team_append").execute({ team: A7_TEAM, file: "decisions", line: "门只在 tasks 分支内" }, execFor(a7On.senderAgent));
+const a7Decisions = await a7On.tool("team_agency_team_append").execute({ team: A7_TEAM, file: "decisions", line: "门只在 tasks 分支内" }, execFor(a7On.senderAgent));
 check("A-7 射程: 门**只**在 tasks 分支内生效 —— decisions 写入照旧（另两个分支的拒绝面一个字节没动）",
 	a7Decisions.includes("已追加 decisions #") && a7Decisions.includes("author=session-self"));
 await writeFile(decisionsPath, a7DecisionsPristine, "utf8");
@@ -3038,7 +3039,7 @@ await writeFile(decisionsPath, a7DecisionsPristine, "utf8");
 const a7DefaultEnv = a7Env(undefined);
 check("A-7 ③ 缺省读数（A-13 同族）: **不种任何键**时真策略视图读回 `antiDrift.ledgerTransitionGate === false`，且声明面（注册出去的 base）里确有 `antiDrift` 这一项 —— 「接线在、声明不在」的半成品形态被钉死",
 	__testing.policyFor(a7DefaultEnv.ctx).get().antiDrift.ledgerTransitionGate === false
-		&& Object.keys(a7DefaultEnv.settings.namespaces.get("team-link").base).includes("antiDrift"));
+		&& Object.keys(a7DefaultEnv.settings.namespaces.get("team-agency").base).includes("antiDrift"));
 rmSync(tasksPath, { force: true });
 const a7Off = a7Env(false);
 const a7OffPlan = await a7Append(a7Off, { kind: "plan", line: "门关着时的派活" });
@@ -3091,7 +3092,7 @@ function fanEnv({ pairs = [], omitUserQuestions = false, askScript = [] } = {}) 
 		extraAgents: [{ id: "session-worker-a", status: "idle" }, { id: "session-worker-b", status: "idle" }],
 	});
 	env.ns.data.pairs = structuredClone(pairs);
-	env.send = env.tool("team_link_send");
+	env.send = env.tool("team_agency_send");
 	env.calls = (id) => env.extraCalls.get(id);
 	env.workerExec = (id) => execFor(env.agentFor(id));
 	return env;
@@ -3157,7 +3158,7 @@ blockEnv.ns.data.blockedSenders = ["session-self"];
 // ★ 批 I（FR-I5）: 旧格式那一支的文案仍以「已屏蔽来自当前会话的消息」开头（识别度保留），
 // 后面接上「范围偏大」的标注与可执行的清除指引 —— 所以期望串只钉到「消息」为止。
 const blockOut = await blockEnv.send.execute({ targets: ["team:night-shift/*"], message: "全队通知" }, execFor(blockEnv.senderAgent));
-check("U5: the explicit block is re-checked per target and pairs do not override it", (blockOut.match(/→ refused：未投递：目标会话已屏蔽来自当前会话的消息/gu) ?? []).length === 2 && blockOut.includes("旧格式") && blockOut.includes("team_link_block action=clear-legacy sender=session-self") && blockEnv.calls("session-worker-a").followedup.length === 0);
+check("U5: the explicit block is re-checked per target and pairs do not override it", (blockOut.match(/→ refused：未投递：目标会话已屏蔽来自当前会话的消息/gu) ?? []).length === 2 && blockOut.includes("旧格式") && blockOut.includes("team_agency_block action=clear-legacy sender=session-self") && blockEnv.calls("session-worker-a").followedup.length === 0);
 check("U5: the blocked broadcast reports zero deliveries", blockOut.includes("汇总：0 投递 / 2 拒绝。"));
 
 const deadFanEnv = fanEnv();
@@ -3256,17 +3257,17 @@ const busyEnv = setup({
 	targetStatus: "running",
 	eventsBySession: { "session-target": [{ type: "turn/start", seq: 1, time: busyMarkAt, data: { turn: 1 } }] },
 });
-const busyOut = await busyEnv.tool("team_link_send").execute({ targetSessionId: "session-target", message: "停一下，发现冲突" }, execFor(busyEnv.senderAgent));
+const busyOut = await busyEnv.tool("team_agency_send").execute({ targetSessionId: "session-target", message: "停一下，发现冲突" }, execFor(busyEnv.senderAgent));
 check("§3.5: a running target's reply states how long its current turn has been running", busyOut.includes("目标回合已运行 5 分钟（steer 注入当前回合）"));
 check("§3.5: ... and tells the sender how to get new-turn semantics", busyOut.includes("需新回合语义请等其空闲"));
 check("§3.5: the prediction changes nothing about delivery — a running target is still steered", busyEnv.targetCalls.steered.length === 1 && busyEnv.targetCalls.followedup.length === 0);
 
 const noMarkEnv = setup({ sessions: [], askScript: ["发送", "接收"], targetStatus: "running" });
-const noMarkOut = await noMarkEnv.tool("team_link_send").execute({ targetSessionId: "session-target", message: "x" }, execFor(noMarkEnv.senderAgent));
+const noMarkOut = await noMarkEnv.tool("team_agency_send").execute({ targetSessionId: "session-target", message: "x" }, execFor(noMarkEnv.senderAgent));
 check("§3.5: without a readable turn start the steer semantics are still stated, without a number", noMarkOut.includes("起始时间不可读（steer 注入当前回合）") && noMarkOut.includes("需新回合语义请等其空闲") && !/已运行 \d+ 分钟/u.test(noMarkOut));
 
 const idleBusyEnv = setup({ sessions: [], askScript: ["发送", "接收"] });
-const idleBusyOut = await idleBusyEnv.tool("team_link_send").execute({ targetSessionId: "session-target", message: "x" }, execFor(idleBusyEnv.senderAgent));
+const idleBusyOut = await idleBusyEnv.tool("team_agency_send").execute({ targetSessionId: "session-target", message: "x" }, execFor(idleBusyEnv.senderAgent));
 check("§3.5: an idle target keeps the legacy wake sentence unchanged", idleBusyOut.includes("目标空闲，已唤醒目标会话并作为新回合处理（消息与回复稍后出现在目标会话中）") && !idleBusyOut.includes("steer"));
 
 const busyFanEnv = fanEnv({ pairs: [pairSelf("session-worker-a"), pairSelf("session-worker-b")] });
@@ -3392,11 +3393,11 @@ async function sendWithCard(env, args, exec) {
 /** Deep equality of two JSON values (key order included — a replayed log must
  *  reproduce the identical card). */
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right);
-const isCardShape = (card) => card !== null && typeof card === "object" && card.kind === "team-link-send" && card.v === 1;
+const isCardShape = (card) => card !== null && typeof card === "object" && card.kind === "team-agency-send" && card.v === 1;
 const outcomesOf = (card) => card.targets.map((target) => `${target.sessionId ?? "-"}:${target.outcome}`).join(",");
 
 const receiptEnv = fanEnv({ pairs: [pairSelf("session-worker-a")] });
-check("U13: team_link_send declares output.presentationMeta — the §10.1.2 carrier (pre-fix: undefined, so the sender row has no structured source at all)", typeof receiptEnv.send.output.presentationMeta === "function");
+check("U13: team_agency_send declares output.presentationMeta — the §10.1.2 carrier (pre-fix: undefined, so the sender row has no structured source at all)", typeof receiptEnv.send.output.presentationMeta === "function");
 const receiptArgs = { targetSessionId: "session-worker-a", message: "裁决：走 A 方案", meta: { type: "ruling", pri: "P0", ref: "slp-a1b2" } };
 const { value: receiptText, card: receiptCard } = await sendWithCard(receiptEnv, receiptArgs, execFor(receiptEnv.senderAgent));
 check("U13: the model-visible text is untouched — the returned value is still one plain sentence", typeof receiptText === "string" && receiptText.startsWith("已投递到 session-worker-a") && receiptText.includes("目标空闲，已唤醒目标会话并作为新回合处理"));
@@ -3464,7 +3465,7 @@ const emptyMetaEnv = fanEnv({ pairs: [pairSelf("session-worker-a")] });
 const emptyMetaArgs = { targetSessionId: "session-worker-a", message: "空信封", meta: {} };
 const emptyMetaValue = await emptyMetaEnv.send.execute(emptyMetaArgs, execFor(emptyMetaEnv.senderAgent));
 const emptyMetaCard = emptyMetaEnv.send.output.presentationMeta(emptyMetaArgs, emptyMetaValue);
-check("U13: `meta: {}` is a legal no-op and stays one on the card (no empty meta member)", emptyMetaCard.kind === "team-link-send" && !Object.prototype.hasOwnProperty.call(emptyMetaCard, "meta"));
+check("U13: `meta: {}` is a legal no-op and stays one on the card (no empty meta member)", emptyMetaCard.kind === "team-agency-send" && !Object.prototype.hasOwnProperty.call(emptyMetaCard, "meta"));
 
 // --- truncation (§10.1.2 体积纪律: head 1500 + 3-code-point mark + tail 400) ---
 const longTail = "尾".repeat(400);
@@ -3549,8 +3550,8 @@ const receiptBusyEnv = setup({
 	eventsBySession: { "session-target": [{ type: "turn/start", seq: 1, time: busyMarkAt, data: { turn: 1 } }] },
 });
 const busyCardArgs = { targetSessionId: "session-target", message: "停一下" };
-const busyCardValue = await receiptBusyEnv.tool("team_link_send").execute(busyCardArgs, execFor(receiptBusyEnv.senderAgent));
-const busyCard = receiptBusyEnv.tool("team_link_send").output.presentationMeta(busyCardArgs, busyCardValue);
+const busyCardValue = await receiptBusyEnv.tool("team_agency_send").execute(busyCardArgs, execFor(receiptBusyEnv.senderAgent));
+const busyCard = receiptBusyEnv.tool("team_agency_send").output.presentationMeta(busyCardArgs, busyCardValue);
 check("U13: a readable running turn becomes `{running:true, minutes}` — the same reading the sentence prints", sameJson(busyCard.targets[0].busy, { running: true, minutes: 5 }));
 const idleCardEnv = fanEnv({ pairs: [pairSelf("session-worker-a")] });
 const idleCardArgs = { targetSessionId: "session-worker-a", message: "空闲" };
@@ -3617,7 +3618,7 @@ check("U13: the card is lossless JSON, which is what the registry requires befor
 // ② §10.1.5 文本重建的跨半边往返锁（DEFECT-5, 2026-09-20）
 //
 // The client half rebuilds a minimal card out of the model-visible text when a
-// send has no `tool/result.meta` — which is every `team_link_send` issued from
+// send has no `tool/result.meta` — which is every `team_agency_send` issued from
 // inside a `run_code` program, because the host projects `presentationMeta` for
 // top-level dispatches only (`exec.parent === undefined`, dsh-tools:1191). That
 // rebuild reads OUR text, so the one real risk is TEXT-SHAPE DRIFT: reword a
@@ -3679,7 +3680,7 @@ roundTripClient.apply({
 	inject(_specs, callback) { return callback({ uiConversation: { events: { register() { return () => {}; } } } }); },
 });
 const roundTripRowView = roundTripRegistrations.find((entry) => entry.options.name === "tool.call.toolview");
-check("② 往返: the browser bundle really loaded here and exposed A's row component", roundTripRowView !== undefined && roundTripRowView.options.key === "team_link_send" && roundTripDicts.get("zh") !== undefined);
+check("② 往返: the browser bundle really loaded here and exposed A's row component", roundTripRowView !== undefined && roundTripRowView.options.key === "team_agency_send" && roundTripDicts.get("zh") !== undefined);
 
 // Tree helpers, the same shape `client-half.test.mjs` uses: the React stub
 // returns plain `{type, props, children}` literals, so one expansion is done for
@@ -3724,11 +3725,11 @@ const roundTripZh = (key) => (Object.prototype.hasOwnProperty.call(roundTripDict
  * element, not a tree). */
 const roundTripRow = (content, meta) => roundTripFlatten(roundTripRowView.component({
 	callId: "call-1",
-	toolName: "team_link_send",
+	toolName: "team_agency_send",
 	t: roundTripZh,
 	block: {
 		kind: "tool-result", seq: 1, time: 1, callId: "call-1",
-		call: { name: "team_link_send", argsRaw: "{}" }, callTime: 0,
+		call: { name: "team_agency_send", argsRaw: "{}" }, callTime: 0,
 		content: [{ type: "text", text: content }], isError: false, subCalls: [],
 		...meta === undefined ? {} : { meta },
 	},
@@ -3768,7 +3769,7 @@ const { value: rtMixedText, card: rtMixedCard } = await sendWithCard(rtMixedEnv,
 const rtMixedRebuilt = roundTripRow(rtMixedText);
 check("② 往返: the REAL text of a mixed fan-out (delivered / refused / no-holder) rebuilds into a card", roundTripIsCard(rtMixedRebuilt) && !roundTripIsPlain(rtMixedRebuilt));
 check("② 往返: ... one row per target, with identities and phrases equal to the structured receipt's", sameJson(roundTripStatements(rtMixedRebuilt), roundTripStatements(roundTripRow(rtMixedText, rtMixedCard))) && rtMixedCard.targets.length === 3);
-check("② 往返: ... the label stating the same target count the receipt holds", roundTripRowCount(rtMixedRebuilt) === roundTripRowCount(roundTripRow(rtMixedText, rtMixedCard)) && roundTripRowCount(rtMixedRebuilt) === `✦ 工具调用 · team_link_send · ${rtMixedCard.targets.length} 个目标`);
+check("② 往返: ... the label stating the same target count the receipt holds", roundTripRowCount(rtMixedRebuilt) === roundTripRowCount(roundTripRow(rtMixedText, rtMixedCard)) && roundTripRowCount(rtMixedRebuilt) === `✦ 工具调用 · team_agency_send · ${rtMixedCard.targets.length} 个目标`);
 check("② 往返: ... and the receipt really is the mixed one this case claims (all three buckets present, the lead on)", rtMixedCard.summary.delivered === 1 && rtMixedCard.summary.refused === 1 && rtMixedCard.summary.noHolder === 1 && rtMixedText.startsWith("❌ 2 个目标未投递（1 个已投递）"));
 
 // Case C — a `no-agent` row: its detail is a three-line paragraph with an
@@ -3840,7 +3841,7 @@ function wideFanEnv(memberCount) {
 		extraAgents,
 	});
 	env.ns.data.pairs = structuredClone(pairs);
-	env.send = env.tool("team_link_send");
+	env.send = env.tool("team_agency_send");
 	return env;
 }
 
@@ -3949,7 +3950,7 @@ function rotateEnv({ askScript = [], omitUserQuestions = false, pairs = [], trus
 			{ id: SUCCESSOR, status: "idle" },
 		],
 	});
-	const ns = env.settings.namespaces.get("team-link");
+	const ns = env.settings.namespaces.get("team-agency");
 	ns.data.teams = structuredClone(teams ?? [{ name: "night-shift", createdAt: 1_700_000_000_000, workspace: TEAM_WS, policy: { writer: "coordinator" }, roles: rotRoles() }]);
 	ns.data.pairs = structuredClone(pairs);
 	ns.data.trustedSenders = structuredClone(trustedSenders);
@@ -3959,10 +3960,10 @@ function rotateEnv({ askScript = [], omitUserQuestions = false, pairs = [], trus
 	return {
 		...env,
 		ns,
-		rotate: env.tool("team_link_rotate"),
-		roster: env.tool("team_link_roster"),
-		send: env.tool("team_link_send"),
-		list: env.tool("team_link_list_sessions"),
+		rotate: env.tool("team_agency_rotate"),
+		roster: env.tool("team_agency_roster"),
+		send: env.tool("team_agency_send"),
+		list: env.tool("team_agency_list_sessions"),
 		rotation: __testing.rotationFor(env.ctx),
 		calls: (id) => env.extraCalls.get(id),
 		exec: (id) => execFor(env.agentFor(id)),
@@ -4097,7 +4098,7 @@ check("U6: prepare is refused for every session but the incumbent (§3.6.2 前�
 const selfRot = await gateEnv.rotate.execute({ action: "prepare", team: "night-shift", role: "coordinator", successor: ROT_SELF }, execFor(gateEnv.senderAgent));
 check("U6: a self-succession is refused (it would revoke and re-grant the same session's trust)", selfRot.includes("继任者不能是现任自己") && selfRot.includes("retire") && gateEnv.role().pending === null);
 const noSuccessor = await gateEnv.rotate.execute({ action: "prepare", team: "night-shift", role: "coordinator" }, execFor(gateEnv.senderAgent));
-check("U6: prepare without a successor is refused with the §3.6.4 pointer", noSuccessor.includes("需要 successor") && noSuccessor.includes("§3.6.4") && noSuccessor.includes("team_link_roster action=retire"));
+check("U6: prepare without a successor is refused with the §3.6.4 pointer", noSuccessor.includes("需要 successor") && noSuccessor.includes("§3.6.4") && noSuccessor.includes("team_agency_roster action=retire"));
 const rotGhostTeam = await gateEnv.rotate.execute({ action: "prepare", team: "no-such-team", role: "coordinator", successor: SUCCESSOR }, execFor(gateEnv.senderAgent));
 check("U6: an unknown team refuses prepare", rotGhostTeam.includes("不在注册表中"));
 const ghostRole = await gateEnv.rotate.execute({ action: "prepare", team: "night-shift", role: "ghost", successor: SUCCESSOR }, execFor(gateEnv.senderAgent));
@@ -4178,24 +4179,24 @@ check("U6 provisional 可见面: the banner keeps the §3.4 envelope shape (no p
 
 const rotListEnv = (() => {
 	const env = setup({ sessions: [{ header: { id: "session-worker-a", createdAt: 1000, cwd: CWD }, live: true, persisted: true }], useSettings: true, selfCwd: CWD, extraAgents: [{ id: "session-worker-a", status: "idle" }] });
-	const ns = env.settings.namespaces.get("team-link");
+	const ns = env.settings.namespaces.get("team-agency");
 	ns.data.pairs = [{ a: SUCCESSOR, b: "session-worker-a", createdAt: 1, provisional: true, expiresAt: Date.now() + 3600000 }];
 	return { ...env, ns };
 })();
-const rotListOut = await rotListEnv.tool("team_link_list_sessions").execute({}, execFor(rotListEnv.senderAgent));
+const rotListOut = await rotListEnv.tool("team_agency_list_sessions").execute({}, execFor(rotListEnv.senderAgent));
 check("U6 provisional 可见面: list_sessions marks the unratified channel on the session row (§3.6.2 评审 #3)", rotListOut.includes("provisional 配对 1 条") && rotListOut.includes("24h 内未批准自动回退"));
-check("U6 provisional 可见面: the marker sits before the reading stamp, so the row still ends with the stamp", /- session-worker-a[^\n]*provisional 配对 1 条（换届临时信任：24h 内未批准自动回退，见 team_link_roster）（读数 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}，>2min 作废）/u.test(rotListOut));
+check("U6 provisional 可见面: the marker sits before the reading stamp, so the row still ends with the stamp", /- session-worker-a[^\n]*provisional 配对 1 条（换届临时信任：24h 内未批准自动回退，见 team_agency_roster）（读数 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}，>2min 作废）/u.test(rotListOut));
 
 // 🔵 §9.6 ⑧ (计数口径): the count must agree with the delivery side. 评审 #8 made
 // an expired provisional record "no pair" for gate purposes; counting it here
 // would advertise a bypass channel that has already closed.
 const rotListExpiredEnv = (() => {
 	const env = setup({ sessions: [{ header: { id: "session-worker-a", createdAt: 1000, cwd: CWD }, live: true, persisted: true }], useSettings: true, selfCwd: CWD, extraAgents: [{ id: "session-worker-a", status: "idle" }] });
-	const ns = env.settings.namespaces.get("team-link");
+	const ns = env.settings.namespaces.get("team-agency");
 	ns.data.pairs = [{ a: SUCCESSOR, b: "session-worker-a", createdAt: 1, provisional: true, expiresAt: Date.now() - 1000 }];
 	return { ...env, ns };
 })();
-const rotListExpiredOut = await rotListExpiredEnv.tool("team_link_list_sessions").execute({}, execFor(rotListExpiredEnv.senderAgent));
+const rotListExpiredOut = await rotListExpiredEnv.tool("team_agency_list_sessions").execute({}, execFor(rotListExpiredEnv.senderAgent));
 check("🔵 §9.6 ⑧: a provisional pair past its deadline is not counted as a live provisional channel (same liveness predicate as the delivery side)", rotListExpiredOut.includes("session-worker-a") && !rotListExpiredOut.includes("provisional 配对"));
 
 const rotRollbackNow = rotProvClaimAt + 24 * 3600000 + 60000;
@@ -4378,7 +4379,7 @@ check("R5: a throwing target becomes its own refused row instead of killing the 
 check("R5: the other targets keep their deliveries and the summary line is still produced", rotR5Out.includes("- session-worker-a → delivered") && rotR5Env.calls("session-worker-a").followedup.length === 1 && rotR5Out.includes("汇总：1 投递 / 1 拒绝。"));
 
 const rotStarEnv = teamEnv({ teams: [teamRow({ writer: "any", current: "session-self" })] });
-const rotStarOut = await rotStarEnv.tool("team_link_roster").execute({ action: "set-role", team: "night-shift", role: "*", session: "session-target" }, execFor(rotStarEnv.senderAgent));
+const rotStarOut = await rotStarEnv.tool("team_agency_roster").execute({ action: "set-role", team: "night-shift", role: "*", session: "session-target" }, execFor(rotStarEnv.senderAgent));
 check("R6: set-role refuses the addressing grammar's reserved word and creates no such role", rotStarOut.includes("寻址文法保留字") && rotStarEnv.store()[0].roles.every((entry) => entry.role !== "*"));
 
 // --- M4 代码评审修复 #1/#2/#3/#5/#7 ----------------------------------------
@@ -4456,7 +4457,7 @@ check("评审 #5: ... and the roster opened no provisional window", rotNoneEnv.r
 // board still gets its notice (the patrol timer only exists per registration).
 const rotReadSweepEnv = rotateEnv({ pairs: [rotPair("session-worker-a")] });
 rotReadSweepEnv.role().pending = { session: SUCCESSOR, token: "read-sweep-token", team: "night-shift", role: "coordinator", expiresAt: Date.now() - 1000, createdAt: Date.now() - 31 * 60000, migratedPairs: [] };
-const rotReadSweepOut = await rotReadSweepEnv.tool("team_link_team_read").execute({ team: "night-shift" }, execFor(rotReadSweepEnv.senderAgent));
+const rotReadSweepOut = await rotReadSweepEnv.tool("team_agency_team_read").execute({ team: "night-shift" }, execFor(rotReadSweepEnv.senderAgent));
 check("评审 #7: team_read triggers the expiry sweep — the stranded pending is cleared and rotation-cancelled is broadcast", rotReadSweepEnv.role().pending === null && rotReadSweepEnv.calls("session-worker-a").followedup.some((message) => message.content[0].text.includes("[rotation-cancelled]")));
 check("评审 #7: ... and the read itself still returns the board (the sweep is not a substitute for it)", rotReadSweepOut.includes("黑板（根：") && rotReadSweepOut.includes("roster（概要"));
 
@@ -4611,7 +4612,7 @@ const HANDOFF_LINE = {
 	"task-and-goal": "- 当前 goal：phase=active、activation=disarmed（没有 armed 的 goal 可续）→ 上任第一件事 /goal resume。",
 	"first-actions": "- 先 /goal resume，再读 decisions.md 末 20 条。",
 	"team-map": "- coordinator / worker-a / worker-b；worker-c 状态未知。",
-	conventions: "- 黑板 decisions.md 只追加；换届只走 team_link_rotate。",
+	conventions: "- 黑板 decisions.md 只追加；换届只走 team_agency_rotate。",
 };
 
 /** 按 §11.9.6 的正文写法拼一份交接正文，`omit` 里的节整个不写。 */
@@ -4725,7 +4726,7 @@ const handoffWrite = await __testing.writeHandoffDocument(handoffEnv.team(), {
 });
 check("§11.9.6 写入: 交接文档落盘（整文件写；黑板单行 2000 码点上限 —— 批 F·甲前为 500 —— 不适用于契约文档）", handoffWrite.ok === true && handoffWrite.path === handoffDocPath && existsSync(handoffDocPath));
 const handoffText = await readFile(handoffDocPath, "utf8");
-const HANDOFF_HEADER_NEEDLES = ["schema: team-link/handoff/1", "team: night-shift", "role: coordinator", `previous: ${ROT_SELF}`, `successor: ${SUCCESSOR}`, "preparedAt: ", "claimedAt: ", `tokenMask: tok-${HANDOFF_TOKEN.slice(0, 4)}…${HANDOFF_TOKEN.slice(-4)}`, "rotationStatus: ", "integrity: 结构完整：硬节 5/5"];
+const HANDOFF_HEADER_NEEDLES = ["schema: team-agency/handoff/1", "team: night-shift", "role: coordinator", `previous: ${ROT_SELF}`, `successor: ${SUCCESSOR}`, "preparedAt: ", "claimedAt: ", `tokenMask: tok-${HANDOFF_TOKEN.slice(0, 4)}…${HANDOFF_TOKEN.slice(-4)}`, "rotationStatus: ", "integrity: 结构完整：硬节 5/5"];
 const handoffHeaderMissing = HANDOFF_HEADER_NEEDLES.filter((line) => !handoffText.includes(line));
 check(`§11.9.6 头部: schema / team / role / 前后任 id / preparedAt / claimedAt / 令牌掩码 / rotationStatus / 完整性判定 一项不少${handoffHeaderMissing.length === 0 ? "" : `（缺：${JSON.stringify(handoffHeaderMissing)}）`}`, handoffHeaderMissing.length === 0);
 check("§11.9.6 头部: 头部只给掩码——明文令牌不进任何落盘文件（§3.6.2 评审 #3 的纪律）", !handoffText.includes(HANDOFF_TOKEN) && handoffText.includes("tok-1111…5555"));
@@ -4817,7 +4818,7 @@ check("U22 确认: 自动换届必过一次确认框（新建 1 个会话 + 交�
 		&& text.includes(autoId) && text.includes(TEAM_WS) && text.includes("保守成本口径") && text.includes("零创建、零令牌、零 freeze")
 		&& text.includes("本次确认不迁移任何 pairs");
 })());
-check("U20 自建继任者: 一个根会话被建出来，id 形如 team-link-<team>-<role>-<uuid8>，meta 恰 {cwd, agentPreset}（不含 origin/parentSession/delegationDepth/parentAgent）—— auto 路径不指定 preset，故这里是宿主缺省解析出来的那一个（DEFECT-1：它必须真的挂上，否则继任者跑不起来）", autoEnv.creates.length === 1 && /^team-link-night-shift-coordinator-[A-Za-z0-9_-]{8}$/u.test(autoId) && sameJson(Object.keys(autoEnv.creates[0].meta).sort(), ["agentPreset", "cwd"]) && autoEnv.creates[0].meta.cwd === TEAM_WS && autoEnv.creates[0].meta.agentPreset === STUB_DEFAULT_PRESET);
+check("U20 自建继任者: 一个根会话被建出来，id 形如 team-agency-<team>-<role>-<uuid8>，meta 恰 {cwd, agentPreset}（不含 origin/parentSession/delegationDepth/parentAgent）—— auto 路径不指定 preset，故这里是宿主缺省解析出来的那一个（DEFECT-1：它必须真的挂上，否则继任者跑不起来）", autoEnv.creates.length === 1 && /^team-agency-night-shift-coordinator-[A-Za-z0-9_-]{8}$/u.test(autoId) && sameJson(Object.keys(autoEnv.creates[0].meta).sort(), ["agentPreset", "cwd"]) && autoEnv.creates[0].meta.cwd === TEAM_WS && autoEnv.creates[0].meta.agentPreset === STUB_DEFAULT_PRESET);
 check("U20 生命周期: AgentHandle 由插件持有（§10.2.5——它是「插件自建」这句话的可检事实，也是 §11.5 点名孤儿会话的判据）", __testing.teamSessionFor(autoEnv.ctx).hasHandle(autoId) === true && autoEnv.agentFor(autoId) !== undefined && autoCreatedCalls !== undefined);
 check("U20 令牌: 令牌绑定到插件自建的继任者（pending.session 就是它），30 分钟 TTL", autoEnv.role().pending !== null && autoEnv.role().pending.session === autoId && autoEnv.role().pending.team === "night-shift" && autoEnv.role().pending.role === "coordinator" && autoEnv.role().pending.expiresAt - autoEnv.role().pending.createdAt === 30 * 60000);
 check("U20 交接文档: 已落盘（团队 workspace 的黑板目录）且头部指向前任/继任者、令牌只以掩码出现", autoDoc.path !== null && path.dirname(autoDoc.path) === path.join(TEAM_WS, "team", "night-shift") && autoDocText.includes(`previous: ${ROT_SELF}`) && autoDocText.includes(`successor: ${autoId}`) && autoDocText.includes(`tokenMask: tok-${autoEnv.role().pending.token.slice(0, 4)}…${autoEnv.role().pending.token.slice(-4)}`) && !autoDocText.includes(autoEnv.role().pending.token));
@@ -4832,7 +4833,7 @@ const autoFreezeProbe = {
 check(`U20 冻结未被跳过: 既有 M4 机制原样走完（rotation-freeze 到其余成员、rotationBackup 快照、pairs 一条未动——信任迁移仍要 claim）`
 	+ (autoFreezeProbe.freezeA === 1 && autoFreezeProbe.freezeB === 1 && autoFreezeProbe.notice && autoFreezeProbe.backup && autoFreezeProbe.pairs === "session-self↔session-outside session-self↔session-worker-a session-self↔session-worker-b" ? "" : `（实测：${show(autoFreezeProbe)}）`),
 autoFreezeProbe.freezeA === 1 && autoFreezeProbe.freezeB === 1 && autoFreezeProbe.notice && autoFreezeProbe.backup && autoFreezeProbe.pairs === "session-self↔session-outside session-self↔session-worker-a session-self↔session-worker-b");
-check("U21 投递: followup 驱动（不是 inject），正文含令牌明文与「立即 claim」，并带上交接正文与文档路径", autoFollowup !== undefined && autoCreatedCalls.injected.length === 0 && autoCreatedCalls.followedup.length === 1 && autoFollowup.content[0].text.includes(autoEnv.role().pending.token) && autoFollowup.content[0].text.includes("team_link_rotate action=claim") && autoFollowup.content[0].text.includes(autoDoc.path) && autoFollowup.content[0].text.includes(HANDOFF_LINE["task-and-goal"]) && autoFollowup.content[0].text.includes("/goal resume"));
+check("U21 投递: followup 驱动（不是 inject），正文含令牌明文与「立即 claim」，并带上交接正文与文档路径", autoFollowup !== undefined && autoCreatedCalls.injected.length === 0 && autoCreatedCalls.followedup.length === 1 && autoFollowup.content[0].text.includes(autoEnv.role().pending.token) && autoFollowup.content[0].text.includes("team_agency_rotate action=claim") && autoFollowup.content[0].text.includes(autoDoc.path) && autoFollowup.content[0].text.includes(HANDOFF_LINE["task-and-goal"]) && autoFollowup.content[0].text.includes("/goal resume"));
 check("U21 红线: 交接消息的 source 仍恰三成员 {kind, form, senderSessionId}，发送方是旧任", autoFollowup !== undefined && sameJson(Object.keys(autoFollowup.source).sort(), ["form", "kind", "senderSessionId"]) && autoFollowup.source.kind === "agent-message" && autoFollowup.source.form === "relay" && autoFollowup.source.senderSessionId === ROT_SELF);
 check("U24 无新日志事件: 整条自动路径只经 settings 写 + agents.create + followup 三个出口（提供方侧动作日志里没有第四种动作）", autoEnv.actionLog.every((entry) => entry === "create" || entry === "followup") && autoEnv.actionLog.includes("create") && autoEnv.actionLog.includes("followup"));
 check("U20 意图闭环: prepare 成功后台账里的 pending-create 意图被回填（否则启动清扫会把已就位的继任者当成孤儿）", autoId !== "（没有 pending）" && (autoEnv.ns.data.pendingCreates ?? []).length === 0 && (autoEnv.ns.data.pendingCreates ?? []).every((entry) => entry.sessionId !== autoId));
@@ -4945,7 +4946,7 @@ const handoffInlineCount = HANDOFF_SOURCE.split(HANDOFF_SECTIONS_INLINE).length 
 const handoffSourceLiteral = `const HANDOFF_HARD_SECTIONS = [${__testing.HANDOFF_HARD_SECTIONS.map((name) => `"${name}"`).join(", ")}];`;
 check(`🟡-3 同改锁: 五个硬节的完整名单在 lib/index.js 里**一处都不许手抄**（实测 ${handoffInlineCount} 处）——唯一那处是真源数组 \`HANDOFF_HARD_SECTIONS\`，其余每一处都是 \`handoffSectionsInline()\` 的运行时产物`, handoffInlineCount === 0 && HANDOFF_SOURCE.includes(handoffSourceLiteral));
 /** 两处宣传面的**运行时**读数：变异把任一处改成手抄或改坏一个节名，这里立刻不等。 */
-const handoffTool = autoEnv.tool("team_link_rotate");
+const handoffTool = autoEnv.tool("team_agency_rotate");
 const handoffFaces = [
 	["工具 description", handoffTool.description.includes(`硬节用这几个标题：${HANDOFF_SECTIONS_INLINE}，`)],
 	["handoff 参数 description", handoffTool.parameters.properties.handoff.description.includes(`五个硬节各以一个标题开头：${HANDOFF_SECTIONS_INLINE}（`)],
@@ -5135,7 +5136,7 @@ check("U24 无新日志事件: 一次完整的自动换届（prepare + claim）�
 check("DEFECT-1 ③a 全流程: auto → claim 里认出并落定的那个继任者就是被挂载过 preset 的那个会话，且它自己恰挂一次（否则令牌投给的是一个跑不起来的持钥者）", presetBoundOnce(autoFullEnv) && autoFullEnv.agentPresets.mounts.filter((entry) => entry.agentId === autoFullId).length === 1 && autoFullEnv.creates.filter((options) => options.sessionId === autoFullId).length === 1 && autoFullEnv.role().current === autoFullId);
 
 // --- §11.2 宣传面 = 实现面（命令/描述教的语法必须真能用） ----------------------
-const autoTool = autoEnv.tool("team_link_rotate");
+const autoTool = autoEnv.tool("team_agency_rotate");
 const autoToolDesc = autoTool.description;
 const autoNoSuccessorEnv = rotateEnv();
 const autoNoSuccessorText = await autoNoSuccessorEnv.rotate.execute({ action: "prepare", team: "night-shift", role: "coordinator" }, execFor(autoNoSuccessorEnv.senderAgent));
@@ -5174,7 +5175,7 @@ check("U25 派生词: vacant（current=null，用户显式表达的空缺）与 
 const diagLiveEnv = rotateEnv();
 diagEnv.setHiddenAgent("session-self", true);
 const diagSetRole = await diagEnv.roster.execute({ action: "set-role", team: "night-shift", role: "worker-a", session: SUCCESSOR }, diagEnv.exec("session-worker-a"));
-check("U25 writerGate 富化: set-role 对「有席位但无活代理」的现任给出命名诊断（seated-dead + 恢复梯子），而不是只说「只有现任 X 可写」", diagSetRole.includes("只有现任协调者会话 session-self 可写") && diagSetRole.includes("活性诊断") && diagSetRole.includes("seated-dead") && diagSetRole.includes("team_link_recover action=revive") && diagSetRole.includes("team_link_recover action=reappoint") && diagSetRole.includes("设置 UI") && diagEnv.role("worker-a").current === "session-worker-a");
+check("U25 writerGate 富化: set-role 对「有席位但无活代理」的现任给出命名诊断（seated-dead + 恢复梯子），而不是只说「只有现任 X 可写」", diagSetRole.includes("只有现任协调者会话 session-self 可写") && diagSetRole.includes("活性诊断") && diagSetRole.includes("seated-dead") && diagSetRole.includes("team_agency_recover action=revive") && diagSetRole.includes("team_agency_recover action=reappoint") && diagSetRole.includes("设置 UI") && diagEnv.role("worker-a").current === "session-worker-a");
 check("U25 writerGate 富化（第二处调用点）: upsert-team 对既有团队的拒绝同样走同一个包装器；对照是「现任活着、只是调用者不是他」——那种拒绝一个诊断字都不该多", (await diagEnv.roster.execute({ action: "upsert-team", team: "night-shift" }, execFor(diagEnv.agentFor("session-worker-a")))).includes("活性诊断") && !(await diagLiveEnv.roster.execute({ action: "upsert-team", team: "night-shift" }, execFor(diagLiveEnv.agentFor("session-worker-a")))).includes("活性诊断") && !(await diagLiveEnv.roster.execute({ action: "set-role", team: "night-shift", role: "worker-a", session: SUCCESSOR }, diagLiveEnv.exec("session-worker-a"))).includes("活性诊断"));
 
 const diagRetire = await diagEnv.roster.execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(diagEnv.agentFor("session-worker-a")));
@@ -5202,7 +5203,7 @@ const diagStartupEnv = rotateEnv({
 	],
 });
 const diagStartup = await __testing.sweepPendingCreates(diagStartupEnv.ctx, handoffPolicy(diagStartupEnv));
-check("U25 启动清扫: 新增一行「各团队 current 无活代理的角色」——跨团队列出，带 id 与恢复梯子；刻意空缺（current=null）不误报", diagStartup.reported.length === 0 && diagStartup.lines.length === 1 && diagStartup.lines[0].includes("night-shift") && diagStartup.lines[0].includes("worker-c") && diagStartup.lines[0].includes("session-dead") && diagStartup.lines[0].includes("seated-dead") && diagStartup.lines[0].includes("team_link_recover") && !diagStartup.lines[0].includes("day-shift") && !diagStartup.lines[0].includes("coordinator"));
+check("U25 启动清扫: 新增一行「各团队 current 无活代理的角色」——跨团队列出，带 id 与恢复梯子；刻意空缺（current=null）不误报", diagStartup.reported.length === 0 && diagStartup.lines.length === 1 && diagStartup.lines[0].includes("night-shift") && diagStartup.lines[0].includes("worker-c") && diagStartup.lines[0].includes("session-dead") && diagStartup.lines[0].includes("seated-dead") && diagStartup.lines[0].includes("team_agency_recover") && !diagStartup.lines[0].includes("day-shift") && !diagStartup.lines[0].includes("coordinator"));
 
 const diagQuietEnv = rotateEnv();
 const diagQuiet = await __testing.sweepPendingCreates(diagQuietEnv.ctx, handoffPolicy(diagQuietEnv));
@@ -5220,7 +5221,7 @@ check("U25 启动清扫: 全员活着 → 零行（清单只在真有悬空指�
 const REVIVE_ROOT = path.join(TEAM_TMP, "revive-ws");
 /** 上一轮插件自建的会话 id（§10.2.2 的文法），本进程没有它的 AgentHandle——
  * 那正是「重载之后」的形态，也是 L1 存在的理由。 */
-const REVIVE_PLUGIN_ID = "team-link-night-shift-coordinator-deadbeef";
+const REVIVE_PLUGIN_ID = "team-agency-night-shift-coordinator-deadbeef";
 const reviveTeam = (roles) => [{ name: "night-shift", createdAt: 1_700_000_000_000, workspace: REVIVE_ROOT, policy: { writer: "coordinator" }, roles: [reviveCallerRole(), ...roles] }];
 /** The caller a §11.9.5 **initiator domain** accepts: a LIVE member role. Most of
  * this block's revives are issued by "session-target" — the harness' own target
@@ -5248,14 +5249,14 @@ const reviveEnv = rotateEnv({
 });
 reviveEnv.setHiddenAgent(REVIVE_PLUGIN_ID, true);
 declareDormantSession(reviveEnv, REVIVE_PLUGIN_ID);
-const reviveTool = reviveEnv.tool("team_link_recover");
+const reviveTool = reviveEnv.tool("team_agency_recover");
 const revivePre = reviveEnv.role("coordinator");
 const reviveOut = await reviveTool.execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveEnv.agentFor("session-worker-a")));
 const revivePost = reviveEnv.role("coordinator");
 const reviveMirror = await readOrMissing(path.join(REVIVE_ROOT, "team", "night-shift", "roster.md"));
 const reviveDecisions = await readOrMissing(path.join(REVIVE_ROOT, "team", "night-shift", "decisions.md"));
 
-check("U26 入口: team_link_recover 注册出来，恰两个封闭动词，参数面只有 action/team/role——**没有**任何能承载继任者 id 的参数", reviveTool !== undefined
+check("U26 入口: team_agency_recover 注册出来，恰两个封闭动词，参数面只有 action/team/role——**没有**任何能承载继任者 id 的参数", reviveTool !== undefined
 	&& sameJson(reviveTool.parameters.properties.action.enum, ["revive", "reappoint"])
 	&& sameJson(Object.keys(reviveTool.parameters.properties).sort(), ["action", "role", "team"])
 	&& sameJson(reviveTool.parameters.required, ["action", "team"])
@@ -5277,32 +5278,32 @@ check("U26 动词封闭: 第三个动词（以及任何 roster 字段写入的�
 // （`resumeSessionId` + `agentOptions` + `setup`，`dsh-api-session-controller:406-410`），
 // 少了两样复活出来的代理就没有模型选择、也没有 preset 组装源。判据已改为**逐字钉那三个键**
 // （见下面的 DEFECT-5 组）。
-check("U26 revive: 插件自建会话（id 文法 team-link-<team>-<role>-<uuid8>，重载后已无 handle）→ resume 同一个 id，身份不变、roster 不动、信任零改动", reviveEnv.resumeCalls.length === 1 && at(reviveEnv.resumeCalls, 0, {}).resumeSessionId === REVIVE_PLUGIN_ID && Object.keys(at(reviveEnv.resumeCalls, 0, {})).sort().join(",") === "agentOptions,resumeSessionId,setup" && revivePost.current === revivePre.current && revivePost.pending === null && sameJson(revivePost.history, revivePre.history) && (reviveEnv.ns.data.pairs ?? []).length === 0 && reviveOut.includes("已恢复（revive）") && reviveOut.includes("身份不变"));
+check("U26 revive: 插件自建会话（id 文法 team-agency-<team>-<role>-<uuid8>，重载后已无 handle）→ resume 同一个 id，身份不变、roster 不动、信任零改动", reviveEnv.resumeCalls.length === 1 && at(reviveEnv.resumeCalls, 0, {}).resumeSessionId === REVIVE_PLUGIN_ID && Object.keys(at(reviveEnv.resumeCalls, 0, {})).sort().join(",") === "agentOptions,resumeSessionId,setup" && revivePost.current === revivePre.current && revivePost.pending === null && sameJson(revivePost.history, revivePre.history) && (reviveEnv.ns.data.pairs ?? []).length === 0 && reviveOut.includes("已恢复（revive）") && reviveOut.includes("身份不变"));
 check("U26 revive: 复活出来的代理真的进了同一个注册表——writerGate 按 id 比对直接放行，不需要放宽任何门", reviveEnv.agentFor(REVIVE_PLUGIN_ID) !== undefined && __testing.agentIsLive(reviveEnv.ctx, REVIVE_PLUGIN_ID) === true && __testing.writerGate(reviveEnv.team(), REVIVE_PLUGIN_ID).ok === true && __testing.writerGate(reviveEnv.team(), "session-worker-a").error !== undefined);
 check("U26 生命周期: handle 归插件（与 agents.create 同一条生命周期纪律），并如实声明卸载/重载会再次拆掉它", __testing.teamSessionFor(reviveEnv.ctx).hasHandle(REVIVE_PLUGIN_ID) === true && reviveOut.includes("运行时所有权归本插件") && reviveOut.includes("可再次 revive"));
 
 // §11.9.5②: the preconditions are re-observed from the host, from a clean window,
 // so this case is about the CONDITION and not about the rate limit.
 const reviveAliveEnv = rotateEnv({ askScript: ["执行恢复"], teams: reviveTeam([{ role: "coordinator", current: "session-worker-a", pending: null, history: [] }]) });
-const reviveAlive = await reviveAliveEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveAliveEnv.agentFor("session-target")));
+const reviveAlive = await reviveAliveEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveAliveEnv.agentFor("session-target")));
 // The raw namespace row is the SEED (nothing wrote the store in this case), so
 // "no write happened" is asserted on the raw row: no rotation stamp, no recovery
 // row, no dialog, no resume.
-check("U26 TOCTOU/幂等: 现任已经活着的再恢复 → 拒绝并说明原因（条件由宿主观测，不由调用方主张），零 resume、零写入（连限速戳都不落）、连确认框都不弹", reviveAlive.includes("有活动代理") && reviveAlive.includes("恢复只用于") && reviveAlive.includes("条件由宿主观测") && reviveAlive.includes("team_link_rotate action=prepare") && reviveAliveEnv.resumeCalls.length === 0 && !reviveAliveEnv.role().rotationAt && reviveAliveEnv.role().recoveries === undefined && reviveAliveEnv.uq.requests.length === 0);
+check("U26 TOCTOU/幂等: 现任已经活着的再恢复 → 拒绝并说明原因（条件由宿主观测，不由调用方主张），零 resume、零写入（连限速戳都不落）、连确认框都不弹", reviveAlive.includes("有活动代理") && reviveAlive.includes("恢复只用于") && reviveAlive.includes("条件由宿主观测") && reviveAlive.includes("team_agency_rotate action=prepare") && reviveAliveEnv.resumeCalls.length === 0 && !reviveAliveEnv.role().rotationAt && reviveAliveEnv.role().recoveries === undefined && reviveAliveEnv.uq.requests.length === 0);
 
 const reviveHumanEnv = rotateEnv({ askScript: ["执行恢复"], teams: reviveTeam([{ role: "coordinator", current: "session-worker-a", pending: null, history: [{ session: "session-worker-a", from: 1_700_000_000_000, until: null }] }]) });
 reviveHumanEnv.setHiddenAgent("session-worker-a", true);
-const reviveHuman = await reviveHumanEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveHumanEnv.agentFor("session-target")));
-check("U26 适用域（D7）: 人类自建会话（非 team-link-<t>-<r>-<uuid8> 且无 handle）→ 只给深链指引，零 resume、零写入——resume 的 ownerCtx 是插件根 ctx，对它会把它生命周期从 UI 转给插件，比现状更差", reviveHuman.includes("不是本插件创建的会话") && reviveHuman.includes("在侧边栏重新打开会话 session-worker-a") && reviveHuman.includes("ownerCtx") && reviveHumanEnv.resumeCalls.length === 0 && (reviveHumanEnv.role().recoveries ?? []).length === 0 && reviveHumanEnv.uq.requests.length === 0);
+const reviveHuman = await reviveHumanEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveHumanEnv.agentFor("session-target")));
+check("U26 适用域（D7）: 人类自建会话（非 team-agency-<t>-<r>-<uuid8> 且无 handle）→ 只给深链指引，零 resume、零写入——resume 的 ownerCtx 是插件根 ctx，对它会把它生命周期从 UI 转给插件，比现状更差", reviveHuman.includes("不是本插件创建的会话") && reviveHuman.includes("在侧边栏重新打开会话 session-worker-a") && reviveHuman.includes("ownerCtx") && reviveHumanEnv.resumeCalls.length === 0 && (reviveHumanEnv.role().recoveries ?? []).length === 0 && reviveHumanEnv.uq.requests.length === 0);
 
 const reviveNoResumeEnv = rotateEnv({ askScript: ["执行恢复"], teams: reviveTeam([{ role: "coordinator", current: REVIVE_PLUGIN_ID, pending: null, history: [{ session: REVIVE_PLUGIN_ID, from: 1_700_000_000_000, until: null }] }]), omitResume: true });
 reviveNoResumeEnv.setHiddenAgent(REVIVE_PLUGIN_ID, true);
-const reviveNoResume = await reviveNoResumeEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveNoResumeEnv.agentFor("session-target")));
+const reviveNoResume = await reviveNoResumeEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveNoResumeEnv.agentFor("session-target")));
 check("U26 fail-closed: 无 factory / 无 sessionPersistence（agents.resume 缺失）→ 报告原因且零改动（roster 未动、信任未动、没有放弃所有权的代理），并给出 reappoint / 侧边栏 / 设置 UI 三条退路", reviveNoResume.includes("没有可用的 ctx.agents.resume") && reviveNoResume.includes("fail-closed") && reviveNoResume.includes("roster 未动、信任未动、没有任何放弃所有权的代理") && reviveNoResume.includes("reappoint") && reviveNoResume.includes("设置 UI") && (reviveNoResumeEnv.role().recoveries ?? []).length === 0 && reviveNoResumeEnv.role().current === REVIVE_PLUGIN_ID && reviveNoResumeEnv.uq.requests.length === 0);
 
 const reviveNoConfirmEnv = rotateEnv({ omitUserQuestions: true, teams: reviveTeam([{ role: "coordinator", current: REVIVE_PLUGIN_ID, pending: null, history: [] }]) });
 reviveNoConfirmEnv.setHiddenAgent(REVIVE_PLUGIN_ID, true);
-const reviveNoConfirm = await reviveNoConfirmEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveNoConfirmEnv.agentFor("session-target")));
+const reviveNoConfirm = await reviveNoConfirmEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveNoConfirmEnv.agentFor("session-target")));
 check("U26 无确认服务: fail-closed、零 resume、零写入，且文案点明与 claim 的刻意不对称（pair 可自动回退、身份不可）与「刻意没有 provisional」", reviveNoConfirm.includes("确认服务（userQuestions）不可用") && reviveNoConfirm.includes("fail-closed") && reviveNoConfirm.includes("刻意没有 provisional") && reviveNoConfirmEnv.resumeCalls.length === 0 && (reviveNoConfirmEnv.role().recoveries ?? []).length === 0);
 
 // Y7（③b 差异审计）: the `?? []` guard the sibling assertions above already carry.
@@ -5319,17 +5320,17 @@ check("U26 roster get: 恢复记录也在工具读面上（与镜像同一批名
 // weakening the team.
 const reviveRateEnv = rotateEnv({ askScript: ["执行恢复"], teams: reviveTeam([{ role: "coordinator", current: REVIVE_PLUGIN_ID, pending: null, rotationAt: Date.now() - 60000, history: [] }]) });
 reviveRateEnv.setHiddenAgent(REVIVE_PLUGIN_ID, true);
-const reviveRateOut = await reviveRateEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveRateEnv.agentFor("session-target")));
+const reviveRateOut = await reviveRateEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveRateEnv.agentFor("session-target")));
 check("U26 限速: 10 分钟窗口内的第二次恢复被拒（并给出剩余时间），零 resume、零写入、连确认框都不弹——防对话框轰炸", reviveRateOut.includes("恢复速率限制") && reviveRateOut.includes("窗口剩余约") && reviveRateEnv.resumeCalls.length === 0 && (reviveRateEnv.role().recoveries ?? []).length === 0 && reviveRateEnv.uq.requests.length === 0);
 check("U26 ⑥红线: 恢复不改权限模型——writer=coordinator 原样留着（绝不把 writer 降级为 any 当作「修复」）", reviveEnv.ns.data.teams[0].policy.writer === "coordinator" && reviveOut.includes("policy.writer 未动（仍是 coordinator）") && reviveOut.includes("绝不把 writer 降级为 any"));
 
 const revivePendEnv = rotateEnv({ askScript: ["执行恢复"], teams: reviveTeam([{ role: "coordinator", current: REVIVE_PLUGIN_ID, pending: { session: SUCCESSOR, token: "tok", team: "night-shift", role: "coordinator", expiresAt: Date.now() + 600000, createdAt: Date.now(), migratedPairs: [] }, history: [] }]) });
 revivePendEnv.setHiddenAgent(REVIVE_PLUGIN_ID, true);
-const revivePendOut = await revivePendEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(revivePendEnv.agentFor("session-target")));
+const revivePendOut = await revivePendEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(revivePendEnv.agentFor("session-target")));
 check("U26 ⑧先清扫 + 不插队: 有未过期在飞令牌 → 拒绝并告知道期时间（让 sweep 或 claim 先走），零 resume、零写入", revivePendOut.includes("已有在飞的换届令牌") && revivePendOut.includes("过期被清扫") && revivePendEnv.resumeCalls.length === 0 && revivePendEnv.role().pending !== null);
 
 const reviveVacantEnv = rotateEnv({ askScript: ["执行恢复"], teams: reviveTeam([{ role: "coordinator", current: null, pending: null, history: [{ session: REVIVE_PLUGIN_ID, from: 1, until: 2 }] }]) });
-const reviveVacant = await reviveVacantEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveVacantEnv.agentFor("session-target")));
+const reviveVacant = await reviveVacantEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveVacantEnv.agentFor("session-target")));
 check("U26 刻意空缺 ≠ 死亡空缺: current=null 时 revive 说清「没有 id 可复活」并把用户指向 reappoint / 设置 UI——两种空缺拿到不同的第一动作", reviveVacant.includes("刻意空缺") && reviveVacant.includes("没有 id 可复活") && reviveVacant.includes("reappoint") && reviveVacant.includes("设置 UI") && reviveVacantEnv.resumeCalls.length === 0);
 
 // 批次 2 §4.2 (a) 的语义变更（旧断言在这里被推翻，本轮改写而不是删掉）：
@@ -5348,7 +5349,7 @@ const reviveRoleFaceEnv = rotateEnv({
 	]),
 	extraAgents: [{ id: "session-worker-a", status: "idle" }],
 });
-const reviveRoleFace = await reviveRoleFaceEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "worker-a" }, execFor(reviveRoleFaceEnv.agentFor("session-target")));
+const reviveRoleFace = await reviveRoleFaceEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "worker-a" }, execFor(reviveRoleFaceEnv.agentFor("session-target")));
 check("U26 角色面（批次 2 §4.2 (a) 改写）: 非 coordinator 角色不再被角色门拒绝——同一个调用现在走到实质判据（该角色现任有活代理 ⇒ 无需恢复），文案里不再有「本工具只为 coordinator 角色恢复」", (() => {
 	const ok = !reviveScopeOut.includes("本工具只为 coordinator 角色恢复") && reviveScopeOut.includes("有活动代理") && reviveRoleFace.includes("有活动代理") && !reviveRoleFace.includes("只为 coordinator") && reviveRoleFaceEnv.resumeCalls.length === 0;
 	return ok || (console.log(`     实测读数 {scope:${JSON.stringify(reviveScopeOut.slice(0, 120))}, roleFace:${JSON.stringify(reviveRoleFace.slice(0, 160))}, resumes:${reviveEnv.resumeCalls.length}/${reviveRoleFaceEnv.resumeCalls.length}}`), false);
@@ -5385,7 +5386,7 @@ reviveRaceEnv.setScript(() => {
 	reviveRaceEnv.role("coordinator").current = "session-replacement-dead";
 	return ["执行恢复"];
 });
-const reviveRace = await reviveRaceEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveRaceEnv.agentFor("session-worker-a")));
+const reviveRace = await reviveRaceEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveRaceEnv.agentFor("session-worker-a")));
 check("Y3-sym（revive 身份复检·行为锁）: 对话框期间现任被改任成**另一个（死的）**会话 → 只能由**身份**复检拒绝（活性复检看的是本次调用那个死的 incumbent，响不了）；删掉身份复检这条立即红——它会一路 resume 出 resumeCalls=1", reviveRace.includes("（revive，写前复检）") && reviveRace.includes(`该角色的现任已不是 ${REVIVE_PLUGIN_ID}`) && reviveRace.includes("现在是 session-replacement-dead") && reviveRace.includes("别把令牌式的身份主张当成当前事实") && !reviveRace.includes("已经有活动代理了") && reviveRaceEnv.resumeCalls.length === 0 && (reviveRaceEnv.role().recoveries ?? []).length === 0 && !reviveRaceEnv.role().rotationAt);
 
 // 对照组（Y7「干净红」纪律：这条与身份复检**不是**同一个判据，别把它当重复删掉）:
@@ -5405,7 +5406,7 @@ reviveRaceAliveEnv.setScript(() => {
 	reviveRaceAliveEnv.setHiddenAgent(REVIVE_PLUGIN_ID, false);
 	return ["执行恢复"];
 });
-const reviveRaceAlive = await reviveRaceAliveEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveRaceAliveEnv.agentFor("session-worker-a")));
+const reviveRaceAlive = await reviveRaceAliveEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveRaceAliveEnv.agentFor("session-worker-a")));
 check("Y7-sym（revive 活性对照·干净红）: 现任 id 没变、只是复活了 → 由**活性**复检拒绝并说「已经有活动代理了」（与身份复检那句**不是同一句**；把身份复检的话抄过来，这条红）", reviveRaceAlive.includes("（revive，写前复检）") && reviveRaceAlive.includes("已经有活动代理了") && reviveRaceAlive.includes("它本来就不需要恢复") && !reviveRaceAlive.includes("现任已不是") && !reviveRaceAlive.includes("别把令牌式的身份主张当成当前事实") && reviveRaceAliveEnv.resumeCalls.length === 0 && (reviveRaceAliveEnv.role().recoveries ?? []).length === 0);
 
 // --- Y2（③b 差异审计）：§11.9.5 的**发起域**必须真在实现里 ---------------------
@@ -5431,13 +5432,13 @@ const reviveGuestEnv = rotateEnv({
 });
 reviveGuestEnv.setHiddenAgent(REVIVE_PLUGIN_ID, true);
 declareDormantSession(reviveGuestEnv, REVIVE_PLUGIN_ID);
-const reviveGuest = await reviveGuestEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveGuestEnv.agentFor("session-outside")));
+const reviveGuest = await reviveGuestEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveGuestEnv.agentFor("session-outside")));
 check("Y2 发起域: 与团队无关的**活**会话发起恢复 → 拒绝，并点名「现任成员集合 / 该角色前任 / 调用会话」三样 + 设置 UI（R2 级）这个永远可用的出口；零 resume、零写入（承诺限定在**本次调用自身**——B2）、连确认框都不弹", reviveGuest.includes("恢复被拒绝（发起域，§11.9.5）") && reviveGuest.includes("现任成员") && reviveGuest.includes("session-outside") && reviveGuest.includes("session-worker-a") && reviveGuest.includes("也不是该角色的前任 （无前任记录）") && reviveGuest.includes("设置 UI") && reviveGuest.includes("本次恢复调用自身零写入") && reviveGuestEnv.resumeCalls.length === 0 && (reviveGuestEnv.role().recoveries ?? []).length === 0 && !reviveGuestEnv.role().rotationAt && reviveGuestEnv.uq.requests.length === 0);
 
 // A caller with NO session identity at all is the sharpest form of the same hole:
 // `caller === undefined` used to sail straight through into the dialog (and, with
 // a scripted answer, into a real `resume`).
-const reviveAnonymous = await reviveGuestEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, { signal: new AbortController().signal });
+const reviveAnonymous = await reviveGuestEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, { signal: new AbortController().signal });
 check("Y2 发起域: 连会话身份都没有的调用者（`agent === undefined`）同样被拒——域判据由宿主从 roster 读，不由调用方主张；零 resume、零写入", reviveAnonymous.includes("恢复被拒绝（发起域，§11.9.5）") && reviveAnonymous.includes("没有会话身份") && reviveAnonymous.includes("设置 UI") && reviveGuestEnv.resumeCalls.length === 0 && reviveGuestEnv.uq.requests.length === 0 && (reviveGuestEnv.role().recoveries ?? []).length === 0);
 
 // The predecessor half. The caller is a REAL live session (which is why it must
@@ -5453,7 +5454,7 @@ const reviveExEnv = rotateEnv({
 });
 reviveExEnv.setHiddenAgent(REVIVE_PLUGIN_ID, true);
 declareDormantSession(reviveExEnv, REVIVE_PLUGIN_ID);
-const reviveEx = await reviveExEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveExEnv.agentFor("session-previous-holder")));
+const reviveEx = await reviveExEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(reviveExEnv.agentFor("session-previous-holder")));
 check("Y2 发起域（另一半）: 该角色的**最近一任前任**可以发起——发起权不依赖信任、只依赖身份资格（这条同时是反例：没有它，「只有成员能发起」这个更严的误读也会全绿）", reviveEx.includes("已恢复（revive）") && reviveExEnv.resumeCalls.length === 1 && at(reviveExEnv.resumeCalls, 0, {}).resumeSessionId === REVIVE_PLUGIN_ID && (reviveExEnv.role().recoveries ?? []).length === 1 && at(reviveExEnv.role().recoveries, 0, {}).by === "session-previous-holder");
 
 check("Y2 宣传面=实现面（批次 2 改写）: 工具描述写的是「两个动词都受理任意角色、差别在动词语义上」这句实现面的话，发起域在描述里有落点，且旧窄域措辞一处不剩", reviveTool.description.includes("两个动词都受理任意角色") && reviveTool.description.includes("发起域") && !reviveTool.description.includes("本工具只为 coordinator 角色恢复（请求的是") && !reviveTool.description.includes("`revive` 只受理 coordinator") && reviveTool.parameters.properties.role.description.includes("两个动词都受理任意角色") && __testing.RECOVERY_ACTIONS.has("reappoint"));
@@ -5463,7 +5464,7 @@ const reviveDiagEnv = rotateEnv({ askScript: [], teams: reviveTeam([
 	{ role: "worker-a", current: "session-worker-a", pending: null, history: [] },
 ]) });
 reviveDiagEnv.setHiddenAgent(REVIVE_PLUGIN_ID, true);
-const reviveDiag = await reviveDiagEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift" }, execFor(reviveDiagEnv.agentFor("session-target")));
+const reviveDiag = await reviveDiagEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift" }, execFor(reviveDiagEnv.agentFor("session-target")));
 check("U26 诊断读态: 不带 role → 每角色一行（现任 + 活性 + 在飞令牌）+ 恢复入口 + 硬死锁只有一格，**零副作用**（无确认框、无 resume、无写入）", reviveDiag.includes("恢复诊断") && reviveDiag.includes("零副作用") && reviveDiag.includes("角色 coordinator") && reviveDiag.includes("seated-dead（无活代理）") && reviveDiag.includes("角色 worker-a") && reviveDiag.includes("有活代理") && reviveDiag.includes("（无在飞令牌）") && reviveDiag.includes("硬死锁只有一格") && reviveDiagEnv.uq.requests.length === 0 && reviveDiagEnv.resumeCalls.length === 0 && (reviveDiagEnv.role().recoveries ?? []).length === 0);
 
 // ---------------------------------------------------------------------------
@@ -5471,9 +5472,9 @@ check("U26 诊断读态: 不带 role → 每角色一行（现任 + 活性 + 在
 // ---------------------------------------------------------------------------
 // 真机现象（用户原话）：「worker会话重启后报错 —— 处理失败 / 本轮运行失败 prompt variable
 // "{{model}}" has no value for this assembly (section "deployment:persona-prefix")」。
-// **取证链（每条都可复核）**：策略档 `~/.dsh/team-link/policy.json` 的 recoveries 行
+// **取证链（每条都可复核）**：策略档 `~/.dsh/team-agency/policy.json` 的 recoveries 行
 // 记着团队 `mal-analyze-cli-20260929` 的 worker-1..4 在本机 12:47:46 / 12:50:28 /
-// 12:50:33 / 12:50:38 各被 `team_link_recover action=revive` 复活过；四个会话日志里
+// 12:50:33 / 12:50:38 各被 `team_agency_recover action=revive` 复活过；四个会话日志里
 // **复活后的第一回合**（12:50:54 / :55 / :55 / :55，turn 14 / 18 / 18 / 22）逐字报
 // 同一个错。同一晚未被 revive 过的 threat-intel worker 四条日志里这个错 **0 命中**。
 //
@@ -5513,7 +5514,7 @@ function resumeCompositionOf(env) {
 }
 const defect5Team = (history) => reviveTeam([{ role: "coordinator", current: REVIVE_PLUGIN_ID, pending: null, history }]);
 const defect5History = [{ session: REVIVE_PLUGIN_ID, from: 1_700_000_000_000, until: null }];
-const defect5Revive = (env) => env.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(env.agentFor("session-target")));
+const defect5Revive = (env) => env.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "coordinator" }, execFor(env.agentFor("session-target")));
 
 const defect5Env = rotateEnv({ askScript: ["执行恢复"], teams: defect5Team(defect5History) });
 defect5Env.setHiddenAgent(REVIVE_PLUGIN_ID, true);
@@ -5581,7 +5582,7 @@ check("DEFECT-5 ⑦ 口径: 存量 preset 的解析发生在 setup 里 ⇒ resum
 
 const REAP_ROOT = path.join(TEAM_TMP, "reap-ws");
 const reapTeam = (roles) => [{ name: "night-shift", createdAt: 1_700_000_000_000, workspace: REAP_ROOT, policy: { writer: "coordinator" }, roles, rotationBackup: null }];
-const REAP_DEAD = "team-link-night-shift-coordinator-deadbeef";
+const REAP_DEAD = "team-agency-night-shift-coordinator-deadbeef";
 /** One seeded role row in the SHAPE the store round-trips (every canonical field
  * present, `recoveries` included): a hand-written partial row would leave fields
  * `undefined` and every "nothing was written" assertion would then be testing
@@ -5619,7 +5620,7 @@ const reapEnv = rotateEnv({
 	extraAgents: reapAgents(),
 });
 reapEnv.setHiddenAgent(REAP_DEAD, true);
-const reapTool = reapEnv.tool("team_link_recover");
+const reapTool = reapEnv.tool("team_agency_recover");
 // ★ FR-10（批 5）: attach 后置链现在会按队补挂 auto 工作台注册 ⇒ 命名空间在**恢复动作之前**就已经
 // 多了 `watchdogs` 这一项。U29 的红线管的是**恢复路径**，所以判据是**快照对比**：恢复前后顶层键集
 // 与 `watchdogs` 内容逐字不变（恢复一个字都不许加/删），而 attach 那一笔不参与判定。
@@ -5670,7 +5671,7 @@ check("U27 留痕: reappoint 也落三处——版本史备注 recovery(reappoin
 })());
 const reapMirror = await readOrMissing(path.join(REAP_ROOT, "team", "night-shift", "roster.md"));
 const reapDecisions = await readOrMissing(path.join(REAP_ROOT, "team", "night-shift", "decisions.md"));
-check("U27 留痕②③: 镜像含恢复行（且不含活性词）；decisions.md 追加了带队名/角色/继任者的审计行", reapMirror.includes("恢复记录（team_link_recover，共 1 条）") && reapMirror.includes("reappoint") && reapMirror.includes("session-worker-b") && !reapMirror.includes("seated-dead") && reapDecisions.includes("recovery reappoint team=night-shift role=coordinator") && reapDecisions.includes("to=session-worker-b"));
+check("U27 留痕②③: 镜像含恢复行（且不含活性词）；decisions.md 追加了带队名/角色/继任者的审计行", reapMirror.includes("恢复记录（team_agency_recover，共 1 条）") && reapMirror.includes("reappoint") && reapMirror.includes("session-worker-b") && !reapMirror.includes("seated-dead") && reapDecisions.includes("recovery reappoint team=night-shift role=coordinator") && reapDecisions.includes("to=session-worker-b"));
 check("U27 ⑥红线: 恢复没有把 writer 降级（policy.writer 仍是 coordinator），也没有改任何 policy 字段", reapEnv.ns.data.teams[0].policy.writer === "coordinator" && reapOut.includes("policy.writer 未动（仍是 coordinator）"));
 
 // The candidate answer is a set of LABELS the dialog returned; the picked session
@@ -5678,17 +5679,17 @@ check("U27 ⑥红线: 恢复没有把 writer 降级（policy.writer 仍是 coord
 // anything is minted.
 const reapOutsideEnv = rotateEnv({ askScript: [["session-not-a-member"]], teams: reapTeam(reapRoles()) });
 reapOutsideEnv.setHiddenAgent(REAP_DEAD, true);
-const reapOutside = await reapOutsideEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapOutsideEnv.agentFor("session-worker-a")));
+const reapOutside = await reapOutsideEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapOutsideEnv.agentFor("session-worker-a")));
 check("U27 ③候选封闭: 对话框返回了一个不在候选集里的 label → 拒绝为「没有勾选任何候选人」，零令牌、零 freeze、零写入", reapOutside.includes("没有勾选任何候选人") && reapOutsideEnv.role().pending === null && reapOutsideEnv.team().rotationBackup === null && (reapOutsideEnv.role().recoveries ?? []).length === 0 && reapOutsideEnv.calls("session-worker-a").followedup.length === 0);
 
 const reapNoConfirmEnv = rotateEnv({ omitUserQuestions: true, teams: reapTeam(reapRoles()) });
 reapNoConfirmEnv.setHiddenAgent(REAP_DEAD, true);
-const reapNoConfirm = await reapNoConfirmEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapNoConfirmEnv.agentFor("session-worker-a")));
+const reapNoConfirm = await reapNoConfirmEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapNoConfirmEnv.agentFor("session-worker-a")));
 check("U27 ②fail-closed: 无确认服务 → 拒绝且**不写任何状态**（零令牌、零 rotationBackup、零 freeze、零恢复记录、连限速戳都不落）", reapNoConfirm.includes("确认服务（userQuestions）不可用") && reapNoConfirm.includes("fail-closed") && reapNoConfirmEnv.role().pending === null && reapNoConfirmEnv.team().rotationBackup === null && (reapNoConfirmEnv.role().recoveries ?? []).length === 0 && reapNoConfirmEnv.calls("session-worker-a").followedup.length === 0 && !reapNoConfirmEnv.role().rotationAt);
 
 const reapCancelEnv = rotateEnv({ askScript: [[]], teams: reapTeam(reapRoles()) });
 reapCancelEnv.setHiddenAgent(REAP_DEAD, true);
-const reapCancel = await reapCancelEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapCancelEnv.agentFor("session-worker-a")));
+const reapCancel = await reapCancelEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapCancelEnv.agentFor("session-worker-a")));
 check("U27 取消: 什么都不勾 → 零令牌、零 freeze、零写入（取消就是什么都不做）", reapCancel.includes("未改任（reappoint）") && reapCancelEnv.role().pending === null && reapCancelEnv.team().rotationBackup === null && (reapCancelEnv.role().recoveries ?? []).length === 0);
 
 // TOCTOU: the dialog spans an unbounded human wait, so the incumbent's liveness is
@@ -5702,7 +5703,7 @@ reapRevivedEnv.setScript(() => {
 	reapRevivedEnv.setHiddenAgent(REAP_DEAD, false);
 	return ["session-worker-a"];
 });
-const reapRevived = await reapRevivedEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapRevivedEnv.agentFor("session-worker-a")));
+const reapRevived = await reapRevivedEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapRevivedEnv.agentFor("session-worker-a")));
 check("U27 TOCTOU（对话框弹出时 → 落笔前复检）: 现任在确认期间复活 → 中止（条件由宿主重读，不由对话框里那次观察主张），零令牌、零 freeze、零写入", reapRevived.includes("现任已复活，无需恢复") && reapRevived.includes("写前复检") && reapRevivedEnv.role().pending === null && !reapRevivedEnv.team().rotationBackup && (reapRevivedEnv.role().recoveries ?? []).length === 0 && reapRevivedEnv.calls("session-worker-a").followedup.length === 0);
 
 // --- Y3（③b 差异审计）: 身份复检必须**自己是**一条会红的锁 -----------------------
@@ -5725,8 +5726,8 @@ reapRaceLiveEnv.setScript(() => {
 	reapRaceLiveEnv.role("coordinator").current = "session-replacement-dead";
 	return ["session-target"];
 });
-const reapRaceLive = await reapRaceLiveEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapRaceLiveEnv.agentFor("session-worker-a")));
-check("Y3 身份复检（行为锁）: 现任在确认期间被改任成**另一个死了的**会话 → 只能由**身份**复检拒绝（活性复检对新现任为假，响不了）；删掉身份复检这条立即红——它会一路铸出令牌", reapRaceLive.includes("（reappoint，写前复检）") && reapRaceLive.includes("该角色的现任已不是 team-link-night-shift-coordinator-deadbeef") && reapRaceLive.includes("现在是 session-replacement-dead") && reapRaceLive.includes("本次的身份主张已过期") && !reapRaceLive.includes("现任已复活，无需恢复") && reapRaceLiveEnv.role().pending === null && !reapRaceLiveEnv.team().rotationBackup && (reapRaceLiveEnv.role().recoveries ?? []).length === 0);
+const reapRaceLive = await reapRaceLiveEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapRaceLiveEnv.agentFor("session-worker-a")));
+check("Y3 身份复检（行为锁）: 现任在确认期间被改任成**另一个死了的**会话 → 只能由**身份**复检拒绝（活性复检对新现任为假，响不了）；删掉身份复检这条立即红——它会一路铸出令牌", reapRaceLive.includes("（reappoint，写前复检）") && reapRaceLive.includes("该角色的现任已不是 team-agency-night-shift-coordinator-deadbeef") && reapRaceLive.includes("现在是 session-replacement-dead") && reapRaceLive.includes("本次的身份主张已过期") && !reapRaceLive.includes("现任已复活，无需恢复") && reapRaceLiveEnv.role().pending === null && !reapRaceLiveEnv.team().rotationBackup && (reapRaceLiveEnv.role().recoveries ?? []).length === 0);
 
 // 对照组（Y7「干净红」纪律：这条与身份复检**不是**同一个判据，别把它当重复删掉）:
 // 现任 id **没变**、只是复活了 → 由**活性**复检拒绝并说「现任已复活，无需恢复」，
@@ -5738,7 +5739,7 @@ reapRaceLive2Env.setScript(() => {
 	reapRaceLive2Env.setHiddenAgent(REAP_DEAD, false);
 	return ["session-target"];
 });
-const reapRaceLive2 = await reapRaceLive2Env.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapRaceLive2Env.agentFor("session-worker-a")));
+const reapRaceLive2 = await reapRaceLive2Env.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapRaceLive2Env.agentFor("session-worker-a")));
 check("Y7 干净红对照: 现任 id 没变、只是复活了 → 由**活性**复检拒绝并说「现任已复活，无需恢复」（与身份复检那句**不是同一句**；把身份复检的话抄过来，这条红）", reapRaceLive2.includes("现任已复活，无需恢复") && reapRaceLive2.includes("已经有活动代理了") && !reapRaceLive2.includes("本次的身份主张已过期") && reapRaceLive2Env.role().pending === null);
 
 // --- Y4（③b 差异审计）: 红线⑧「进入即先跑既有过期清扫」必须被真断言咬住 ----------
@@ -5762,7 +5763,7 @@ const reapSweepEnv = rotateEnv({
 	extraAgents: reapAgents(),
 });
 reapSweepEnv.setHiddenAgent(REAP_DEAD, true);
-const reapSweepOut = await reapSweepEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapSweepEnv.agentFor("session-worker-a")));
+const reapSweepOut = await reapSweepEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapSweepEnv.agentFor("session-worker-a")));
 check("Y4 红线⑧（行为锁）: 过期的 pending 在**恢复自己**的前置检查之前就被入口 sweep 清掉——恢复**没有**被那句「已有在飞的换届令牌」误拒，而且答案里带着清扫自己的取消行（过期令牌的清除是**这一趟**真发生的）；把入口 `rotation.sweep(...)` 换成 `{lines: []}`，本条立即红（没有取消行，且前置检查会对过期令牌说不）", reapSweepOut.includes("恢复入口先跑既有过期清扫（§11.9.5⑧）：") && /- 令牌过期取消：团队 night-shift 的角色 coordinator/u.test(reapSweepOut) && reapSweepOut.includes("换届包已就绪") && !reapSweepOut.includes("已有在飞的换届令牌") && reapSweepEnv.role("coordinator").pending !== null && reapSweepEnv.role("coordinator").pending.token !== "tok-expired" && reapSweepEnv.role("coordinator").rotationAt > 0 && (reapSweepEnv.role("coordinator").recoveries ?? []).length === 1);
 
 const reapDeadCandidateEnv = rotateEnv({ askScript: [], teams: reapTeam(reapRoles()), extraAgents: reapAgents() });
@@ -5772,7 +5773,7 @@ reapDeadCandidateEnv.setScript(() => {
 	reapDeadCandidateEnv.setHiddenAgent("session-worker-a", true);
 	return ["session-worker-a"];
 });
-const reapDeadCandidate = await reapDeadCandidateEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapDeadCandidateEnv.agentFor("session-worker-b")));
+const reapDeadCandidate = await reapDeadCandidateEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapDeadCandidateEnv.agentFor("session-worker-b")));
 check("U27 TOCTOU（候选侧）: 候选在确认期间死亡 → 中止（否则写入它会原地再造一个死结），零令牌、零 freeze、零写入", reapDeadCandidate.includes("已经没有活动代理了") && reapDeadCandidate.includes("原地再造一个死结") && reapDeadCandidateEnv.role().pending === null && (reapDeadCandidateEnv.role().recoveries ?? []).length === 0);
 
 const reapAllDeadEnv = rotateEnv({
@@ -5795,7 +5796,7 @@ const reapAllDeadEnv = rotateEnv({
 // role over), which is what keeps the candidate set empty while the domain still
 // admits the call.
 for (const id of [REAP_DEAD, "session-worker-a", "session-worker-b", "session-target"]) reapAllDeadEnv.setHiddenAgent(id, true);
-const reapAllDead = await reapAllDeadEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapAllDeadEnv.agentFor("session-transient")));
+const reapAllDead = await reapAllDeadEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapAllDeadEnv.agentFor("session-transient")));
 // 批次 2 §4.2 (c) 的语义变更（旧断言在这里被推翻）：这条曾经钉「候选集为空 ⇒ 一条
 // 死路 + 三条人工指引」。事故当场的候选长度是 **1 不是 0**（唯一活人是协调者自己），
 // 而设计要点恰是「候选用尽时必须有出口」——合成候选**常驻**，所以这条 box 现在真的
@@ -5807,14 +5808,14 @@ check("U27 全队皆死（重载团灭，批次 2 改写）: 全队没有活成�
 // path instead of becoming a second, looser roster editor.
 const reapAnyEnv = rotateEnv({ askScript: [["session-worker-a"]], teams: [{ name: "night-shift", createdAt: 1_700_000_000_000, workspace: REAP_ROOT, policy: { writer: "any" }, roles: reapRoles() }] });
 reapAnyEnv.setHiddenAgent(REAP_DEAD, true);
-const reapAny = await reapAnyEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapAnyEnv.agentFor("session-worker-a")));
+const reapAny = await reapAnyEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapAnyEnv.agentFor("session-worker-a")));
 check("U27 窄域对照: verify recovery never silently becomes set-role; the tool still walks its own two verbs with the human box", reapAny.includes("已按 §11.9.4 L2 铸好换届包") && reapAnyEnv.role().pending !== null && reapAnyEnv.ns.data.teams[0].policy.writer === "any");
 
 // A pending token already in flight blocks recovery (it must be claimed or swept
 // first), and the entry sweep runs before anything is read (§11.9.5⑧).
 const reapPendEnv = rotateEnv({ askScript: [["session-worker-a"]], teams: reapTeam([{ role: "coordinator", current: REAP_DEAD, pending: { session: SUCCESSOR, token: "tok", team: "night-shift", role: "coordinator", expiresAt: Date.now() + 600000, createdAt: Date.now(), migratedPairs: [] }, history: [] }, ...reapRoles().slice(1)]) });
 reapPendEnv.setHiddenAgent(REAP_DEAD, true);
-const reapPend = await reapPendEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapPendEnv.agentFor("session-worker-a")));
+const reapPend = await reapPendEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(reapPendEnv.agentFor("session-worker-a")));
 check("U27 不插队: 有未过期在飞令牌 → 拒绝并告知道期时间，零新令牌、连确认框都不弹", reapPend.includes("已有在飞的换届令牌") && reapPendEnv.role().pending.session === SUCCESSOR && reapPendEnv.uq.requests.length === 0 && reapPendEnv.calls("session-worker-a").followedup.length === 0);
 
 // --- Y1（③b 差异审计）：宣传面 = 实现面，两个动词的域**不同**且各自被钉住 --------
@@ -5836,12 +5837,12 @@ const reapWorkerEnv = rotateEnv({
 	extraAgents: [{ id: "session-coordinator-live", status: "idle" }, { id: REAP_DEAD, status: "idle" }, { id: "session-worker-b", status: "idle" }],
 });
 reapWorkerEnv.setHiddenAgent(REAP_DEAD, true);
-const reapWorkerOut = await reapWorkerEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "worker-a" }, execFor(reapWorkerEnv.agentFor("session-worker-b")));
+const reapWorkerOut = await reapWorkerEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "worker-a" }, execFor(reapWorkerEnv.agentFor("session-worker-b")));
 // The freeze broadcast goes to the team's OTHER live members — the successor is
 // excluded by construction (it is the one being handed the role), so the delivery to
 // prove is the one that landed on `session-coordinator-live`'s sink.
 check("Y1 reappoint 无角色窄域（行为锁）: 死的是 **worker** 时 reappoint 照常完成——真铸出绑定 (team, worker-a, successor) 的三元组令牌、真落 rotationBackup、真广播 freeze（有人给它加回 coordinator 守卫，这条当场红）", reapWorkerOut.includes("已按 §11.9.4 L2 铸好换届包") && reapWorkerEnv.role("worker-a").pending !== null && reapWorkerEnv.role("worker-a").pending.role === "worker-a" && reapWorkerEnv.role("worker-a").pending.session === "session-worker-b" && (reapWorkerEnv.team().rotationBackups ?? []).length === 1 && reapWorkerOut.includes("换届包已就绪") && reapWorkerEnv.calls("session-coordinator-live").followedup.some((message) => message.content[0].text.includes("[rotation-freeze]")) && reapWorkerEnv.ns.data.teams[0].policy.writer === "coordinator");
-const reapWorkerScope = await reapWorkerEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "worker-a" }, execFor(reapWorkerEnv.agentFor("session-worker-b")));
+const reapWorkerScope = await reapWorkerEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "worker-a" }, execFor(reapWorkerEnv.agentFor("session-worker-b")));
 // 批次 2 §4.2 (a) 把这条对照**反转**了：旧锁咬的是「同角色走 revive 仍被窄域拒」
 // （删除窄域即红），现在窄域本身被设计与 owner 裁定删除，于是锁换成新语义——同一个
 // 非 coordinator 角色走 `revive` 不再被**角色**拒绝（它被实质判据拒：worker-a 的现任
@@ -5860,7 +5861,7 @@ check("U29 红线: 恢复路径不新增日志事件类型——宿主动作仍�
 		// 与恢复路径的红线搅在一起；绝对键集现在只由下一条（base = 十一项）钉。
 		&& JSON.stringify(Object.keys(reapEnv.ns.data).sort()) === reapKeysBefore
 		&& JSON.stringify(reapEnv.ns.data.watchdogs ?? null) === reapWatchdogsBefore);
-check("U29 schema: 恢复没有新增任何顶层 policy key（recoveries 是 role 行内字段）——十一项一个不多（批 I 的 `blocks` 是第十项；★ 批 34 / FR-7 的 `antiDrift` 是第十一项，同一个 `PolicyConfig` 声明面）", sameJson(Object.keys(reapEnv.settings.namespaces.get("team-link").base).sort(), ["antiDrift", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"]) && reapEnv.role().recoveries !== undefined && reapEnv.ns.data.recoveries === undefined);
+check("U29 schema: 恢复没有新增任何顶层 policy key（recoveries 是 role 行内字段）——十一项一个不多（批 I 的 `blocks` 是第十项；★ 批 34 / FR-7 的 `antiDrift` 是第十一项，同一个 `PolicyConfig` 声明面）", sameJson(Object.keys(reapEnv.settings.namespaces.get("team-agency").base).sort(), ["antiDrift", "autoWatchdog", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"]) && reapEnv.role().recoveries !== undefined && reapEnv.ns.data.recoveries === undefined);
 
 // --- 缺口1 的第三半：claim 的超时读数**不得**与 fail-closed 同形 -----------------------
 //
@@ -5917,7 +5918,7 @@ const cmdRotLimitedOut = await cmdRotLimitedEnv.commands.command("team_rotate").
 check("§11.2 命令: 速率限制窗口内不空转——直接说清原因（复用 rotationRateLimited 的同一句话）且不投递任何指令", cmdRotLimitedOut.kind === "error" && cmdRotLimitedOut.text.includes("换届速率限制窗口") && cmdRotLimitedOut.text.includes("该角色已有 pending") && cmdRotLimitedOut.text.includes("本命令未投递任何指令") && cmdRotLimitedEnv.senderCalls.followedup.length === 0);
 
 const cmdRotNoServiceEnv = rotateEnv({ omitCommands: true });
-check("§11.2 命令降级: 没有 commands 服务时两个命令都不注册、整跑仍只留一行 seam warn，其余工具面照常", cmdRotNoServiceEnv.commands.definitions.length === 0 && cmdRotNoServiceEnv.log.lines.warn.filter((line) => line.includes("commands service unavailable at activation")).length === 1 && ["team_link_list_sessions", "team_link_send", "team_link_roster", "team_link_rotate"].every((toolName) => cmdRotNoServiceEnv.tool(toolName) !== undefined));
+check("§11.2 命令降级: 没有 commands 服务时两个命令都不注册、整跑仍只留一行 seam warn，其余工具面照常", cmdRotNoServiceEnv.commands.definitions.length === 0 && cmdRotNoServiceEnv.log.lines.warn.filter((line) => line.includes("commands service unavailable at activation")).length === 1 && ["team_agency_list_sessions", "team_agency_send", "team_agency_roster", "team_agency_rotate"].every((toolName) => cmdRotNoServiceEnv.tool(toolName) !== undefined));
 
 const cmdRotLateEnv = rotateEnv({ lateCommands: true });
 check("§11.2 命令降级: 迟到的 commands 提供方经 ordered injection 一次挂上两条命令，窗口内不再多留一行", cmdRotLateEnv.commands.definitions.length === 0 && cmdRotLateEnv.log.lines.warn.filter((line) => line.includes("commands service unavailable at activation")).length === 1);
@@ -5932,7 +5933,7 @@ const handoffReadme = await readFile(fileURLToPath(new URL("./README.md", import
 check("§11.2 文档面=实现面: README 写的两条入口与 auto 语法都能在实现里找到对应物（/team_rotate 文法 · successor:\"auto\" · handoff · 五个硬节 · 「不把关内容质量」的诚实原则）", handoffReadme.includes("`/team_rotate <role> [team=<name>]`") && handoffReadme.includes('successor:"auto"') && handoffReadme.includes("handoff") && __testing.HANDOFF_HARD_SECTIONS.every((name) => handoffReadme.includes(name)) && handoffReadme.includes("不把关内容质量") && cmdRotDefinition !== undefined && cmdRotDefinition !== undefined);
 // §11.9 宣传面 = 实现面：README 教的两个动词、诊断词与「绝不降级 writer」都必须在
 // 实现里有着落；两个派生词必须与实现里的常量逐字一致（镜像文案与代码分叉即红）。
-check("§11.9 文档面=实现面: README 的两个动词 / 两个派生词 / 八条硬约束的措辞都能在实现里找到对应物，且派生词与代码常量逐字一致", ["team_link_recover", "action=reappoint", "vacant-due-to-death", "attended-only", "绝不把 `policy.writer` 降级为 `any`", "claim 一步不改", "`revive`"].every((needle) => handoffReadme.includes(needle)) && handoffReadme.includes(`\`${__testing.VACANT_LABEL}\``) && handoffReadme.includes(`\`${__testing.SEATED_DEAD_LABEL}\``) && reviveTool !== undefined);
+check("§11.9 文档面=实现面: README 的两个动词 / 两个派生词 / 八条硬约束的措辞都能在实现里找到对应物，且派生词与代码常量逐字一致", ["team_agency_recover", "action=reappoint", "vacant-due-to-death", "attended-only", "绝不把 `policy.writer` 降级为 `any`", "claim 一步不改", "`revive`"].every((needle) => handoffReadme.includes(needle)) && handoffReadme.includes(`\`${__testing.VACANT_LABEL}\``) && handoffReadme.includes(`\`${__testing.SEATED_DEAD_LABEL}\``) && reviveTool !== undefined);
 // Y1 的双向锁（宣传面 = 实现面）: README **与**工具描述都必须说「两个动词的域不同」——
 // 旧文案那句「本工具只受理 coordinator」正是被审计抓到的分叉（reappoint 其实受理任意
 // 角色）。这条同时钉住「不再漂回去」：任何一侧重新写成整个工具只服务 coordinator，即红。
@@ -5946,11 +5947,11 @@ check("Y1 文档面=实现面（双向锁，批次 2 改写）: README 与工具
 check("Y2 文档面=实现面: 发起域（现任成员 ∪ 该角色最近一任前任，域外拒绝且指向设置 UI）同时写在 README 与工具描述里", handoffReadme.includes("现任成员") && handoffReadme.includes("最近一任前任") && handoffReadme.includes("设置 UI") && reviveTool.description.includes("发起域") && reviveTool.description.includes("现任成员"));
 // 同改清单锁（② 轮「同一清单两处写、只改了一处」的教训）：README 里的工具计数必须
 // 等于**实际注册的工具数**——加一个工具而忘了改 README（或反过来）在这里立刻变红。
-// ★ 批 I 把常量从 10 抬到 11（新增 `team_link_block`，FR-I4）—— README 架构图行同批改准。
-// ★ 批 T 把它从 11 抬到 12（新增 `team_link_team_archive`，FR-T2）—— 同一把锁，README 架构图行与
+// ★ 批 I 把常量从 10 抬到 11（新增 `team_agency_block`，FR-I4）—— README 架构图行同批改准。
+// ★ 批 T 把它从 11 抬到 12（新增 `team_agency_team_archive`，FR-T2）—— 同一把锁，README 架构图行与
 //   「覆盖全部 N 个工具」那一句同批改准（NF-T7：计数与列表同改）。
 const README_TOOL_COUNT = /(\d+) 个工具 \+ 2 条 \/ 命令/u.exec(handoffReadme)?.[1];
-check("§11.9 文档面=实现面（工具计数同改锁）: README 架构图里写的工具数 == 实际注册的工具数（加/删工具而不同改文档即红）", README_TOOL_COUNT !== undefined && Number(README_TOOL_COUNT) === diagEnv.registeredTools.length && diagEnv.registeredTools.length === 12 && diagEnv.registeredTools.some((tool) => tool.name === "team_link_recover") && diagEnv.registeredTools.some((tool) => tool.name === "team_link_team_archive") && diagEnv.registeredTools.some((tool) => tool.name === "team_link_status") && diagEnv.registeredTools.some((tool) => tool.name === "team_link_block"));
+check("§11.9 文档面=实现面（工具计数同改锁）: README 架构图里写的工具数 == 实际注册的工具数（加/删工具而不同改文档即红）", README_TOOL_COUNT !== undefined && Number(README_TOOL_COUNT) === diagEnv.registeredTools.length && diagEnv.registeredTools.length === 12 && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_recover") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_team_archive") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_status") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_block"));
 
 // ---------------------------------------------------------------------------
 // §9 收尾修复（0.3.7）: U9 settings 时序锁 / U10 创建即认领 / U11 降级红线
@@ -5987,11 +5988,11 @@ const lateEnv = setup({
 });
 check("U9 前置: at activation the provider is not active yet — nothing registered, one line per seam and no info line (§10.2.1's commands seam speaks for itself)", lateEnv.settings.namespaces.size === 0 && lateEnv.log.lines.warn.length === 2 && lateEnv.log.lines.warn[0].includes("settings not active at activation") && lateEnv.log.lines.warn[1].includes("commands service unavailable at activation") && lateEnv.log.lines.info.length === 0);
 await lateEnv.provideSettings();
-check("U9: the store attaches once the provider goes active and says so in exactly one info line", lateEnv.settings.namespaces.has("team-link") && lateEnv.log.lines.info.filter((line) => line.includes('policy store attached to settings namespace "team-link"')).length === 1);
-check("U9: the one-time legacy migration runs from the attach, not from apply (session-link-pro → team-link)", lateEnv.settings.namespaces.get("team-link")?.data.receiveMode === "accept" && (lateEnv.settings.namespaces.get("team-link")?.data.trustedSenders ?? []).join(",") === "session-legacy");
-const lateRoster = lateEnv.tool("team_link_roster");
+check("U9: the store attaches once the provider goes active and says so in exactly one info line", lateEnv.settings.namespaces.has("team-agency") && lateEnv.log.lines.info.filter((line) => line.includes('policy store attached to settings namespace "team-agency"')).length === 1);
+check("U9: the one-time legacy migration runs from the attach, not from apply (session-link-pro → team-agency)", lateEnv.settings.namespaces.get("team-agency")?.data.receiveMode === "accept" && (lateEnv.settings.namespaces.get("team-agency")?.data.trustedSenders ?? []).join(",") === "session-legacy");
+const lateRoster = lateEnv.tool("team_agency_roster");
 const lateCreateOut = await lateRoster.execute({ action: "upsert-team", team: "night-shift" }, execFor(lateEnv.senderAgent));
-check("U9: a write after the late attach lands in the settings namespace — persistence, not process memory", (lateEnv.settings.namespaces.get("team-link")?.data.teams ?? []).length === 1 && lateEnv.settings.namespaces.get("team-link")?.data.teams[0].name === "night-shift" && lateCreateOut.includes("已创建团队 night-shift"));
+check("U9: a write after the late attach lands in the settings namespace — persistence, not process memory", (lateEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).length === 1 && lateEnv.settings.namespaces.get("team-agency")?.data.teams[0].name === "night-shift" && lateCreateOut.includes("已创建团队 night-shift"));
 check("U9: the lazy retries stay silent — still one line per seam for the whole startup window", lateEnv.log.lines.warn.length === 2);
 
 // The same race, second site (§9.1.3 第三处): the export route is taken from the
@@ -6000,17 +6001,17 @@ check("U9: the lazy retries stay silent — still one line per seam for the whol
 const lateWsEnv = setup({ sessions: [], lateWebServer: true });
 check("U9 对照 (webServer): with no active webServer the route is not mounted, and the degradation is announced instead of silent", lateWsEnv.routes.length === 0 && lateWsEnv.log.lines.warn.some((line) => line.includes("webServer service unavailable at activation")));
 await lateWsEnv.provideWebServer();
-check("U9 对照 (webServer): the same late-attach pattern mounts the export route once the provider appears", lateWsEnv.routes.filter((route) => route.kind === "exact" && route.path === "/team-link/export").length === 1);
+check("U9 对照 (webServer): the same late-attach pattern mounts the export route once the provider appears", lateWsEnv.routes.filter((route) => route.kind === "exact" && route.path === "/team-agency/export").length === 1);
 
 // Data consistency across the same window (§9.1.3 数据一致性, defensive redundancy):
 // the memory engine can only be written before the attach. If that happens, the
 // write must be folded into settings rather than silently dropped.
 const memWindowEnv = setup({ sessions: [], lateSettings: true, lateCommands: true, selfCwd: TEAM_WS });
-const memWindowOut = await memWindowEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(memWindowEnv.senderAgent));
+const memWindowOut = await memWindowEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(memWindowEnv.senderAgent));
 check("U9 对照 (数据一致性): a write inside the startup window is served by the memory engine (no settings namespace exists yet)", memWindowOut.includes("已创建团队 night-shift") && memWindowEnv.settings.namespaces.size === 0);
 await memWindowEnv.provideSettings();
 process.stderr.write("DBG memWindow ALL=" + JSON.stringify({ warn: memWindowEnv.log.lines.warn, info: memWindowEnv.log.lines.info.map((l) => l.slice(0, 160)) }, null, 1) + "\n");
-check("U9 对照 (数据一致性): the window's write is folded into the settings namespace at attach instead of being dropped, with one line saying so", (memWindowEnv.settings.namespaces.get("team-link")?.data.teams ?? []).length === 1 && memWindowEnv.log.lines.warn.some((line) => line.includes("unattached startup window")) && memWindowEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
+check("U9 对照 (数据一致性): the window's write is folded into the settings namespace at attach instead of being dropped, with one line saying so", (memWindowEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).length === 1 && memWindowEnv.log.lines.warn.some((line) => line.includes("unattached startup window")) && memWindowEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
 
 // 差异审计修复轮 · 🟡-1: the SAME fold, on the ONE policy key the ② round added.
 // `policyIsAtDefaults` (lib/index.js) names all eleven `DEFAULT_POLICY` keys, so it
@@ -6036,15 +6037,15 @@ const pendingFoldId = at(pendingFoldEnv.creates, 1, {}).sessionId;
 check("U9 对照 (pendingCreates) 前置: worker-b's create fails, so its intent is never resolved — the write the fold has to carry is the ONLY in-memory intent", pendingFoldEnv.creates.length === 2 && pendingFoldOut.kind === "error" && pendingFoldEnv.settings.namespaces.size === 0);
 await pendingFoldEnv.provideSettings();
 await tick();
-const pendingFoldNs = pendingFoldEnv.settings.namespaces.get("team-link");
+const pendingFoldNs = pendingFoldEnv.settings.namespaces.get("team-agency");
 check("U9 对照 (pendingCreates) 前置: the fold itself happened — the window's roster write reached the namespace (so a missing intent below cannot be blamed on a fold that never ran)", (pendingFoldNs?.data.teams ?? []).map((team) => team.name).join(",") === "night-shift" && pendingFoldEnv.log.lines.warn.some((line) => line.includes("unattached startup window")));
 check("U9 对照 (pendingCreates): a §10.2.6 intent written inside the startup window SURVIVES the fold into the settings namespace — the durable orphan record the next boot's sweep reports is not dropped by adopting the window", (pendingFoldNs?.data.pendingCreates ?? []).length === 1 && (pendingFoldNs?.data.pendingCreates ?? [])[0].sessionId === pendingFoldId && (pendingFoldNs?.data.pendingCreates ?? [])[0].role === "worker-b" && (pendingFoldNs?.data.pendingCreates ?? [])[0].team === "night-shift");
 check("U9 对照 (pendingCreates): the folded rows are the window's own normalized rows — every field of the intent survived, not just its presence", (pendingFoldNs?.data.pendingCreates ?? []).length === 1 && (pendingFoldNs?.data.pendingCreates ?? []).every((entry) => entry.createdAt > 0 && entry.expiresAt > entry.createdAt && entry.by === "session-self" && Object.keys(entry).sort().join(",") === "by,createdAt,expiresAt,role,sessionId,team"));
-check("U9 对照 (pendingCreates): the fold is the wholesale write {@link policyIsAtDefaults} licenses, so it carries all ELEVEN policy keys（FR-9 的 sections 是第九个、批 I 的 blocks 是第十个、★ 批 34 / FR-7 的 antiDrift 是第十一个）— the new ones beside the seven that pre-date ②, with the window's roster and the pair granted for the one worker that WAS created inside them", sameJson(Object.keys(pendingFoldNs?.data ?? {}).sort(), ["antiDrift", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"]) && (pendingFoldNs?.data.teams ?? []).length === 1 && (pendingFoldNs?.data.pairs ?? []).length === 1 && at(pendingFoldNs?.data.pairs, 0, {}).b === at(pendingFoldEnv.creates, 0, {}).sessionId);
+check("U9 对照 (pendingCreates): the fold is the wholesale write {@link policyIsAtDefaults} licenses, so it carries all ELEVEN policy keys（FR-9 的 sections 是第九个、批 I 的 blocks 是第十个、★ 批 34 / FR-7 的 antiDrift 是第十一个）— the new ones beside the seven that pre-date ②, with the window's roster and the pair granted for the one worker that WAS created inside them", sameJson(Object.keys(pendingFoldNs?.data ?? {}).sort(), ["antiDrift", "autoWatchdog", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"]) && (pendingFoldNs?.data.teams ?? []).length === 1 && (pendingFoldNs?.data.pairs ?? []).length === 1 && at(pendingFoldNs?.data.pairs, 0, {}).b === at(pendingFoldEnv.creates, 0, {}).sessionId);
 
 // --- U10 (§3.3.2 创建即认领 / §9.2.2): bootstrap, no hijack, gates untouched ---
 const u10Env = teamEnv({ teams: [] });
-const u10Roster = u10Env.tool("team_link_roster");
+const u10Roster = u10Env.tool("team_agency_roster");
 const u10Create = await u10Roster.execute({ action: "upsert-team", team: "night-shift" }, execFor(u10Env.senderAgent));
 check("U10: the creation path seeds the creating session as coordinator.current, in the same write", u10Create.includes("coordinator 已由创建会话 session-self 认领") && teamStore(u10Env)[0].roles.length === 1 && teamStore(u10Env)[0].roles[0].current === "session-self");
 const u10ForeignUpsert = await u10Roster.execute({ action: "upsert-team", team: "night-shift" }, execFor(u10Env.targetAgent));
@@ -6062,16 +6063,16 @@ check("U10: ... and retire on that vacant row is refused the same way — retire
 
 // --- U11 (§5.3 红线): no settings at all ⇒ full function, exactly one line ----
 const bareEnv = setup({ sessions: [{ header: { id: "session-lv-silent", createdAt: 1000, cwd: TEAM_WS }, live: true, persisted: true }], eventsBySession: { "session-lv-silent": ancientEvents("silent") }, extraAgents: [{ id: "session-lv-silent", status: "idle" }], omitCommands: true, selfCwd: TEAM_WS });
-check("U11: with no settings service the whole tool surface still registers", ["team_link_list_sessions", "team_link_export", "team_link_send", "team_link_watch", "team_link_roster", "team_link_team_read", "team_link_team_append", "team_link_rotate"].every((toolName) => bareEnv.tool(toolName) !== undefined));
+check("U11: with no settings service the whole tool surface still registers", ["team_agency_list_sessions", "team_agency_export", "team_agency_send", "team_agency_watch", "team_agency_roster", "team_agency_team_read", "team_agency_team_append", "team_agency_rotate"].every((toolName) => bareEnv.tool(toolName) !== undefined));
 check("U11: one line per unattached seam for the activation window — the settings line first, §10.2.1's commands line second, no info line, no silent fallback", bareEnv.log.lines.warn.length === 2 && bareEnv.log.lines.warn[0].includes("settings not active at activation") && bareEnv.log.lines.warn[1].includes("commands service unavailable at activation") && bareEnv.log.lines.info.length === 0);
-const bareRoster = bareEnv.tool("team_link_roster");
+const bareRoster = bareEnv.tool("team_agency_roster");
 const bareCreate = await bareRoster.execute({ action: "upsert-team", team: "day-shift" }, execFor(bareEnv.senderAgent));
 const bareSetRole = await bareRoster.execute({ action: "set-role", team: "day-shift", role: "coordinator", session: "session-target" }, execFor(bareEnv.senderAgent));
-const bareAppend = await bareEnv.tool("team_link_team_append").execute({ team: "day-shift", file: "decisions", line: "内存引擎下的裁决" }, execFor(bareEnv.senderAgent));
-const bareRead = await bareEnv.tool("team_link_team_read").execute({ team: "day-shift" }, execFor(bareEnv.senderAgent));
+const bareAppend = await bareEnv.tool("team_agency_team_append").execute({ team: "day-shift", file: "decisions", line: "内存引擎下的裁决" }, execFor(bareEnv.senderAgent));
+const bareRead = await bareEnv.tool("team_agency_team_read").execute({ team: "day-shift" }, execFor(bareEnv.senderAgent));
 check("U11: M2 stays fully usable on the memory engine (create → set-role → 黑板 append → read back)", bareCreate.includes("已创建团队 day-shift") && bareSetRole.includes("已设置") && bareAppend.includes("已追加 decisions #1") && bareRead.includes("内存引擎下的裁决"));
 check("U11: the lazy retries never add a line — still one line per seam after a full M2 round trip", bareEnv.log.lines.warn.length === 2 && bareEnv.log.lines.info.length === 0);
-const bareList = await bareEnv.tool("team_link_list_sessions").execute({}, execFor(bareEnv.senderAgent));
+const bareList = await bareEnv.tool("team_agency_list_sessions").execute({}, execFor(bareEnv.senderAgent));
 check("U11: the goals degradation is unchanged — a missing service renders goal=? and the list still works", bareList.includes("goal=?") && !bareList.includes("列出会话失败"));
 
 // The documented second branch: a context without `ctx.inject` (§9.1.3 ②) says so
@@ -6079,8 +6080,8 @@ check("U11: the goals degradation is unchanged — a missing service renders goa
 const lazyEnv = setup({ sessions: [], lateSettings: true, noInject: true, lateCommands: true, selfCwd: TEAM_WS });
 check("U11: without ctx.inject the memory fallback is announced in a second, explicit line, and §10.2.1's commands seam adds its own", lazyEnv.log.lines.warn.length === 3 && lazyEnv.log.lines.warn[1].includes("ctx.inject unavailable") && lazyEnv.log.lines.warn[2].includes("commands service unavailable at activation"));await lazyEnv.provideSettings();
 check("U11 前置: with nothing registered for injection the late provider is not picked up on its own", lazyEnv.settings.namespaces.size === 0);
-const lazyOut = await lazyEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(lazyEnv.senderAgent));
-check("U11: the first tool call retries lazily and attaches (§9.1.3 ③) — the write lands in settings and one info line is left", lazyOut.includes("已创建团队 night-shift") && (lazyEnv.settings.namespaces.get("team-link")?.data.teams ?? []).length === 1 && lazyEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
+const lazyOut = await lazyEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(lazyEnv.senderAgent));
+check("U11: the first tool call retries lazily and attaches (§9.1.3 ③) — the write lands in settings and one info line is left", lazyOut.includes("已创建团队 night-shift") && (lazyEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).length === 1 && lazyEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
 check("U11: ... and the retry did not repeat the activation warn (still three lines: the window, the missing ctx.inject and the commands seam)", lazyEnv.log.lines.warn.length === 3);
 
 // --- F1 (差异审计 · 唯一实质分歧): a provider that is ACTIVE but refuses ----
@@ -6094,14 +6095,14 @@ check("U11: ... and the retry did not repeat the activation warn (still three li
 // `attachWarned` gate, counted over the whole startup window (U11). The
 // assertions below count only this plugin's settings lines, so the webServer
 // warn of an unrelated branch cannot mask a missing gate.
-const settingsWarnsOf = (lines) => lines.filter((line) => line.includes("dsh-team-link: settings "));
+const settingsWarnsOf = (lines) => lines.filter((line) => line.includes("dsh-team-agency: settings "));
 
 // This fixture is the audit's own shape: the provider IS active when the plugin
 // activates (so the fast path reaches `attach` and the refusal is the first thing
 // the store ever sees), while the assertions after it drive the lazy retries.
 const refusingEnv = setup({ sessions: [], useSettings: true, lateCommands: true, settingsRegisterThrows: true, selfCwd: TEAM_WS });
 check("F1 前置: the refusal is announced once when the active provider refuses register", settingsWarnsOf(refusingEnv.log.lines.warn).length === 1 && settingsWarnsOf(refusingEnv.log.lines.warn)[0].includes("settings register failed") && refusingEnv.log.lines.info.length === 0);
-const refusingRoster = refusingEnv.tool("team_link_roster");
+const refusingRoster = refusingEnv.tool("team_agency_roster");
 const refusingOut = await refusingRoster.execute({ action: "upsert-team", team: "night-shift" }, execFor(refusingEnv.senderAgent));
 check("F1 前置: with no scope attached the store stays usable on the memory engine", refusingOut.includes("已创建团队 night-shift") && refusingEnv.settings.namespaces.size === 0);
 check("F1: after three lazy get() retries and one update(), the whole startup window still carries exactly one settings warn — no warn storm", refusingOut.includes("已创建团队 night-shift") && settingsWarnsOf(refusingEnv.log.lines.warn).length === 1 && refusingEnv.log.lines.info.length === 0);
@@ -6112,7 +6113,7 @@ check("F1: after three lazy get() retries and one update(), the whole startup wi
 const lateRefusingEnv = setup({ sessions: [], lateSettings: true, lateCommands: true, settingsRegisterThrows: true, selfCwd: TEAM_WS });
 check("F1 对照: the activation warn is the only line before the provider goes active", settingsWarnsOf(lateRefusingEnv.log.lines.warn).length === 1 && lateRefusingEnv.log.lines.warn[0].includes("settings not active at activation"));
 await lateRefusingEnv.provideSettings();
-const lateRefusingRoster = lateRefusingEnv.tool("team_link_roster");
+const lateRefusingRoster = lateRefusingEnv.tool("team_agency_roster");
 const lateRefusingOut = await lateRefusingRoster.execute({ action: "upsert-team", team: "night-shift" }, execFor(lateRefusingEnv.senderAgent));
 check("F1 对照: the register failure that arrives second does NOT add a line — same gate, one line for the window", lateRefusingOut.includes("已创建团队 night-shift") && settingsWarnsOf(lateRefusingEnv.log.lines.warn).length === 1 && lateRefusingEnv.log.lines.info.length === 0);
 
@@ -6122,7 +6123,7 @@ check("F1 对照: the register failure that arrives second does NOT add a line �
 // has to be visible. Only `session-link-pro` is refused here, so the current
 // namespace still attaches normally.
 const legacyEnv = setup({ sessions: [], useSettings: true, legacyRegisterThrows: true, selfCwd: TEAM_WS });
-check("评审 #4: the current namespace still attaches while the legacy one is refused", legacyEnv.settings.namespaces.has("team-link") && !legacyEnv.settings.namespaces.has("session-link-pro") && legacyEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
+check("评审 #4: the current namespace still attaches while the legacy one is refused", legacyEnv.settings.namespaces.has("team-agency") && !legacyEnv.settings.namespaces.has("session-link-pro") && legacyEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
 check("评审 #4: ... and the unavailable legacy namespace leaves one line naming it and the skipped migration", legacyEnv.log.lines.warn.length === 1 && legacyEnv.log.lines.warn[0].includes(`legacy namespace "session-link-pro" unavailable`) && legacyEnv.log.lines.warn[0].includes("不会自动迁移"));
 
 // --- 评审 round-2 🔵 #3: the attach-time chain is observable end to end -------
@@ -6155,31 +6156,31 @@ check("🔵 #3: a legacy namespace that cannot be READ leaves a warn naming the 
 const deadEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS });
 check("🟡 #1 前置: the provider is late — activation leaves the one warn and nothing registered", deadEnv.log.lines.warn.length === 1 && deadEnv.settings.namespaces.size === 0);
 const firstProvider = await deadEnv.provideSettingsFiber();
-const deadRoster = deadEnv.tool("team_link_roster");
+const deadRoster = deadEnv.tool("team_agency_roster");
 const beforeDispose = await deadRoster.execute({ action: "upsert-team", team: "night-shift" }, execFor(deadEnv.senderAgent));
-check("🟡 #1 前置: with the provider up the store attaches on the late path and the write lands in its namespace", beforeDispose.includes("已创建团队 night-shift") && (deadEnv.settings.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name).join(",") === "night-shift" && deadEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
+check("🟡 #1 前置: with the provider up the store attaches on the late path and the write lands in its namespace", beforeDispose.includes("已创建团队 night-shift") && (deadEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "night-shift" && deadEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
 
 await firstProvider.dispose();
 await tick();
 // 策略持久化自持化（设计档 §3.1）改了这条行的**对象**：provider 掉线后 store 回落的不再是
 // 「纯内存」，而是文件后端（能解析出路径时）。措辞与断言**同改**（本仓纪律 ⑤：描述面不许
 // 与实现面矛盾）—— 锁的仍然是「掉线就说一行、且这一行必须点名回落落点」。
-check("🟡 #1: disposing the provider's fiber releases the scope — one line names the 回落落点 (the file backend, not bare process memory)", deadEnv.log.lines.info.some((line) => line.includes("settings scope released with its owner fiber") && line.includes("回落落点：文件后端") && line.includes(path.join("team-link", "policy.json"))));
+check("🟡 #1: disposing the provider's fiber releases the scope — one line names the 回落落点 (the file backend, not bare process memory)", deadEnv.log.lines.info.some((line) => line.includes("settings scope released with its owner fiber") && line.includes("回落落点：文件后端") && line.includes(path.join("team-agency", "policy.json"))));
 
 const whileDetached = await deadRoster.execute({ action: "upsert-team", team: "detached-team" }, execFor(deadEnv.senderAgent));
 check("🟡 #1: after the provider is gone the store is UNATTACHED rather than attached-to-a-dead-scope — the write is served by the memory engine instead of failing against the dead scope", whileDetached.includes("已创建团队 detached-team") && !whileDetached.includes("写入设置失败"));
-check("🟡 #1: ... and nothing was written through the dead scope (its namespace still holds exactly the pre-disposal state)", (deadEnv.settings.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name).join(",") === "night-shift");
+check("🟡 #1: ... and nothing was written through the dead scope (its namespace still holds exactly the pre-disposal state)", (deadEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "night-shift");
 
 // The provider comes back as a restarted provider would: a FRESH service
 // instance (a new stub), which is what makes "re-attached to the new provider"
 // observable rather than merely "still holding the old one".
-const revived = makeSettings({ "team-link": { teams: [teamRow({ name: "carried-team", writer: "any" })] } });
+const revived = makeSettings({ "team-agency": { teams: [teamRow({ name: "carried-team", writer: "any" })] } });
 await deadEnv.provideSettingsFiber(revived);
-check("🟡 #1: when the provider returns, the lazy path re-attaches — a second attach line, against the new provider", deadEnv.log.lines.info.filter((line) => line.includes('policy store attached to settings namespace "team-link"')).length === 2 && revived.namespaces.has("team-link"));
+check("🟡 #1: when the provider returns, the lazy path re-attaches — a second attach line, against the new provider", deadEnv.log.lines.info.filter((line) => line.includes('policy store attached to settings namespace "team-agency"')).length === 2 && revived.namespaces.has("team-agency"));
 const revivedRead = await deadRoster.execute({ action: "get" }, execFor(deadEnv.senderAgent));
 check("🟡 #1: reads now come from the new provider's namespace — stale process memory no longer masquerades as the store's state", revivedRead.includes("carried-team") && !revivedRead.includes("detached-team"));
 const afterRevival = await deadRoster.execute({ action: "upsert-team", team: "after-team" }, execFor(deadEnv.senderAgent));
-check("🟡 #1: ... and writes follow the live provider too (persistence is not pinned to the first scope)", afterRevival.includes("已创建团队 after-team") && (revived.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name).join(",") === "carried-team,after-team");
+check("🟡 #1: ... and writes follow the live provider too (persistence is not pinned to the first scope)", afterRevival.includes("已创建团队 after-team") && (revived.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "carried-team,after-team");
 // Every attach states what happened to the memory-only window, including the
 // case where it is deliberately NOT adopted — a window write that settings
 // outranks is named, not dropped in silence (🔵 #3).
@@ -6199,13 +6200,13 @@ check("🔵 #3: every attach reports the window outcome — the un-adopted windo
 const windowGateEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS });
 check("🟡 #1 前置: window 1 announces itself once (the activation line) and registers nothing", settingsWarnsOf(windowGateEnv.log.lines.warn).length === 1 && settingsWarnsOf(windowGateEnv.log.lines.warn)[0].includes("settings not active at activation") && windowGateEnv.settings.namespaces.size === 0);
 const windowGateProvider1 = await windowGateEnv.provideSettingsFiber();
-check("🟡 #1 前置: window 1 attaches against the provider that returns, still at one warn for that window", windowGateEnv.log.lines.info.filter((line) => line.includes('policy store attached to settings namespace "team-link"')).length === 1 && settingsWarnsOf(windowGateEnv.log.lines.warn).length === 1);
+check("🟡 #1 前置: window 1 attaches against the provider that returns, still at one warn for that window", windowGateEnv.log.lines.info.filter((line) => line.includes('policy store attached to settings namespace "team-agency"')).length === 1 && settingsWarnsOf(windowGateEnv.log.lines.warn).length === 1);
 await windowGateProvider1.dispose();
 await tick();
 check("🟡 #1 前置: disposing that fiber ends window 1 — scopes released with one line, store unattached again", windowGateEnv.log.lines.info.some((line) => line.includes("settings scope released with its owner fiber")) && windowGateEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
 await windowGateEnv.provideSettingsFiber(makeSettings({}, { settingsRegisterThrows: true }));
 check("🟡 #1: window 2's refusal is announced — the gate re-opened together with the window (pre-fix: zero lines, a silently refused window)", settingsWarnsOf(windowGateEnv.log.lines.warn).length === 2 && settingsWarnsOf(windowGateEnv.log.lines.warn)[1].includes("settings register failed"));
-const windowGateWrite = await windowGateEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "second-window" }, execFor(windowGateEnv.senderAgent));
+const windowGateWrite = await windowGateEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "second-window" }, execFor(windowGateEnv.senderAgent));
 check("🟡 #1: ... and window 2 is still exactly ONE warn — the lazy retries behind the refusal add nothing (窗口内语义未变)", windowGateWrite.includes("已创建团队 second-window") && settingsWarnsOf(windowGateEnv.log.lines.warn).length === 2 && windowGateEnv.log.lines.info.filter((line) => line.includes("policy store attached")).length === 1);
 
 // --- 评审 round-3 🔵 #3: the memory-window flag dies with its window ---------
@@ -6214,7 +6215,7 @@ check("🟡 #1: ... and window 2 is still exactly ONE warn — the lazy retries 
 // memory state again — a second fold plus a second 「该窗口理论不可达」 warn: the
 // flag's lifetime claimed a window that had already been resolved.
 const refoldEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS });
-await refoldEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "window-one" }, execFor(refoldEnv.senderAgent));
+await refoldEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "window-one" }, execFor(refoldEnv.senderAgent));
 // 策略持久化自持化（设计档 §3.1 档 4）把这个标记从「memory-only startup window」改成
 // 「unattached startup window」：未挂载设置服务的那个窗口如今由**文件后端**支撑，
 // 继续叫它 memory-only 会与实现面矛盾（本仓纪律 ⑤）。判据（折叠一次、只一行 warn、
@@ -6223,7 +6224,7 @@ const refoldFolds = () => refoldEnv.log.lines.warn.filter((line) => line.include
 const refoldProvider = await refoldEnv.provideSettingsFiber();
 
 await waitForChain(refoldEnv, 1);
-check("🔵 #3 前置: window 1's memory write is folded into the namespace exactly once, with one warn and the matching chain token", (refoldEnv.settings.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name).join(",") === "window-one" && refoldFolds().length === 1 && refoldEnv.log.lines.info.some((line) => line.includes("memory window: folded into settings")));
+check("🔵 #3 前置: window 1's memory write is folded into the namespace exactly once, with one warn and the matching chain token", (refoldEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "window-one" && refoldFolds().length === 1 && refoldEnv.log.lines.info.some((line) => line.includes("memory window: folded into settings")));
 await refoldProvider.dispose();
 await tick();
 // A brand-new provider whose namespace is empty — the shape that used to be
@@ -6232,7 +6233,7 @@ const refoldFresh = makeSettings();
 await refoldEnv.provideSettingsFiber(refoldFresh);
 await tick();
 await waitForChain(refoldEnv, 2);
-check("🔵 #3: the flag does not outlive its window — the new provider is NOT re-fed the resolved state (no second fold, no second 「理论不可达」 warn)", refoldFresh.namespaces.has("team-link") && (refoldFresh.namespaces.get("team-link")?.data.teams ?? []).length === 0 && refoldFolds().length === 1 && (refoldEnv.log.lines.info.filter((line) => line.includes("post-attach policy chain finished")).at(-1) ?? "").includes("memory window: none (no writes while unattached)"));
+check("🔵 #3: the flag does not outlive its window — the new provider is NOT re-fed the resolved state (no second fold, no second 「理论不可达」 warn)", refoldFresh.namespaces.has("team-agency") && (refoldFresh.namespaces.get("team-agency")?.data.teams ?? []).length === 0 && refoldFolds().length === 1 && (refoldEnv.log.lines.info.filter((line) => line.includes("post-attach policy chain finished")).at(-1) ?? "").includes("memory window: none (no writes while unattached)"));
 
 // --- 评审 round-3 🔵 #5: 「旧命名空间被拒」≠「根本没有旧命名空间」 ---------
 // The refused case is `legacyEnv` above (its chain line now names the refusal).
@@ -6265,17 +6266,18 @@ check("🔵 #4: a webServer without register() is named by its reason code — �
  */
 function teamSessionEnv({ teams = [], sessions = [], askScript = [], extraAgents = [], omitUserQuestions = false, omitCommands = false, lateCommands = false, omitAgentPresets = false, agentPresetsOptions = undefined, omitWorkspaceRegistry = false, omitSessionTitle = false, sessionTitleOptions = undefined, omitAgentDefaultModel = false, agentDefaultModelOptions = undefined, workspaceRegistryOptions = undefined, failCreateAt = -1, selfCwd = TEAM_WS, createdHook = undefined, actionLog = [], pendingSeed = undefined } = {}) {
 	const env = setup({ sessions, useSettings: true, askScript, selfCwd, extraAgents, omitUserQuestions, omitCommands, lateCommands, omitAgentPresets, agentPresetsOptions, omitWorkspaceRegistry, omitSessionTitle, sessionTitleOptions, omitAgentDefaultModel, agentDefaultModelOptions, workspaceRegistryOptions, failCreateAt, createdHook, actionLog, pendingSeed });
-	const ns = env.settings.namespaces.get("team-link");
+	const ns = env.settings.namespaces.get("team-agency");
 	ns.data.teams = structuredClone(teams);
+	ns.data.autoWatchdog = true; // fork default is OFF; these upstream tests exercise the opted-in behavior
 	return {
 		...env,
 		ns,
 		// Read through the namespace on every call: the stub's `update()` assigns
 		// the patched keys, so a `data.teams` captured at setup time goes stale the
 		// moment the command writes one (the same reason `teamStore` re-reads).
-		store: () => env.settings.namespaces.get("team-link").data.teams ?? [],
-		pairs: () => env.settings.namespaces.get("team-link").data.pairs ?? [],
-		pending: () => env.settings.namespaces.get("team-link").data.pendingCreates ?? [],
+		store: () => env.settings.namespaces.get("team-agency").data.teams ?? [],
+		pairs: () => env.settings.namespaces.get("team-agency").data.pairs ?? [],
+		pending: () => env.settings.namespaces.get("team-agency").data.pendingCreates ?? [],
 		run: (rawInput, agent = env.senderAgent) => env.commands.command("team_session").handler(env.invoke(rawInput, agent)),
 		/** Give the created workers a PERSISTED session row: `list_sessions` lists
 		 * what the session store knows (`ctx.sessionQuery`), which is exactly why a
@@ -6290,12 +6292,12 @@ function teamSessionEnv({ teams = [], sessions = [], askScript = [], extraAgents
 
 /**
  * The session id a run created for one ROLE. The lookup is by role — the id
- * grammar is `team-link-<team>-<role>-<uuid8>`, so the role segment is what
+ * grammar is `team-agency-<team>-<role>-<uuid8>`, so the role segment is what
  * identifies the row — instead of by position in `creates`, which silently
  * returns whatever was created first and would keep passing if the batch were
  * reordered (a positional helper that names itself after the role misleads).
  */
-const plannedId = (env, team, role) => env.creates.find((options) => new RegExp(`^team-link-${team}-${role}-[0-9a-f]{8}$`, "u").test(options.sessionId))?.sessionId;
+const plannedId = (env, team, role) => env.creates.find((options) => new RegExp(`^team-agency-${team}-${role}-[0-9a-f]{8}$`, "u").test(options.sessionId))?.sessionId;
 
 // --- U16a (§10.2.1): the command face is registered through the OPTIONAL seam --
 const cmdEnv = teamSessionEnv();
@@ -6307,7 +6309,7 @@ check("U16 红线: the module-level inject array is still the four original entr
 // --- the degradation path: no commands service at all -------------------------
 const noCmdEnv = teamSessionEnv({ omitCommands: true });
 check("U16 降级: with no commands service the plugin still loads, leaves exactly one warn, and the command is absent", noCmdEnv.log.lines.warn.filter((line) => line.includes("commands service unavailable at activation")).length === 1 && noCmdEnv.commands.definitions.length === 0 && noCmdEnv.commands.command("team_session") === undefined);
-check("U16 降级: ... and the rest of the tool surface is untouched (all eight tools registered)", ["team_link_list_sessions", "team_link_export", "team_link_send", "team_link_watch", "team_link_roster", "team_link_team_read", "team_link_team_append", "team_link_rotate"].every((toolName) => noCmdEnv.tool(toolName) !== undefined));
+check("U16 降级: ... and the rest of the tool surface is untouched (all eight tools registered)", ["team_agency_list_sessions", "team_agency_export", "team_agency_send", "team_agency_watch", "team_agency_roster", "team_agency_team_read", "team_agency_team_append", "team_agency_rotate"].every((toolName) => noCmdEnv.tool(toolName) !== undefined));
 // The late-provider story: the injection is the retry, and it registers once the
 // service appears (no second warn for the window that then resolved).
 const lateCmdEnv = teamSessionEnv({ lateCommands: true });
@@ -6344,17 +6346,17 @@ check("U16 解析: a malformed model= provider/model split refuses through the p
 const overN = readTeamSessionCommand("team=night-shift n=9 roles=w1,w2,w3,w4,w5,w6,w7,w8,w9");
 check("U16 上限: the parser accepts the syntax and the PLAN refuses N > 8 with the constant named", overN.error === undefined && teamSessionPlan(overN.value, []).error.includes("超过命令硬顶 N ≤ 8"));
 check("U16 上限: N = 8 is admitted (the constant is a ceiling, not an off-by-one)", teamSessionPlan(readTeamSessionCommand("team=night-shift n=8 roles=w1,w2,w3,w4,w5,w6,w7,w8").value, []).error === undefined);
-check("U16 上限: neither bound lives in the settings schema — they are code constants (the namespace declares no such key)", (() => { const declared = JSON.stringify(cmdEnv.settings.namespaces.get("team-link").base ?? {}); return !declared.includes("maxCreates") && !declared.includes("maxMembers") && !declared.includes("n_max"); })());
+check("U16 上限: neither bound lives in the settings schema — they are code constants (the namespace declares no such key)", (() => { const declared = JSON.stringify(cmdEnv.settings.namespaces.get("team-agency").base ?? {}); return !declared.includes("maxCreates") && !declared.includes("maxMembers") && !declared.includes("n_max"); })());
 const overMembers = teamSessionPlan(readTeamSessionCommand("team=night-shift n=2 roles=w24,w25").value, Array.from({ length: 23 }, (_, index) => `w${index + 1}`));
 check("U16 上限: the plan refuses a batch that would carry the team past 24 members, naming both counts", overMembers.error !== undefined && overMembers.error.includes("超过每队成员上限 24") && overMembers.error.includes("已登记角色 23 个"));
 const atMembers = teamSessionPlan(readTeamSessionCommand("team=night-shift n=1 roles=w24").value, Array.from({ length: 23 }, (_, index) => `w${index + 1}`));
 check("U16 上限: landing exactly on 24 members is admitted (the ceiling is inclusive)", atMembers.error === undefined && atMembers.value.members === 24);
-check("U16 上限: a role the team has already seated is SKIPPED (按 role 幂等) and does not create a second session", (() => { const plan = teamSessionPlan(readTeamSessionCommand("team=night-shift roles=worker-a,worker-b").value, ["worker-a"]).value; return plan.skipped.join(",") === "worker-a" && plan.creating.join(",") === "worker-b" && plan.sessions[0].sessionId === undefined && plan.sessions[1].sessionId.startsWith("team-link-night-shift-worker-b-"); })());
+check("U16 上限: a role the team has already seated is SKIPPED (按 role 幂等) and does not create a second session", (() => { const plan = teamSessionPlan(readTeamSessionCommand("team=night-shift roles=worker-a,worker-b").value, ["worker-a"]).value; return plan.skipped.join(",") === "worker-a" && plan.creating.join(",") === "worker-b" && plan.sessions[0].sessionId === undefined && plan.sessions[1].sessionId.startsWith("team-agency-night-shift-worker-b-"); })());
 check("U16 上限: the same role twice in one command refuses (the session ids would collide)", teamSessionPlan(readTeamSessionCommand("team=night-shift roles=a,a").value, []).error.includes("重复出现"));
 
 // --- U16d: the session id grammar (§10.2.2) ----------------------------------
-check("U16 会话 id: team-link-<team>-<role>-<uuid8>, with every code point outside the id alphabet dropped", teamSessionId("night-shift", "worker-a", () => "a1b2c3d4-e5f6-7890-abcd-ef1234567890") === "team-link-night-shift-worker-a-a1b2c3d4" && teamSessionId("t", "w", () => "zz") === "team-link-t-w-00000000");
-check("U16 会话 id: a role carrying a lone surrogate or a path separator cannot leak into the durable id", !/[\uD800-\uDFFF]/u.test(teamSessionId("t", "w\uD83D", () => "01234567-0000")) && teamSessionId("t", "a/b", () => "01234567") === "team-link-t-a-b-01234567");
+check("U16 会话 id: team-agency-<team>-<role>-<uuid8>, with every code point outside the id alphabet dropped", teamSessionId("night-shift", "worker-a", () => "a1b2c3d4-e5f6-7890-abcd-ef1234567890") === "team-agency-night-shift-worker-a-a1b2c3d4" && teamSessionId("t", "w", () => "zz") === "team-agency-t-w-00000000");
+check("U16 会话 id: a role carrying a lone surrogate or a path separator cannot leak into the durable id", !/[\uD800-\uDFFF]/u.test(teamSessionId("t", "w\uD83D", () => "01234567-0000")) && teamSessionId("t", "a/b", () => "01234567") === "team-agency-t-a-b-01234567");
 
 // --- U16e: the dialog (§10.2.4) — content, and 取消 ⇒ 零创建零 pairs -----------
 const cancelledEnv = teamSessionEnv({ askScript: ["取消"] });
@@ -6450,12 +6452,12 @@ const u33Long = askedQuestion(u33LongEnv);
 check("U33 截断标注: 正文被截时写明「共 N 字 / 仅显示前 M 字 / 完整正文会原样投递」（三个数都读得出来），且两个预算不破", u33Long?.detail.includes("共 " + u33LongTask.length + " 字") && u33Long.detail.includes("此处仅显示前 " + __testing.TEAM_SESSION_DIALOG_TASK_CHARS + " 字") && u33Long.detail.includes("完整正文会原样作为启动任务投递") && codePointsOf(u33Long.detail) <= 600 && newlinesOf(u33Long.detail) <= 12 && newlinesOf(u33Long.question) === 0 && codePointsOf(u33Long.question) <= 120);
 check("U33 不逐角色展开: 8 个角色只列前 3 个 + 「…等 8 个」，而**总数 8** 仍在正文里（有界呈现，沿用 U13/U14 约定）", u33Long?.detail.includes("共 8 个") && u33Long.detail.includes("仅列前 3 个") && u33Long.detail.includes("…等 8 个") && !u33Long.detail.includes("w5；") && (u33Long.detail.match(/w[1-4]；/gu) ?? []).length === 3);
 // §10.2.8.4 (b) 的**前半句**：「只给 **id 形状 ＋ 计数**，全量清单进完成回报」。2026-09-22 的只读审计
-// 指出：修法表第 0 行换槽位时把旧实现里那行 `- 会话 id：team-link-<team>-<role>-<uuid8>`
+// 指出：修法表第 0 行换槽位时把旧实现里那行 `- 会话 id：team-agency-<team>-<role>-<uuid8>`
 // （`teamSessionIdPrefix()`，见 `git show ee7c48a^:lib/index.js`）**整条删掉**了，于是「id 形状」在框里一处不剩。
 // 这条把它钉回来，同时钉住**后半句**：形状是**常量**（全批共用同一个 id 根），逐个会话的 id 清单不进框（那是完成回报的活）。
-check("U33 id 形状在场（§10.2.8.4 (b)「只给 id 形状 ＋ 计数」）: 正文里给出 id 的形状 team-link-<team>-<role>-<uuid8> 与本次**总数**，而**不逐个会话展开 id**（全量清单留给完成回报）"
-	+ (typeof u33Long?.detail === "string" && u33Long.detail.includes("team-link-<team>-<role>-<uuid8>") && u33Long.detail.includes("共 8 个") && !/team-link-night-shift-w\d/u.test(u33Long.detail) ? "" : "（实测：" + show({ hasShape: typeof u33Long?.detail === "string" && u33Long.detail.includes("team-link-<team>-<role>-<uuid8>"), counts: typeof u33Long?.detail === "string" && u33Long.detail.includes("共 8 个"), idListed: typeof u33Long?.detail === "string" && /team-link-night-shift-w\d/u.test(u33Long.detail) }) + "）"),
-	typeof u33Long?.detail === "string" && u33Long.detail.includes("team-link-<team>-<role>-<uuid8>") && u33Long.detail.includes("共 8 个") && !/team-link-night-shift-w\d/u.test(u33Long.detail));
+check("U33 id 形状在场（§10.2.8.4 (b)「只给 id 形状 ＋ 计数」）: 正文里给出 id 的形状 team-agency-<team>-<role>-<uuid8> 与本次**总数**，而**不逐个会话展开 id**（全量清单留给完成回报）"
+	+ (typeof u33Long?.detail === "string" && u33Long.detail.includes("team-agency-<team>-<role>-<uuid8>") && u33Long.detail.includes("共 8 个") && !/team-agency-night-shift-w\d/u.test(u33Long.detail) ? "" : "（实测：" + show({ hasShape: typeof u33Long?.detail === "string" && u33Long.detail.includes("team-agency-<team>-<role>-<uuid8>"), counts: typeof u33Long?.detail === "string" && u33Long.detail.includes("共 8 个"), idListed: typeof u33Long?.detail === "string" && /team-agency-night-shift-w\d/u.test(u33Long.detail) }) + "）"),
+	typeof u33Long?.detail === "string" && u33Long.detail.includes("team-agency-<team>-<role>-<uuid8>") && u33Long.detail.includes("共 8 个") && !/team-agency-night-shift-w\d/u.test(u33Long.detail));
 
 // 长 cwd / 长团队名：可变字段仍可能顶破，所以**逐字段封顶**是必需品，不是防御性代码。这两条读的是
 // **字段级**裁剪留下的省略号（`dialogField` 的「…」＝「截断必须标注」这条本仓既有规矩，与 U13/U14
@@ -6531,7 +6533,7 @@ const u33Required = [
 	["信任授予", "信任授予：与主会话 session-self 建立双向免确认 pairs 配对"],
 	["角色指引", __testing.TEAM_SESSION_ROLE_GUIDANCE],
 	["确认则（两支）", "确认则：创建 → 投递启动任务 → 登记 roster 与 pairs；取消则零创建、零 pairs。"],
-	["角色与 id 形状", "team-link-<team>-<role>-<uuid8>"],
+	["角色与 id 形状", "team-agency-<team>-<role>-<uuid8>"],
 	["id 计数", "共 8 个"],
 	["启动任务预览（含「共 N 字」）", "- 启动任务：共 500 字"],
 ];
@@ -6608,7 +6610,7 @@ check(`U33c 参照夹具（/team_session 你是新的主管会话 ＋ 12 码点�
 // ⇒ 判据按字面量钉 11、以 12 为口径上界（标签与注释一并对齐，见设计档勘误行）。
 // 走纯函数而不是再造两具 handler 夹具：这一条量的是**交付串的预算**，行为面（谁被释放、披露是否真
 // 出现）由下面的 U36/U37 端到端夹具咬住 —— 两面各咬自己那一面，不互相冒充。
-const U33C_ID28 = "team-link-night-shift-coo-12";
+const U33C_ID28 = "team-agency-night-shift-c-12";
 const u33cPlan = (team) => teamSessionPlan({ ...readTeamSessionCommand("你是新的主管会话").value, team }, []).value;
 const u33cB = teamSessionDialogText(u33cPlan(U33C_DEFAULT_TEAM), U33C_WS, U33C_ID28, null);
 const u33cE = teamSessionDialogText(u33cPlan(U33C_DEFAULT_TEAM), U33C_WS, U33C_ID28, { reason: "archived", incumbent: "session-dead" });
@@ -6745,7 +6747,7 @@ const U35_STAMP2 = "20260923";
 const U30_DEFAULT_TEAM = path.basename(TEAM_WS) + "-" + U35_STAMP1;
 const u30Env = teamSessionEnv({ askScript: ["创建"] });
 const u30Out = await withInjectedNow(U35_DAY1, () => u30Env.run(U30_BODY));
-check("U30 默认值: 裸正文那条行建出**恰 1 个** worker-1，team 取调用会话工作区目录名＋当天日期（§10.2.8.9 ①：<basename>-YYYYMMDD，注入的「当天」）、n 省略即 1", u30Out.kind === "success" && u30Env.creates.length === 1 && u30Env.creates[0].sessionId.startsWith("team-link-" + U30_DEFAULT_TEAM + "-worker-1-") && u30Env.store().length === 1 && u30Env.store()[0].name === U30_DEFAULT_TEAM && u30Env.store()[0].roles.map((entry) => entry.role).sort().join(",") === "coordinator,worker-1");
+check("U30 默认值: 裸正文那条行建出**恰 1 个** worker-1，team 取调用会话工作区目录名＋当天日期（§10.2.8.9 ①：<basename>-YYYYMMDD，注入的「当天」）、n 省略即 1", u30Out.kind === "success" && u30Env.creates.length === 1 && u30Env.creates[0].sessionId.startsWith("team-agency-" + U30_DEFAULT_TEAM + "-worker-1-") && u30Env.store().length === 1 && u30Env.store()[0].name === U30_DEFAULT_TEAM && u30Env.store()[0].roles.map((entry) => entry.role).sort().join(",") === "coordinator,worker-1");
 check("U30 默认值: 目录名不合 [a-z0-9-]+ 时回退 default-<日期> —— 用户没有**敲**这个值，所以不为一个目录名拒绝整条命令（而它是 team 缺省值的唯一可能失败处；三支都注入「当天」，不靠墙钟）", typeof __testing.teamSessionDefaultTeam === "function" && __testing.teamSessionDefaultTeam(path.join(TEAM_TMP, "工作 区"), U35_DAY1) === "default-" + U35_STAMP1 && __testing.teamSessionDefaultTeam(TEAM_WS, U35_DAY1) === U30_DEFAULT_TEAM && __testing.teamSessionDefaultTeam("relative/dir", U35_DAY1) === "dir-" + U35_STAMP1);
 
 // --- U35 默认团队名带日期（§10.2.8.9 ①）---------------------------------------
@@ -7044,12 +7046,12 @@ check("U37 变异基线 3（写时复检 / TOCTOU）: 现任在确认框打开�
 
 // --- §10.2.8.9 ② 的**第二个触发面**：roster 工具路径（upsert-team，无确认框 ⇒ 只靠证据门）----
 const relToolEnv = teamEnv({ teams: [teamRow({ current: GONE_COORD, name: "night-shift" })], workspaceRegistryOptions: { archived: [GONE_COORD] } });
-const relToolOut = await relToolEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(relToolEnv.senderAgent));
+const relToolOut = await relToolEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(relToolEnv.senderAgent));
 check("U36 第二个触发面（upsert-team）: 模型可发起、**没有确认框**的那条路上，只要确证现任已归档就照放行 —— 一次释放并认领，报告点名理由与「既有角色逐字未动」；没有人类点击可依靠，靠的只有证据门"
 	+ (typeof relToolOut === "string" && relToolOut.includes("释放并接管") && coordOf(relToolEnv).current === "session-self" ? "" : "（实测：" + show({ out: relToolOut, coord: coordOf(relToolEnv) }) + "）"),
 	typeof relToolOut === "string" && relToolOut.includes("释放并接管") && relToolOut.includes(RELEASE_NOTES.archived) && coordOf(relToolEnv).current === "session-self" && relToolEnv.store()[0].policy.writer === "coordinator");
 const relToolRefuseEnv = teamEnv({ sessions: [{ header: { id: GONE_COORD, createdAt: 1, cwd: TEAM_WS }, live: false, persisted: true }], omitWorkspaceRegistry: true, teams: [teamRow({ current: GONE_COORD, name: "night-shift" })] });
-const relToolRefuseOut = await relToolRefuseEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(relToolRefuseEnv.senderAgent));
+const relToolRefuseOut = await relToolRefuseEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "night-shift" }, execFor(relToolRefuseEnv.senderAgent));
 check("U36 第二个触发面的边界: 服务**未提供**（甲）＋ 会话仍在（只归档）⇒ 工具路径也照旧拒绝（证据门没有按钮可以绕过），零写入、角色行一字未动",
 	(() => {
 		const ok = typeof relToolRefuseOut === "string" && relToolRefuseOut.includes("只有现任协调者会话") && relToolRefuseOut.includes("归档信号缺席") && coordOf(relToolRefuseEnv).current === GONE_COORD && relToolRefuseEnv.store()[0].roles.length === 1 && relToolRefuseEnv.store()[0].policy.writer === "coordinator";
@@ -7064,7 +7066,7 @@ check("U36 第二个触发面的边界: 服务**未提供**（甲）＋ 会话�
 const okEnv = teamSessionEnv({ askScript: ["创建"] });
 const okOut = await okEnv.run("n=2 team=night-shift roles=worker-a,worker-b task=做接口 model=deepseek/deepseek-v4 preset=coder");
 const okIds = okEnv.creates.map((options) => options.sessionId);
-check("U16 端到端: confirmation creates exactly the planned sessions and drives each with one kickoff task", okEnv.creates.length === 2 && okIds.every((id) => id.startsWith("team-link-night-shift-")) && okEnv.created.every((item) => item.calls.followedup.length === 1) && okEnv.created.every((item) => item.calls.injected.length === 0));
+check("U16 端到端: confirmation creates exactly the planned sessions and drives each with one kickoff task", okEnv.creates.length === 2 && okIds.every((id) => id.startsWith("team-agency-night-shift-")) && okEnv.created.every((item) => item.calls.followedup.length === 1) && okEnv.created.every((item) => item.calls.injected.length === 0));
 check("U16 端到端: the pairs declared in the dialog are the pairs actually written (two-way with the coordinator, in the schema's canonical ratified shape)", okEnv.pairs().length === 2 && okEnv.pairs().every((pair) => pair.a === "session-self" && okIds.includes(pair.b)) && okEnv.pairs().every((pair) => pair.provisional === false && pair.expiresAt === 0));
 check("U16 端到端: roster carries one row per created role seated on that worker's session id, plus the creation-path coordinator claim", okEnv.store()[0].roles.map((entry) => `${entry.role}=${entry.current}`).sort().join(",") === [...okIds.map((id) => `${id.split("-").slice(4, -1).join("-")}=${id}`), "coordinator=session-self"].sort().join(",") && okEnv.store()[0].roles.every((entry) => entry.history.length === 1 && entry.history[0].until === null));
 check("U16 端到端: the summary reports the created ids, the roster write and the pairs, and claims no rollback", okOut.kind === "success" && okIds.every((id) => okOut.text.includes(id)) && okOut.text.includes("已登记 2 个角色") && okOut.text.includes("建立/确认 2 条双向免确认通道") && okOut.text.includes("一律保留、不回滚"));
@@ -7079,7 +7081,7 @@ check("U16 端到端: a run with a CLI-entered model= reaches both agentOptions 
 const grammarEnv = teamSessionEnv({ askScript: ["创建"] });
 const grammarBody = "worker-a worker-b task=fix the bug";
 const grammarOut = await grammarEnv.run("team=night-shift " + grammarBody);
-check("U16 端到端文法: 裸 token 归正文 —— `team=night-shift worker-a worker-b task=fix the bug` 只建 **1 个** worker-1（角色只能由 roles= 声明），roster 里只有 coordinator 与它", grammarEnv.creates.length === 1 && /^team-link-night-shift-worker-1-[0-9a-f]{8}$/u.test(grammarEnv.creates[0].sessionId) && grammarEnv.store()[0].roles.map((entry) => entry.role).sort().join(",") === "coordinator,worker-1" && grammarOut.kind === "success");
+check("U16 端到端文法: 裸 token 归正文 —— `team=night-shift worker-a worker-b task=fix the bug` 只建 **1 个** worker-1（角色只能由 roles= 声明），roster 里只有 coordinator 与它", grammarEnv.creates.length === 1 && /^team-agency-night-shift-worker-1-[0-9a-f]{8}$/u.test(grammarEnv.creates[0].sessionId) && grammarEnv.store()[0].roles.map((entry) => entry.role).sort().join(",") === "coordinator,worker-1" && grammarOut.kind === "success");
 check("U16 端到端文法: 正文里的 `task=` **不被解析**（R2）—— 它连同前面的裸 token 一起逐字进了启动任务，而不是被切成参数", grammarEnv.created.length === 1 && grammarEnv.created[0].calls.followedup.length === 1 && grammarEnv.created[0].calls.followedup[0].content[0].text.includes("任务：" + grammarBody));
 const quotedRunEnv = teamSessionEnv({ askScript: ["创建"] });
 await quotedRunEnv.run("team=night-shift roles=worker-a task=\"fix the bug\"");
@@ -7095,7 +7097,7 @@ check("U16 端到端文法: each role resolves to its own session id (the lookup
 // --- U18: 血统 (the meta carries cwd/agentPreset and nothing else) -----------
 check("U18 血统: meta carries exactly {cwd, agentPreset} — no origin / parentSession / delegationDepth", okEnv.creates.every((options) => Object.keys(options.meta).sort().join(",") === "agentPreset,cwd") && okEnv.creates.every((options) => options.meta.origin === undefined && options.meta.parentSession === undefined && options.meta.delegationDepth === undefined && options.meta.isSeeded === undefined));
 check("U18 血统: no parentAgent and no seed — the session is a ROOT session, not a subagent (§10.3)", okEnv.creates.every((options) => options.parentAgent === undefined && options.seed === undefined && options.inheritedEventCount === undefined));
-check("U18 血统: the session ids follow team-link-<team>-<role>-<uuid8> and the cwd is the caller's absolute path", okIds.every((id) => /^team-link-night-shift-worker-[ab]-[0-9a-f]{8}$/u.test(id)) && okEnv.creates.every((options) => path.isAbsolute(options.meta.cwd) && options.meta.cwd === TEAM_WS));
+check("U18 血统: the session ids follow team-agency-<team>-<role>-<uuid8> and the cwd is the caller's absolute path", okIds.every((id) => /^team-agency-night-shift-worker-[ab]-[0-9a-f]{8}$/u.test(id)) && okEnv.creates.every((options) => path.isAbsolute(options.meta.cwd) && options.meta.cwd === TEAM_WS));
 // --- DEFECT-1（§10.2.2 模板 = `dsh-webhook`）: preset 缺省也解析，且总是挂载 ---
 // 真机缺陷 #1：`preset=` 没给时整条 preset 路径被跳过 ⇒ 会话**建出来了**却没有
 // persona-prefix 的组装源，首回合直接死在 `prompt variable "{{model}}" has no value
@@ -7380,7 +7382,7 @@ const halfModelHook = await probeModelHook(halfModelEnv.created[0]?.agent, { pro
 check(`DEFECT-3 收尾 裁定 1（只给 model=）判据是「能用」: 装进 agent 的那个模型选择钩子携带的就是**补齐后的那一对**（同路由 ⇒ 抹掉继承来的 reasoningEffort；换路由 ⇒ 原样放行），不是只挂了个函数${halfModelHook.installed === true && halfModelHook.out.reasoningEffort === undefined ? "" : `（实测：${show(halfModelHook)}）`}`, halfModelHook.installed === true && halfModelHook.out.provider === STUB_DEFAULT_PROVIDER && halfModelHook.out.model === "deepseek-v4" && halfModelHook.out.reasoningEffort === undefined);
 const { buildTeamSessionCreateOptions: buildCreateOptions } = __testing;
 const halfProviderEnv = teamSessionEnv();
-const halfProviderEntry = { sessionId: "team-link-defect3-worker-p-00000000", role: "worker-p" };
+const halfProviderEntry = { sessionId: "team-agency-defect3-worker-p-00000000", role: "worker-p" };
 const halfProviderOptions = await buildCreateOptions(halfProviderEnv.ctx, { preset: undefined, provider: "someone-else", model: undefined }, halfProviderEntry, TEAM_WS);
 const halfProviderBound = [];
 await halfProviderOptions.setup({ agentId: halfProviderEntry.sessionId, on(event, listener) { halfProviderBound.push({ event, listener }); return () => {}; } });
@@ -7394,7 +7396,7 @@ check(`DEFECT-3 收尾 裁定 1（只给 provider、未给 model）: 同款处�
 // provider/model（新会话继承默认选择）」。两句都不成立：DEFECT-3 证明不带 `agentOptions`
 // 的 agent 走不到宿主的缺省；收尾（裁定 1）之后**只给一半**也会被解析补齐。判据落在
 // **人在框里真正读到的正文**上，不是落在源码措辞上。
-const dialogPlan = (model, provider) => ({ team: "defect3-dialog", creating: [{ role: "worker-a" }], skipped: [], sessions: [{ role: "worker-a", sessionId: "team-link-defect3-dialog-worker-a-00000000", skip: false }], task: undefined, preset: undefined, model, provider });
+const dialogPlan = (model, provider) => ({ team: "defect3-dialog", creating: [{ role: "worker-a" }], skipped: [], sessions: [{ role: "worker-a", sessionId: "team-agency-defect3-dialog-worker-a-00000000", skip: false }], task: undefined, preset: undefined, model, provider });
 const dialogNoRoute = teamSessionDialogText(dialogPlan(undefined, undefined), TEAM_WS, "session-self");
 const dialogHalfRoute = teamSessionDialogText(dialogPlan("deepseek-v4", undefined), TEAM_WS, "session-self");
 const dialogFullRoute = teamSessionDialogText(dialogPlan("deepseek-v4", "deepseek"), TEAM_WS, "session-self");
@@ -7433,16 +7435,16 @@ check(`裁定 3 形态锁: 创建选项里不再有「agentOptions 为空就不�
 const controller = sessionControllerFor(okEnv.ctx);
 check("U18 生命周期: the batch controller lives on the plugin's own context (not a command-handler temp ctx) and owns its handles", controller !== undefined && controller.rootCtx === okEnv.ctx && okIds.every((id) => controller.hasHandle(id)) && okIds.every((id) => controller.handleFor(id).agent.id === id));
 check("U18 生命周期: an unrelated context has no controller (the ownership is per activation, not global)", sessionControllerFor(new Context()) === undefined);
-check("U18 生命周期: a created worker is immediately a live registry member (addressable by team_link_send, before any checkpoint)", okIds.every((id) => okEnv.agentFor(id) !== undefined));
+check("U18 生命周期: a created worker is immediately a live registry member (addressable by team_agency_send, before any checkpoint)", okIds.every((id) => okEnv.agentFor(id) !== undefined));
 // §10.2.5 recovery path, asserted through the EXISTING probe: once the session
 // row exists (its first checkpoint) and the plugin's agent for it is gone
 // (unload / reload), the row reads `dead` — no new mechanism, and no roster-only
 // status word that could disagree with the registry.
 okEnv.seedSessionRecords(okIds);
-const okListLive = await okEnv.tool("team_link_list_sessions").execute({}, execFor(okEnv.senderAgent));
+const okListLive = await okEnv.tool("team_agency_list_sessions").execute({}, execFor(okEnv.senderAgent));
 check("U18 生命周期: the listed rows of the new sessions read ok while their agent is live", okIds.every((id) => okListLive.includes(id)) && okListLive.split("\n").filter((line) => okIds.some((id) => line.startsWith(`- ${id}`))).every((line) => line.includes("○ 空闲")) && okListLive.split("\n").filter((line) => line.includes("活性：")).every((line) => line.includes("verdict=ok")));
 for (const id of okIds) okEnv.setHiddenAgent(id, true);
-const okListDead = await okEnv.tool("team_link_list_sessions").execute({}, execFor(okEnv.senderAgent));
+const okListDead = await okEnv.tool("team_agency_list_sessions").execute({}, execFor(okEnv.senderAgent));
 check("U18 生命周期: after the plugin's agent is gone (unload/reload) the same rows read 未运行 + verdict=dead — 盘上有会话但无活代理", okListDead.split("\n").filter((line) => okIds.some((id) => line.startsWith(`- ${id}`))).every((line) => line.includes("✕ 未运行")) && okListDead.split("\n").filter((line) => line.includes("活性：")).every((line) => line.includes("verdict=dead")));
 
 // ---------------------------------------------------------------------------
@@ -7453,7 +7455,7 @@ check("U18 生命周期: after the plugin's agent is gone (unload/reload) the sa
 const kickoff = at(at(okEnv.created, 0, {})?.calls?.followedup, 0, {});
 check("U17 驱动: the kickoff task is delivered with `followup` (never `inject` — that is 「投递不唤醒」)", okEnv.created.every((item) => item.calls.followedup.length === 1 && item.calls.injected.length === 0 && item.calls.steered.length === 0));
 check("U17 驱动: the kickoff message is a relay whose source is EXACTLY the three audited members (V10)", Object.keys(kickoff.source ?? {}).length === 3 && kickoff.source?.kind === "agent-message" && kickoff.source?.form === "relay" && kickoff.source?.senderSessionId === "session-self" && kickoff.role === "user" && typeof kickoff.id === "string" && kickoff.id.startsWith("slp-"));
-check("U17 驱动: the body names the team, the role, the task, the cwd and how to report back (服从来自 prompt，不来自血统)", (() => { const text = at(kickoff.content, 0, {}).text ?? ""; return text.includes("团队 night-shift") && text.includes("worker-a") && text.includes("做接口") && text.includes(TEAM_WS) && text.includes("team_link_send") && text.includes("汇报") && text.includes("session-self"); })());
+check("U17 驱动: the body names the team, the role, the task, the cwd and how to report back (服从来自 prompt，不来自血统)", (() => { const text = at(kickoff.content, 0, {}).text ?? ""; return text.includes("团队 night-shift") && text.includes("worker-a") && text.includes("做接口") && text.includes(TEAM_WS) && text.includes("team_agency_send") && text.includes("汇报") && text.includes("session-self"); })());
 // 规范原文「Setup composes, it never drives」: every create resolves BEFORE the
 // first followup of the batch (the action log is the factory's own order).
 check("U17 驱动: every create resolves before any kickoff followup runs (create 全部完成 → 才驱动)", (() => { const lastCreate = okEnv.actionLog.lastIndexOf("create"); const firstFollow = okEnv.actionLog.indexOf("followup"); return lastCreate !== -1 && firstFollow !== -1 && lastCreate < firstFollow; })());
@@ -7529,7 +7531,7 @@ const staleEnv = teamSessionEnv({
 	// `apply`, so this row is written by hand into the namespace the store reads,
 	// which is exactly the state a crashed run leaves behind.
 });
-staleEnv.ns.data.pendingCreates = [{ team: "night-shift", role: "worker-a", sessionId: "team-link-night-shift-worker-a-deadbeef", createdAt: Date.now() - 600000, expiresAt: Date.now() - 300000, by: "session-self" }];
+staleEnv.ns.data.pendingCreates = [{ team: "night-shift", role: "worker-a", sessionId: "team-agency-night-shift-worker-a-deadbeef", createdAt: Date.now() - 600000, expiresAt: Date.now() - 300000, by: "session-self" }];
 const { sweepPendingCreates: sweepPending } = __testing;
 /** A minimal policy facade over a namespace's data, for the sweep's own tests. */
 const sweepPolicy = (env) => ({
@@ -7537,7 +7539,7 @@ const sweepPolicy = (env) => ({
 	update: async (patch) => { Object.assign(env.ns.data, structuredClone(patch)); },
 });
 const staleSweep = await sweepPending(staleEnv.ctx, sweepPolicy(staleEnv));
-check("U18 清扫: an intent past its TTL is reported as an ADOPTABLE session, with the id a human can go find", staleSweep.reported.length === 1 && staleSweep.lines.length === 1 && staleSweep.lines[0].includes("team-link-night-shift-worker-a-deadbeef") && staleSweep.lines[0].includes("打开收编") && staleSweep.lines[0].includes("写于创建之前"));
+check("U18 清扫: an intent past its TTL is reported as an ADOPTABLE session, with the id a human can go find", staleSweep.reported.length === 1 && staleSweep.lines.length === 1 && staleSweep.lines[0].includes("team-agency-night-shift-worker-a-deadbeef") && staleSweep.lines[0].includes("打开收编") && staleSweep.lines[0].includes("写于创建之前"));
 check("U18 清扫: ... and it never claims the session exists or does not — the row is handed over, not judged (asymmetric report)", staleSweep.lines[0].includes("可能已创建但未登记，也可能根本没建成") && staleSweep.lines[0].includes("插件不删任何会话"));
 check("U18 清扫: the reported intent is cleared from the namespace (the report IS the record; a stale row must not be reported twice)", (staleEnv.ns.data.pendingCreates ?? []).length === 0);
 const freshSweepEnv = teamSessionEnv({ askScript: [] });
@@ -7547,10 +7549,10 @@ check("U18 清扫: an intent still inside its TTL is left alone (a create in fli
 // The startup path itself: the plugin runs the sweep on activation, so a row a
 // crashed run left on disk is reported without anyone calling the sweep. The row
 // is seeded into the namespace BEFORE `apply` (the state that crashed run left).
-const startupStale = { team: "night-shift", role: "worker-a", sessionId: "team-link-night-shift-worker-a-c0ffee01", createdAt: Date.now() - 900000, expiresAt: Date.now() - 600000, by: "session-self" };
+const startupStale = { team: "night-shift", role: "worker-a", sessionId: "team-agency-night-shift-worker-a-c0ffee01", createdAt: Date.now() - 900000, expiresAt: Date.now() - 600000, by: "session-self" };
 const startupEnv = teamSessionEnv({ askScript: [], pendingSeed: startupStale });
 await tick();
-check("U18 清扫: the plugin's own activation runs the sweep — a stale row left on disk is reported without any manual call", startupEnv.log.lines.warn.some((line) => line.includes("pending-create 启动清扫") && line.includes("team-link-night-shift-worker-a-c0ffee01") && line.includes("打开收编")));
+check("U18 清扫: the plugin's own activation runs the sweep — a stale row left on disk is reported without any manual call", startupEnv.log.lines.warn.some((line) => line.includes("pending-create 启动清扫") && line.includes("team-agency-night-shift-worker-a-c0ffee01") && line.includes("打开收编")));
 check("U18 清扫: ... and the reported row is resolved in the namespace (the report is the record)", (startupEnv.ns.data.pendingCreates ?? []).length === 0);
 const healthyEnv = teamSessionEnv({ askScript: [] });
 check("U18 清扫: a healthy boot stays quiet — no expired row means no line at all", healthyEnv.log.lines.warn.filter((line) => line.includes("pending-create")).length === 0);
@@ -7631,12 +7633,12 @@ const u19Followups = u19ConcurrencyEnv.created.reduce((total, item) => total + i
 const u19Replayed = await ctx_waterfall(u19ConcurrencyEnv.ctx, { messages: [{ id: "u19", role: "user", source: { kind: "user" }, content: [{ type: "text", text: "参考 dsh://session/session-abc123 继续" }] }], turn: 1, step: 1 });
 const u19InfoKinds = u19ConcurrencyEnv.log.lines.info.map((line) => line.includes("/team_session registered through the optional commands service") ? "cmd-session"
 	: line.includes("/team_rotate registered through the optional commands service") ? "cmd-rotate"
-		: line.includes('policy store attached to settings namespace "team-link"') ? "attach"
+		: line.includes('policy store attached to settings namespace "team-agency"') ? "attach"
 			: line.includes("post-attach policy chain finished") ? "chain"
 				: `unexpected: ${line}`).sort().join(",");
 check(`U19 日志事件: one real batch (2 workers) writes nothing new to any session log — the only state it leaves is the settings namespace, the creates and the followups`
-	+ (u19Creates === 2 && u19Followups === 2 && (u19ConcurrencyEnv.settings.namespaces.get("team-link").data.pairs ?? []).length === 2 && u19Replayed.kind === "enter" && u19Replayed.messages.length === 2 && u19ConcurrencyEnv.log.lines.warn.length === 0 && u19InfoKinds === "attach,chain,cmd-rotate,cmd-session" && u19ConcurrencyEnv.log.lines.error.length === 0 ? "" : `（实测：creates=${u19Creates} followups=${u19Followups} warn=${u19ConcurrencyEnv.log.lines.warn.length} info=${u19InfoKinds}）`),
-u19Creates === 2 && u19Followups === 2 && (u19ConcurrencyEnv.settings.namespaces.get("team-link").data.pairs ?? []).length === 2 && u19Replayed.kind === "enter" && u19Replayed.messages.length === 2 && u19ConcurrencyEnv.log.lines.warn.length === 0 && u19InfoKinds === "attach,chain,cmd-rotate,cmd-session" && u19ConcurrencyEnv.log.lines.error.length === 0);
+	+ (u19Creates === 2 && u19Followups === 2 && (u19ConcurrencyEnv.settings.namespaces.get("team-agency").data.pairs ?? []).length === 2 && u19Replayed.kind === "enter" && u19Replayed.messages.length === 2 && u19ConcurrencyEnv.log.lines.warn.length === 0 && u19InfoKinds === "attach,chain,cmd-rotate,cmd-session" && u19ConcurrencyEnv.log.lines.error.length === 0 ? "" : `（实测：creates=${u19Creates} followups=${u19Followups} warn=${u19ConcurrencyEnv.log.lines.warn.length} info=${u19InfoKinds}）`),
+u19Creates === 2 && u19Followups === 2 && (u19ConcurrencyEnv.settings.namespaces.get("team-agency").data.pairs ?? []).length === 2 && u19Replayed.kind === "enter" && u19Replayed.messages.length === 2 && u19ConcurrencyEnv.log.lines.warn.length === 0 && u19InfoKinds === "attach,chain,cmd-rotate,cmd-session" && u19ConcurrencyEnv.log.lines.error.length === 0);
 
 // --- G2 (§10.2.6 并发): create 与 followup 串行（或 ≤2） ----------------------
 // The bound is read from the PROVIDER side (the `agents` service stub), which is
@@ -7668,17 +7670,17 @@ check("U19 inject: ... and the host module really is the four-entry shape: `appl
 //（provider 实际拿到的那一份），不是手抄一张清单。
 // The declared surface is read from the REGISTERED namespace's base (what the
 // provider actually takes), not from a hand-copied list.
-const U19_POLICY_KEYS = ["antiDrift", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"];
-const u19Base = u19ConcurrencyEnv.settings.namespaces.get("team-link").base;
+const U19_POLICY_KEYS = ["antiDrift", "autoWatchdog", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"];
+const u19Base = u19ConcurrencyEnv.settings.namespaces.get("team-agency").base;
 // 批 1（FR-3a）: the WORKED surface gained `watchdogs` — 因为 `/team_session` 现在会经**既有的**
 // `watchdogs` 键自动注册一条工作台注册（§7.1「既有键的加性扩展」）。上半句（**声明面** = 十一项）
 // 一字未动，这条判据要钉的「没有计划外的新顶层键」因此仍成立：新增的是既有数组里一行的 `origin`
 // 字段（批 1）、`renewedAt` 字段（批 G）、批 I 的第十项 `blocks` 与批 34 的第十一项 `antiDrift`
 //（后两项都**在计划内**，见设计档 §7 / `2026-10-14-anti-drift-design.md` §5 FR-7）。
-check("U19 schema: the registered policy namespace still declares exactly its **eleven** keys —— ② 的 pendingCreates、FR-9 的 sections、批 I 的 blocks 与批 34 / FR-7 的 antiDrift 加在更早的七项之上，其余一个不多", sameJson(Object.keys(u19Base).sort(), U19_POLICY_KEYS) && sameJson(Object.keys(u19ConcurrencyEnv.settings.namespaces.get("team-link").data).sort(), ["pairs", "pendingCreates", "teams", "watchdogs"]));
-const sendToolU19 = u19ConcurrencyEnv.tool("team_link_send");
+check("U19 schema: the registered policy namespace still declares exactly its **eleven** keys —— ② 的 pendingCreates、FR-9 的 sections、批 I 的 blocks 与批 34 / FR-7 的 antiDrift 加在更早的七项之上，其余一个不多", sameJson(Object.keys(u19Base).sort(), U19_POLICY_KEYS) && sameJson(Object.keys(u19ConcurrencyEnv.settings.namespaces.get("team-agency").data).sort(), ["pairs", "pendingCreates", "teams", "watchdogs"]));
+const sendToolU19 = u19ConcurrencyEnv.tool("team_agency_send");
 const sendParams = sendToolU19.parameters;
-check("U19 schema: team_link_send's argument surface is unchanged (mutually-exclusive addressing, the message, the §3.4 envelope) — and the real key is `message`, not `text`", sameJson(Object.keys(sendParams.properties).sort(), ["message", "meta", "targetSessionId", "targets"]) && sameJson(sendParams.required, ["message"]) && sendParams.type === "object" && sendParams.properties.message.type === "string" && sendParams.properties.targets.type === "array" && sendParams.properties.targetSessionId.type === "string");
+check("U19 schema: team_agency_send's argument surface is unchanged (mutually-exclusive addressing, the message, the §3.4 envelope) — and the real key is `message`, not `text`", sameJson(Object.keys(sendParams.properties).sort(), ["message", "meta", "targetSessionId", "targets"]) && sameJson(sendParams.required, ["message"]) && sendParams.type === "object" && sendParams.properties.message.type === "string" && sendParams.properties.targets.type === "array" && sendParams.properties.targetSessionId.type === "string");
 // The read-only half of the same red line, on the OTHER module: the client face
 // cannot write a session event either — its bundle has no import at all (the
 // client-half suite asserts nothing else may be added to it).
@@ -7706,7 +7708,7 @@ check("U19 双门: a whole batch raises exactly ONE dialog — the §10.2.4 conf
 //  (c) `reapCandidateRoles` 只返回活成员 ⇒ 全队只剩协调者一个活人时，唯一的候选是
 //      「把 worker 角色改任给协调者」，而候选真的为空时连对话框都不弹（红相见 U9/U10）。
 
-const REVIVE_WORKER_ID = "team-link-night-shift-worker-a-0f0f0f0f";
+const REVIVE_WORKER_ID = "team-agency-night-shift-worker-a-0f0f0f0f";
 // --- U7 (§4.2 (a)): 插件自建的**非 coordinator** 角色可以 revive -----------------
 const reviveWorkerEnv = rotateEnv({
 	askScript: ["执行恢复"],
@@ -7722,7 +7724,7 @@ const reviveWorkerEnv = rotateEnv({
 reviveWorkerEnv.setHiddenAgent(REVIVE_WORKER_ID, true);
 declareDormantSession(reviveWorkerEnv, REVIVE_WORKER_ID);
 const reviveWorkerTrustBefore = pairSummary(reviveWorkerEnv);
-const reviveWorkerOut = await reviveWorkerEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "worker-a" }, execFor(reviveWorkerEnv.agentFor("session-target")));
+const reviveWorkerOut = await reviveWorkerEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "worker-a" }, execFor(reviveWorkerEnv.agentFor("session-target")));
 check("U7 (a): 插件自建的**非 coordinator** 角色（worker-a）现在可以 revive —— 角色门删除后它走到 resume，身份不变（同一个会话 id）", reviveWorkerOut.includes("已恢复（revive）") && reviveWorkerEnv.resumeCalls.length === 1 && at(reviveWorkerEnv.resumeCalls, 0, {}).resumeSessionId === REVIVE_WORKER_ID && reviveWorkerEnv.role("worker-a").current === REVIVE_WORKER_ID);
 check("U7 (a): ... 复活出来的代理真的进了注册表（writerGate 按 id 比对直接放行），roster 的 current 一字未动", reviveWorkerEnv.agentFor(REVIVE_WORKER_ID) !== undefined && at(reviveWorkerEnv.role("worker-a").recoveries, 0, {}).verb === "revive" && at(reviveWorkerEnv.role("worker-a").recoveries, 0, {}).by === "session-target" && at(reviveWorkerEnv.role("worker-a").recoveries, 0, {}).from === REVIVE_WORKER_ID && at(reviveWorkerEnv.role("worker-a").recoveries, 0, {}).to === REVIVE_WORKER_ID);
 check("U7 (a): ... 且信任零改动——pairs / trustedSenders / rememberTargets 一个字节都没碰（revive 是身份不变的操作，放开角色面不移动红线一寸）", pairSummary(reviveWorkerEnv) === reviveWorkerTrustBefore && (reviveWorkerEnv.ns.data.trustedSenders ?? []).join(",") === REVIVE_WORKER_ID && (reviveWorkerEnv.ns.data.rememberTargets ?? []).join(",") === REVIVE_WORKER_ID && reviveWorkerEnv.ns.data.teams[0].policy.writer === "coordinator");
@@ -7737,7 +7739,7 @@ const reviveHumanWorkerEnv = rotateEnv({
 	extraAgents: [{ id: "session-worker-a", status: "idle" }],
 });
 reviveHumanWorkerEnv.setHiddenAgent("session-worker-a", true);
-const reviveHumanWorkerOut = await reviveHumanWorkerEnv.tool("team_link_recover").execute({ action: "revive", team: "night-shift", role: "worker-a" }, execFor(reviveHumanWorkerEnv.agentFor("session-target")));
+const reviveHumanWorkerOut = await reviveHumanWorkerEnv.tool("team_agency_recover").execute({ action: "revive", team: "night-shift", role: "worker-a" }, execFor(reviveHumanWorkerEnv.agentFor("session-target")));
 check("U8 (B3): 人类自建 id 的 **worker** 仍被所有权门拒绝（角色门删除**没有**连带删掉适用域），文案给出侧边栏那条零成本正解，且零 resume、零写入", reviveHumanWorkerOut.includes("不是本插件创建的会话") && reviveHumanWorkerOut.includes("侧边栏") && reviveHumanWorkerOut.includes("reappoint") && reviveHumanWorkerEnv.resumeCalls.length === 0 && (reviveHumanWorkerEnv.role("worker-a").recoveries ?? []).length === 0);
 
 // --- U9 (§4.2 (c)): threat-intel 形夹具——coordinator 活、b/c 是人类 id 的死会话 --
@@ -7760,11 +7762,11 @@ const threatEnv = rotateEnv({
 });
 threatEnv.setHiddenAgent(TI_DEAD_B, true);
 threatEnv.setHiddenAgent(TI_DEAD_C, true);
-const tiOut = await threatEnv.tool("team_link_recover").execute({ action: "reappoint", team: "threat-intel", role: "b" }, execFor(threatEnv.agentFor("session-ti-coord")));
+const tiOut = await threatEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "threat-intel", role: "b" }, execFor(threatEnv.agentFor("session-ti-coord")));
 const tiDialog = threatEnv.uq.requests[0];
 const tiMinted = at(threatEnv.creates, 0, {}).sessionId;
 check("U9 (c): 事故形状下对话框照常弹出，且选项里**含**常驻的「自建继任者」——候选集 = 活成员（这里是协调者自己）∪ 合成候选，不再是「只有一个已就座的人可选」", tiDialog !== undefined && tiDialog.questions[0].options.map((option) => option.label).join(",") === `session-ti-coord,${__testing.SELF_SUCCESSOR_LABEL}` && tiOut.includes("已按 §11.9.4 L2 铸好换届包"));
-check("U9 (c): 选中合成候选后 `agents.create` 真被调用，且铸出来的 id 是 §10.2.2 模板形 team-link-<team>-<role>-<uuid8>（与被恢复的角色同名段）", threatEnv.creates.length === 1 && typeof tiMinted === "string" && /^team-link-threat-intel-b-[0-9a-f]{8}$/u.test(tiMinted) && tiMinted !== TI_DEAD_B);
+check("U9 (c): 选中合成候选后 `agents.create` 真被调用，且铸出来的 id 是 §10.2.2 模板形 team-agency-<team>-<role>-<uuid8>（与被恢复的角色同名段）", threatEnv.creates.length === 1 && typeof tiMinted === "string" && /^team-agency-threat-intel-b-[0-9a-f]{8}$/u.test(tiMinted) && tiMinted !== TI_DEAD_B);
 check("U9 (c): prepare.successor 就是这个新铸的 id，令牌绑定三元组 (threat-intel, b, <minted>)、TTL 30 分钟——prepare 逐字跑，令牌类型未新增", threatEnv.role("b").pending !== null && threatEnv.role("b").pending.session === tiMinted && threatEnv.role("b").pending.team === "threat-intel" && threatEnv.role("b").pending.role === "b" && threatEnv.role("b").pending.expiresAt - threatEnv.role("b").pending.createdAt === 30 * 60000 && (threatEnv.team().rotationBackups ?? []).length === 1);
 check("U9 (c): 新建的会话是**根会话**——meta 里没有 origin / parentSession / delegationDepth / parentAgent 任何血统字段", threatEnv.creates[0]?.meta?.origin === undefined && threatEnv.creates[0]?.meta?.parentSession === undefined && threatEnv.creates[0]?.meta?.parentAgent === undefined);
 check("U9 (c): 三处留痕齐全——① 版本史 recoveries(verb=reappoint, to=<minted>)；② roster.md 镜像；③ decisions.md 追加（带队名/角色/继任者）", at(threatEnv.role("b").recoveries, 0, {}).verb === "reappoint" && at(threatEnv.role("b").recoveries, 0, {}).from === TI_DEAD_B && at(threatEnv.role("b").recoveries, 0, {}).to === tiMinted && at(threatEnv.role("b").recoveries, 0, {}).by === "session-ti-coord" && String(at(threatEnv.role("b").recoveries, 0, {}).note).includes("recovery(reappoint, vacant-due-to-death,"));
@@ -7775,7 +7777,7 @@ const tiMirror = await readOrMissing(path.join(TI_ROOT, "team", "threat-intel", 
 const tiDecisions = await readOrMissing(path.join(TI_ROOT, "team", "threat-intel", "decisions.md"));
 const tiDocument = await __testing.latestHandoffDocument(threatEnv.team(), "b");
 const tiDocumentText = tiDocument.path === null ? "" : await readOrMissing(tiDocument.path);
-check("U9 (c) 留痕②③: roster.md 镜像写明恢复记录与继任者 id（且不含活性词——落盘文件不烙读数）；decisions.md 追加了 recovery reappoint 行", tiMirror.includes("恢复记录（team_link_recover，共 1 条）") && tiMirror.includes(tiMinted) && !tiMirror.includes("seated-dead") && tiDecisions.includes("recovery reappoint team=threat-intel role=b") && tiDecisions.includes(`to=${tiMinted}`));
+check("U9 (c) 留痕②③: roster.md 镜像写明恢复记录与继任者 id（且不含活性词——落盘文件不烙读数）；decisions.md 追加了 recovery reappoint 行", tiMirror.includes("恢复记录（team_agency_recover，共 1 条）") && tiMirror.includes(tiMinted) && !tiMirror.includes("seated-dead") && tiDecisions.includes("recovery reappoint team=threat-intel role=b") && tiDecisions.includes(`to=${tiMinted}`));
 check("U9 (c) 交接文档: 插件真写了一份 handoff-b-*.md（§11.9.6 头部 + 事实段 + 正文），头部 successor 就是新铸的 id，previous 是死前任，且掩码令牌与 prepare 返回的是同一枚", tiDocument.path !== null && tiDocumentText.includes(`successor: ${tiMinted}`) && tiDocumentText.includes(`previous: ${TI_DEAD_B}`) && tiDocumentText.includes("事实段") && tiDocumentText.includes(`tokenMask: ${__testing.maskToken(threatEnv.role("b").pending.token)}`));
 
 // 交接正文本身（§4.2 (c) ④）: 判据读的是**真函数**（__testing 导出），不是把正文抄
@@ -7794,7 +7796,7 @@ const selfBody = typeof buildSelfBody !== "function" ? "" : buildSelfBody({
 });
 const selfReport = __testing.handoffBodyReport(selfBody);
 check("U9 (c) 交接正文: 插件从 roster 事实生成的正文**五硬节全在场且非空**（与 HANDOFF_HARD_SECTIONS 逐字同名），读不到的项如实标未知、没有编造", selfReport.missingHard.length === 0 && selfReport.emptyHard.length === 0 && __testing.HANDOFF_HARD_SECTIONS.every((name) => selfBody.split("\n").includes(`## ${name}`)) && selfBody.includes("前任已死，进行中工作不可读") && selfBody.includes("**未知**") && selfBody.includes("不可读，本节不做推测") && selfBody.includes(TI_DEAD_B));
-check("U9 (c) 交接正文: commitments 节只报**存在性与数量**（不复制任何密钥素材），并写明信任不在本次迁移、靠 claim 逐项勾选", selfBody.includes("pairs：2 条") && selfBody.includes("trustedSenders：1 条") && selfBody.includes("rememberTargets：0 条") && selfBody.includes("不在本次迁移") && selfBody.includes("team_link_rotate action=claim"));
+check("U9 (c) 交接正文: commitments 节只报**存在性与数量**（不复制任何密钥素材），并写明信任不在本次迁移、靠 claim 逐项勾选", selfBody.includes("pairs：2 条") && selfBody.includes("trustedSenders：1 条") && selfBody.includes("rememberTargets：0 条") && selfBody.includes("不在本次迁移") && selfBody.includes("team_agency_rotate action=claim"));
 check("U9 (c) 对话框代价声明: 选「自建继任者」的代价写在框里（空上下文的新会话、历史不迁移、信任靠 claim 逐项勾选），候选集口径改为「活成员 ∪ 自建继任者（常驻）」", (() => {
 	const question = dialogTextOf(tiDialog?.questions);
 	const option = String(tiDialog?.questions?.[0]?.options?.at(-1)?.description ?? "");
@@ -7811,7 +7813,7 @@ check("U9 (c) 对话框代价声明: 选「自建继任者」的代价写在框�
 // 时才 fail-closed 且零弹框（紧跟其后的那条）。
 const noCreateEnv = rotateEnv({ askScript: [["session-worker-b"]], omitAgentsCreate: true, teams: reapTeam(reapRoles()), extraAgents: reapAgents() });
 noCreateEnv.setHiddenAgent(REAP_DEAD, true);
-const noCreateOut = await noCreateEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(noCreateEnv.agentFor("session-worker-a")));
+const noCreateOut = await noCreateEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(noCreateEnv.agentFor("session-worker-a")));
 check("U10 (c，批次 4 收窄): 宿主没有 agents.create 时**弹框照开**、候选里只列活成员（不出现「自建继任者」），选中活成员后 prepare 逐字跑完、零创建——活成员改任这条路不需要该服务（N1：只降级该面子面）", (() => {
 	const ask = noCreateEnv.uq.requests[0];
 	const labels = ask === undefined ? [] : ask.questions[0].options.map((option) => option.label);
@@ -7843,11 +7845,11 @@ const noCreateNoLiveEnv = rotateEnv({
 // no extraAgents: the only live sessions are the setup's own stubs, and none of them
 // seats a role — so `reapCandidateRoles` finds zero live candidates.
 });
-const noCreateNoLiveOut = await noCreateNoLiveEnv.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(noCreateNoLiveEnv.agentFor("session-target")));
+const noCreateNoLiveOut = await noCreateNoLiveEnv.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "coordinator" }, execFor(noCreateNoLiveEnv.agentFor("session-target")));
 check("U10 (c) 收窄的另一半: **仅当活成员候选也为 0** 时 fail-closed——零弹框、零创建、零令牌、零 freeze、零写入，并给出三条既有路径", (() => {
 	const ok = noCreateNoLiveOut.includes("没有可用的 agents.create")
 		&& noCreateNoLiveOut.includes("任何可改任的活成员")
-		&& noCreateNoLiveOut.includes("team_link_rotate action=prepare")
+		&& noCreateNoLiveOut.includes("team_agency_rotate action=prepare")
 		&& noCreateNoLiveOut.includes("设置 UI")
 		&& noCreateNoLiveOut.includes("本次恢复调用自身零写入")
 		&& noCreateNoLiveEnv.uq.requests.length === 0
@@ -7931,12 +7933,12 @@ check("D unknowns 对照: goal 有读数之后，unknowns 不再声称「前任�
 const FENCE_EVENTS = [{ type: "user/message", seq: 1, time: 1, data: { id: "f1", role: "user", source: { kind: "user" }, content: [{ type: "text", text: "栅栏夹具正文" }] } }];
 const FENCE_SESSION = { header: { id: "session-fence", createdAt: 1000, cwd: CWD }, live: true, persisted: true };
 const fenceEnv = setup({ sessions: [FENCE_SESSION], eventsBySession: { "session-fence": FENCE_EVENTS }, connectionStub: makeFencedConnection() });
-const fenceRoute = fenceEnv.routes.find((route) => route.path === "/team-link/export");
+const fenceRoute = fenceEnv.routes.find((route) => route.path === "/team-agency/export");
 
 // U1 (a) — the decision itself, as a pure function on the frozen `__testing`
 // surface (§4.1 ②'s 可测面): no HTTP fixture is needed to read the verdict.
 const admissionRejection = __testing.admissionRejection;
-const ADMIT_REQ = { method: "GET", url: "/team-link/export?session=session-fence", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } };
+const ADMIT_REQ = { method: "GET", url: "/team-agency/export?session=session-fence", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } };
 const admitStub = (answer) => ({ admit() { return answer; } });
 check("U1（纯函数）: 裁决按「宿主交来的东西」分层 —— peer 直给 ⇒ null；connection.admit 答 { peer } ⇒ null、答 401/403 ⇒ 原样；requestRejection 的老形状仍认；三层都问不到 ⇒ 503（fail-closed，抛错的栅栏同样不算放行）",
 	typeof admissionRejection === "function"
@@ -7958,7 +7960,7 @@ check("U1（纯函数）: 裁决按「宿主交来的东西」分层 —— peer
 // 向 `connection.admit` 要 —— 因此「未认证」这条路必须走到 401，而不是恒 503。
 const noPeer = await callRoute(fenceRoute, {
 	method: "GET",
-	url: "/team-link/export?session=session-fence&format=json",
+	url: "/team-agency/export?session=session-fence&format=json",
 	headers: { host: "127.0.0.1:3080" },
 });
 check("U1（没有第三个参数 ⇒ handler 自己问 connection）: 无 cookie 的请求回 401 `unauthorized`（`connection.admit` 的裁决），**一个字节都不给** —— 没有会话 id、没有正文，且 `sessionQuery.readSession` 一次都没被调用（§5 B2 fail-closed）",
@@ -7971,14 +7973,14 @@ check("U1（没有第三个参数 ⇒ handler 自己问 connection）: 无 cooki
 // 这条在 0.6.2 上红（恒 503「unavailable」），修好之后绿。
 const hostShaped = await callRoute(fenceRoute, {
 	method: "GET",
-	url: "/team-link/export?session=session-fence&format=md",
+	url: "/team-agency/export?session=session-fence&format=md",
 	headers: { host: "127.0.0.1:3080", origin: "http://127.0.0.1:3080", cookie: "dsh_session=ok" },
 });
 check("U2（★ 适配回归锁）: 0.2.2-rc.5 的真实形状（`WebRoute.handler(req, res)`、没有 peer 第三参数）下，已认证请求**照常服务** ⇒ 200 + 正文（0.6.2 在这里恒回 503，即真机的「面板数据不可用」）",
 	hostShaped.statusCode === 200 && hostShaped.body.includes("栅栏夹具正文"));
 const withPeer = await callRoute(fenceRoute, {
 	method: "GET",
-	url: "/team-link/export?session=session-fence&format=md",
+	url: "/team-agency/export?session=session-fence&format=md",
 	headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" },
 	peer: ADMITTED_PEER,
 });
@@ -7987,13 +7989,13 @@ check("U1 对照（有 peer ⇒ 服务）: 同一台 handler、同一条路由�
 
 // 挂载期不等 `connection`（0.6.2 起）：它的缺席/形状断层只许影响**请求期裁决**，
 // 绝不许让两条路由整体消失 —— 后者比降级更差（真机上就是「什么都没有」）。
-// ★ D7（2026-12-13）**同批改准本条的期望数**：写路由 POST /team-link/alerting 与两条读路由同一次
+// ★ D7（2026-12-13）**同批改准本条的期望数**：写路由 POST /team-agency/alerting 与两条读路由同一次
 // mount 注册（同一套准入），所以路由总数 2 → **3**；「两条读路由」这个判定对象本身一字未动。
 check("U2（★ 适配回归锁）: connection 服务**缺席**时两条读路由照样挂上，且不再为此打降级行（旧实现的挂载门在这里返回 no-connection ⇒ 零路由）",
 	(() => {
 		const env = setup({ sessions: [], omitConnection: true });
 		const warns = env.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
-		return env.routes.length === 3 && warns.length === 0 && env.tool("team_link_export") !== undefined;
+		return env.routes.length === 3 && warns.length === 0 && env.tool("team_agency_export") !== undefined;
 	})());
 check("U2 对照: connection 是个空对象（两种裁决方法都没有）时同样照挂 —— 形状断层只让请求期回 503，不让路由消失",
 	(() => {
@@ -8013,18 +8015,18 @@ check("U2 契约（路由形状）: 两条读路由都是 exact 路由、且都�
 // 请求期纵深：路由挂着、但 `connection` 这个服务**不在**（或形状不认）⇒ 问不出任何结论
 // ⇒ 503 + 零读。任何时序下都不存在一条「没人守」的路由（§5 B2）。
 const tornEnv = setup({ sessions: [FENCE_SESSION], eventsBySession: { "session-fence": FENCE_EVENTS }, omitConnection: true });
-const tornRoute = tornEnv.routes.find((route) => route.path === "/team-link/export");
-const tornCall = await callRoute(tornRoute, { method: "GET", url: "/team-link/export?session=session-fence&format=json", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } });
+const tornRoute = tornEnv.routes.find((route) => route.path === "/team-agency/export");
+const tornCall = await callRoute(tornRoute, { method: "GET", url: "/team-agency/export?session=session-fence&format=json", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } });
 check("U1 对照（无 connection ⇒ 503，且零读）: 两条路由照样挂上，但问不到准入结论时 503 `unavailable`、一个字节不给、readSession 未被调用 —— 挂载期不等 connection，请求期就绝不放行",
 	tornCall.statusCode === 503 && tornCall.body === "unavailable" && tornEnv.query.readSessionCalls.length === 0);
 
 // U5 — 已准入的调用方拿到的东西一字未变（准入收紧的是「谁进来」，不是「进来给什么」）。
 // 用**独立夹具**：readSession 的计数判据必须只看到本次那一次读（fenceEnv 在上面已经服务过一次）。
 const trustedEnv = setup({ sessions: [FENCE_SESSION], eventsBySession: { "session-fence": FENCE_EVENTS } });
-const trustedRoute = trustedEnv.routes.find((route) => route.path === "/team-link/export");
+const trustedRoute = trustedEnv.routes.find((route) => route.path === "/team-agency/export");
 const trusted = await callRoute(trustedRoute, {
 	method: "GET",
-	url: "/team-link/export?session=session-fence&format=md",
+	url: "/team-agency/export?session=session-fence&format=md",
 	headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" },
 	peer: ADMITTED_PEER,
 });
@@ -8035,10 +8037,10 @@ check("U5: a trusted, authenticated request is served exactly as before — 200,
 // U6 — the method whitelist (§4.1 ③), mirroring the official open-in-app shape:
 // 405 plus `allow`, and the download never runs.
 const postEnv = setup({ sessions: [FENCE_SESSION], eventsBySession: { "session-fence": FENCE_EVENTS }, connectionStub: makeFencedConnection() });
-const postRoute = postEnv.routes.find((route) => route.path === "/team-link/export");
+const postRoute = postEnv.routes.find((route) => route.path === "/team-agency/export");
 const posted = await callRoute(postRoute, {
 	method: "POST",
-	url: "/team-link/export?session=session-fence&format=json",
+	url: "/team-agency/export?session=session-fence&format=json",
 	headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" },
 	peer: ADMITTED_PEER,
 });
@@ -8053,7 +8055,7 @@ check("U3: webServer 还没激活时零路由，窗口期仍只留一行 warn（
 	lateOnlyWsEnv.routes.length === 0 && lateOnlyWsWarns().length === 1);
 await lateOnlyWsEnv.provideWebServer();
 check("U4: webServer 一到位路由就挂上（0.6.2 起不再等第二个服务），且窗口期仍然只有那一行 warn",
-	lateOnlyWsEnv.routes.some((route) => route.path === "/team-link/export") && lateOnlyWsWarns().length === 1);
+	lateOnlyWsEnv.routes.some((route) => route.path === "/team-agency/export") && lateOnlyWsWarns().length === 1);
 
 // §4.1 红线 B1: 读路由依赖的服务都走可选面（`webServer` 经 `ctx.get` / `ctx.inject`），
 // 放进模块级数组会把整个插件绑在它上面。
@@ -8062,7 +8064,7 @@ check("§4.1 红线 B1: `connection` 仍然**不在**模块级 inject 数组里�
 	sameJson(stage1Module.inject, ["sessionReferenceResolver", "tools", "sessionQuery", "agents"]));
 
 // ===========================================================================
-// A 批（可观测批）· 阶段 3：台账收件视图 + 派生回执（team_link_team_read 新块）
+// A 批（可观测批）· 阶段 3：台账收件视图 + 派生回执（team_agency_team_read 新块）
 // 设计档 §4.3 / §4.4，判据 U10 / U11 / U14 / U12 与 U7 的 team_read 那一半。
 // ===========================================================================
 
@@ -8072,11 +8074,11 @@ const TR_TEAM = "inbox-team";
 const TR_AT = 1_700_000_000_000;
 /** banner 形状照 §3.4 逐字（`ref=` 就在首行里）——收件视图抽的就是它。 */
 const trBanner = (sender, ref) => `📨 [跨会话消息 · 来自会话「${sender}」(${sender}) · 2026-09-26 21:19:00 · type=report ref=${ref}]`;
-const trCall = (seq, callId, time, args) => ({ type: "tool/call", seq, time, data: { turn: 1, step: 1, callId, name: "team_link_send", arguments: JSON.stringify(args) } });
+const trCall = (seq, callId, time, args) => ({ type: "tool/call", seq, time, data: { turn: 1, step: 1, callId, name: "team_agency_send", arguments: JSON.stringify(args) } });
 const trCardResult = (seq, callId, at, ref, targets) => ({
 	type: "tool/result", seq, time: at + 1, data: {
 		turn: 1, step: 1,
-		meta: { kind: "team-link-send", v: 1, at, senderSessionId: "session-self", meta: { ref }, message: { text: "…", truncated: false, chars: 1 }, targets, summary: { delivered: 1, refused: 0, noAgent: 0, noHolder: 0, deduped: 0 }, fanout: false },
+		meta: { kind: "team-agency-send", v: 1, at, senderSessionId: "session-self", meta: { ref }, message: { text: "…", truncated: false, chars: 1 }, targets, summary: { delivered: 1, refused: 0, noAgent: 0, noHolder: 0, deduped: 0 }, fanout: false },
 		message: { id: `r-${callId}`, role: "user", source: { kind: "tool", callId }, content: [] },
 	},
 });
@@ -8085,7 +8087,7 @@ const trCardResult = (seq, callId, at, ref, targets) => ({
 const trTruncatedResult = (seq, callId, at, ref, total) => ({
 	type: "tool/result", seq, time: at + 1, data: {
 		turn: 1, step: 1,
-		meta: { kind: "team-link-send", v: 1, at, senderSessionId: "session-self", meta: { ref }, message: { text: "…", truncated: false, chars: 1 }, targets: [{ sessionId: "session-worker-b", outcome: "delivered", detail: "已投递" }], targetsTruncated: { total }, summary: { delivered: 1, refused: 0, noAgent: 0, noHolder: 0, deduped: 0 }, fanout: true },
+		meta: { kind: "team-agency-send", v: 1, at, senderSessionId: "session-self", meta: { ref }, message: { text: "…", truncated: false, chars: 1 }, targets: [{ sessionId: "session-worker-b", outcome: "delivered", detail: "已投递" }], targetsTruncated: { total }, summary: { delivered: 1, refused: 0, noAgent: 0, noHolder: 0, deduped: 0 }, fanout: true },
 		message: { id: `r-${callId}`, role: "user", source: { kind: "tool", callId }, content: [] },
 	},
 });
@@ -8111,7 +8113,7 @@ const trSelfEvents = [
 	{ type: "user/message", seq: 13, time: TR_AT + 80000, data: { id: "u5", role: "user", source: { kind: "user" }, content: [{ type: "text", text: "补充：依据 ref=t-7 那一行" }] } },
 	// D4（修复轮）: `run_code` 里发出的那一类投递 —— 桥记的 `tool/ptc-dispatch`，**没有**
 	// 结构化回执（于是走实参兜底），目标是 `team:<name>/<role>` 表达式（按当前名册解析）。
-	{ type: "tool/ptc-dispatch", seq: 14, time: TR_AT + 90000, data: { turn: 1, step: 1, callId: "ptc-1", name: "team_link_send", arguments: JSON.stringify({ targets: ["team:" + TR_TEAM + "/coordinator"], message: "从 run_code 里发的", meta: { ref: "t-7" } }) } },
+	{ type: "tool/ptc-dispatch", seq: 14, time: TR_AT + 90000, data: { turn: 1, step: 1, callId: "ptc-1", name: "team_agency_send", arguments: JSON.stringify({ targets: ["team:" + TR_TEAM + "/coordinator"], message: "从 run_code 里发的", meta: { ref: "t-7" } }) } },
 	// D4（修复轮）: 回执被行数上限裁过的那一笔（回执自己报了 12 个目标，逐行只带回 1 个）。
 	trCall(15, "call-7", TR_AT + 100000, { targetSessionId: "session-worker-b", message: "第七条", meta: { ref: "t-12" } }),
 	trTruncatedResult(16, "call-7", TR_AT + 100000, "t-12", 12),
@@ -8132,7 +8134,7 @@ const trEnv = setup({
 	selfCwd: TR_WS,
 	useSettings: true,
 });
-trEnv.ns = trEnv.settings.namespaces.get("team-link");
+trEnv.ns = trEnv.settings.namespaces.get("team-agency");
 trEnv.ns.data.teams = [{
 	name: TR_TEAM,
 	createdAt: TR_AT,
@@ -8149,7 +8151,7 @@ await writeFile(trTasksPath, [
 ].join("\n") + "\n", "utf8");
 
 const readCall = async (args, exec = undefined) => {
-	const tool = trEnv.tool("team_link_team_read");
+	const tool = trEnv.tool("team_agency_team_read");
 	if (tool === undefined) return "【工具未注册】";
 	try {
 		return String(await tool.execute(args, exec ?? execFor(trEnv.senderAgent)));
@@ -8212,12 +8214,12 @@ check("D5 readIds 非数组: 工具面直接拒绝（数组是硬形状，不是
 	trNonArray.startsWith("【调用失败：") && trNonArray.includes("readIds") && trNonArray.includes("must be an array") && trEnv.query.surfaceReads.length === trNonArrayMark);
 
 // --- U12: 既有四块零回归（唯一新增是收件视图 / 派生回执块）-----------------------
-const trHeaders = ["--- roster（概要；事实源 = 设置 team-link 的 teams 键）---", "--- decisions.md（只追加；此处显示末 20 条）---", "--- discipline.md（整文件替换，带 baseHash 乐观锁）---", "--- tasks.md（只追加台账；显示末 20 条）---", "--- 收件视图（按任务号；", "--- 派生回执（我发出去之后，对方动了没有；"];
+const trHeaders = ["--- roster（概要；事实源 = 设置 team-agency 的 teams 键）---", "--- decisions.md（只追加；此处显示末 20 条）---", "--- discipline.md（整文件替换，带 baseHash 乐观锁）---", "--- tasks.md（只追加台账；显示末 20 条）---", "--- 收件视图（按任务号；", "--- 派生回执（我发出去之后，对方动了没有；"];
 check("U12 零回归: 既有四块（roster / decisions / discipline / tasks）仍在且顺序不变，新块**唯一新增**并排在 tasks 之后", trHeaders.every((needle, index) => trOut.includes(needle) && (index === 0 || trOut.indexOf(needle) > trOut.indexOf(trHeaders[index - 1]))) && (trOut.match(/baseHash=[0-9a-f]{16}/gu) ?? []).length === 3 && trOut.includes("（原始行）"));
 check("U12 零回归: 派生读数（最后主张 / 未消解存疑）与原始行窗口一字未动地留在 tasks 块里", trOut.includes("（派生读数：扫描最近 500 行；逐任务给「最后主张」与「未消解存疑」——是读数，不是裁决）") && trOut.includes(`- t-7 · 2 行 · 最后主张 claim（${localMinute("2026-09-26T21:12:44.001Z")} · session-worker-b）`) && trOut.includes("| plan | t-7 | 让 worker-b 复核 §3 的行号"));
 
 // ===========================================================================
-// A 批（可观测批）· 阶段 2：只读团队状态卡 team_link_status（六段 + 参数边界 + U13）
+// A 批（可观测批）· 阶段 2：只读团队状态卡 team_agency_status（六段 + 参数边界 + U13）
 // 设计档 §4.2，判据 U8 / U9 / U13 与 U7 的 status 那一半。
 // ===========================================================================
 
@@ -8225,7 +8227,7 @@ check("U12 零回归: 派生读数（最后主张 / 未消解存疑）与原始�
  * registered at all, so reading `.execute` would throw — the text below makes the
  * assertion RED instead of aborting the run. */
 async function statusCall(env, args, exec = undefined) {
-	const tool = env.tool("team_link_status");
+	const tool = env.tool("team_agency_status");
 	if (tool === undefined) return "【团队状态卡工具未注册】";
 	try {
 		return String(await tool.execute(args, exec ?? execFor(env.senderAgent)));
@@ -8271,7 +8273,7 @@ const stEnv = setup({
 	selfCwd: ST_WS,
 	useSettings: true,
 });
-stEnv.ns = stEnv.settings.namespaces.get("team-link");
+stEnv.ns = stEnv.settings.namespaces.get("team-agency");
 stEnv.ns.data.teams = structuredClone([stTeamRow(ST_TEAM, ST_WS), stTeamRow("bare-team", ST_BARE_WS)]);
 stEnv.ns.data.watchdogs = [{ id: "wd-test", team: "", watcherSession: "session-self", targets: ["session-st-00"], silentMinutes: 10, intervalMinutes: 5, expiresAt: 1_700_003_600_000, createdAt: 1_700_000_000_000 }];
 
@@ -8291,11 +8293,11 @@ const stMark = stEnv.query.surfaceReads.length;
 const stOut = await statusCall(stEnv, { team: ST_TEAM, tasksTail: 3 });
 const stReads = stEnv.query.surfaceReads.slice(stMark);
 
-check("U8 段①角色: 每位角色一行给出「在位/空缺」与**版本史末条**（只给最后一段任期，不是整段史）", stOut.includes("--- 团队与角色（" + ST_TEAM + "；来源：设置 team-link 的 teams 键）---") && stOut.includes("角色 coordinator：现任 session-self（自 ") && stOut.includes("角色 worker：空缺（vacant）") && stOut.includes("· 版本史末条：session-self ") && stOut.includes("→ 现任") && !stOut.includes("session-old"));
+check("U8 段①角色: 每位角色一行给出「在位/空缺」与**版本史末条**（只给最后一段任期，不是整段史）", stOut.includes("--- 团队与角色（" + ST_TEAM + "；来源：设置 team-agency 的 teams 键）---") && stOut.includes("角色 coordinator：现任 session-self（自 ") && stOut.includes("角色 worker：空缺（vacant）") && stOut.includes("· 版本史末条：session-self ") && stOut.includes("→ 现任") && !stOut.includes("session-old"));
 check("U8 段②换届 pending: 角色/继任者/到期齐全，且 token **掩码**（完整令牌一个字都不出现）", stOut.includes("--- 换届 pending（在飞令牌；token 一律掩码）---") && stOut.includes(ST_TEAM + "/coordinator → 继任者 session-new") && stOut.includes("到期 2023-") && stOut.includes("token " + __testing.maskToken(ST_TOTEN) + "（掩码") && !stOut.includes(ST_TOTEN));
 check("U8 段③看门狗: 谁盯谁 / 阈值 / 到期（来源 policy.watchdogs）", stOut.includes("--- 看门狗（policy.watchdogs；") && stOut.includes("wd-test") && stOut.includes("观察者 session-self（空闲）") && stOut.includes("目标 session-st-00") && stOut.includes("静默阈 10min") && stOut.includes("巡检 5min"));
 check("U8 段④会话面: id / 代理状态 / 创建时间 / provisional 标记（本条不读日志）", stOut.includes("--- 会话面（同工作区其他会话：") && stOut.includes("- session-st-00 — ○ 空闲 · 创建于 ") && !stOut.includes("provisional 配对 0 条"));
-check("U8 段⑤活性（有界）: 前 12 行给真实 verdict，第 13 行起如实标注**本卡**的窗口", (stOut.match(/^- session-st-\d\d：verdict=/gmu) ?? []).length === 12 && stOut.includes("--- 活性（有界：与 team_link_list_sessions 同一顺序读前 12 行）---") && stOut.includes("session-st-12：未读（本卡只读了前 12 行）") && stOut.includes("session-st-13：未读（本卡只读了前 12 行）"));
+check("U8 段⑤活性（有界）: 前 12 行给真实 verdict，第 13 行起如实标注**本卡**的窗口", (stOut.match(/^- session-st-\d\d：verdict=/gmu) ?? []).length === 12 && stOut.includes("--- 活性（有界：与 team_agency_list_sessions 同一顺序读前 12 行）---") && stOut.includes("session-st-12：未读（本卡只读了前 12 行）") && stOut.includes("session-st-13：未读（本卡只读了前 12 行）"));
 check("U8 段⑥台账尾: 指定条数如实显示，并给出 baseHash 的审计口径", stOut.includes("--- 台账尾（tasks.md 末 3 条；tasksTail 默认 5、上限 20）---") && stOut.includes("- " + ST_TEAM + "/tasks.md：共 7 行，显示 3 条") && stOut.includes("baseHash=") && stOut.includes("仅供参考/审计：tasks 只追加、不接受 baseHash 参数") && stOut.includes("| plan | t-8 | 第二件事") && !stOut.includes("| plan | t-7 | 让 worker-b"));
 check("U8 整卡: 六段齐 + 读数戳 + 当前会话（本工作区）", ["团队与角色", "换届 pending", "看门狗", "会话面", "活性（有界", "台账尾"].every((needle) => stOut.includes(needle)) && /团队状态卡（读数 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}，>2min 作废）/u.test(stOut) && stOut.includes("当前工作区：" + ST_WS + "（当前会话：session-self）"));
 check("U7 成本不变量（status 半边）: 状态卡本次 surface 读数 ≤ PREVIEW_SESSIONS=12（与列表工具同一个有界读窗）", stReads.length === 12);
@@ -8333,7 +8335,7 @@ const stLaterEnv = setup({
 	selfCwd: ST_WS,
 	useSettings: true,
 });
-stLaterEnv.settings.namespaces.get("team-link").data.teams = structuredClone([stTeamRow(ST_TEAM, ST_WS), stTeamRow("bare-team", ST_BARE_WS)]);
+stLaterEnv.settings.namespaces.get("team-agency").data.teams = structuredClone([stTeamRow(ST_TEAM, ST_WS), stTeamRow("bare-team", ST_BARE_WS)]);
 const stLater = await statusCall(stLaterEnv, { team: ST_TEAM });
 check("U13 不触发（N > 0）: 读窗里有锚之后的消息 ⇒ 不打注记（连那一段标题都不出现）", !stLater.includes("反面预警注记") && stLater.includes("--- 活性（有界"));
 const stNoLedger = await statusCall(stEnv, { team: "bare-team" });
@@ -8363,7 +8365,7 @@ const stNoStampEnv = setup({
 	selfCwd: ST_NOSTAMP_WS,
 	useSettings: true,
 });
-stNoStampEnv.ns = stNoStampEnv.settings.namespaces.get("team-link");
+stNoStampEnv.ns = stNoStampEnv.settings.namespaces.get("team-agency");
 stNoStampEnv.ns.data.teams = [stTeamRow("nostamp-team", ST_NOSTAMP_WS)];
 const stNoStampTasks = path.join(ST_NOSTAMP_WS, "team", "nostamp-team", "tasks.md");
 await mkdir(path.dirname(stNoStampTasks), { recursive: true });
@@ -8377,7 +8379,7 @@ check("D1/A5 注记第三态: 读窗非空但窗内**没有带时间戳的** sur
 // 这与「打一句无法计算」是两件不同的事，判据各钉一条。
 const ST_NOWIN_WS = path.join(ST_TMP, "ws-nowin");
 const stNoWinEnv = setup({ sessions: [], extraAgents: [], selfCwd: ST_NOWIN_WS, useSettings: true });
-stNoWinEnv.ns = stNoWinEnv.settings.namespaces.get("team-link");
+stNoWinEnv.ns = stNoWinEnv.settings.namespaces.get("team-agency");
 stNoWinEnv.ns.data.teams = [stTeamRow("nowin-team", ST_NOWIN_WS)];
 const stNoWinTasks = path.join(ST_NOWIN_WS, "team", "nowin-team", "tasks.md");
 await mkdir(path.dirname(stNoWinTasks), { recursive: true });
@@ -8395,7 +8397,7 @@ const stAggEnv = setup({
 	selfCwd: ST_AGG_WS,
 	useSettings: true,
 });
-stAggEnv.ns = stAggEnv.settings.namespaces.get("team-link");
+stAggEnv.ns = stAggEnv.settings.namespaces.get("team-agency");
 stAggEnv.ns.data.teams = [stTeamRow("agg-a", ST_AGG_WS), stTeamRow("agg-b", ST_AGG_WS)];
 for (const [name, count] of [["agg-a", 3], ["agg-b", 2]]) {
 	const file = path.join(ST_AGG_WS, "team", name, "tasks.md");
@@ -8409,7 +8411,7 @@ check("D10 聚合口径（上限）: 省略 team ⇒ 注记里的 M = **所示�
 // ===========================================================================
 // A 批（可观测批）· 阶段 1：读窗 readIds / offset / 成本不变量 / 尾巴提示
 // 设计档 docs/observability-batch-design-2026-09-26.md §4.1，判据 U1–U6 与 U7 的
-// list_sessions 那一半（team_read / team_link_status 两半在各自阶段补齐）。
+// list_sessions 那一半（team_read / team_agency_status 两半在各自阶段补齐）。
 // ===========================================================================
 
 /** Y7-safe invoker（本仓既有纪律）: the PRE-implementation tool has no `readIds` /
@@ -8419,7 +8421,7 @@ check("D10 聚合口径（上限）: 省略 team ⇒ 注记里的 M = **所示�
  * aborting the run before its own `assertion total` line. */
 async function listCall(env, args) {
 	try {
-		return String(await env.tool("team_link_list_sessions").execute(args, execFor(env.senderAgent)));
+		return String(await env.tool("team_agency_list_sessions").execute(args, execFor(env.senderAgent)));
 	} catch (error) {
 		return `【参数被拒：${String(error?.message ?? error)}】`;
 	}
@@ -8475,7 +8477,7 @@ const rwTooMany = await listCall(rwEnv, { readIds: RW_IDS.slice(0, 13) });
 check("U4 readIds 超上限: 13 个（> 12）→ 拒绝，且明说上限与「本次零读」的出路", rwTooMany.includes("列出会话失败") && rwTooMany.includes("最多 12 个") && rwTooMany.includes("去重后 13 个"));
 check("U4 readIds 超上限: 该次调用**零读**（surface stub 计数不动）", rwEnv.query.surfaceReads.length === rwBefore);
 const rwUnknown = await listCall(rwEnv, { readIds: [RW_IDS[3], "session-not-in-this-list"] });
-check("U5 readIds 含未知/非本列表 id: 拒绝并**指出那个 id**，指路先复制正确的 id", rwUnknown.includes("列出会话失败") && rwUnknown.includes("session-not-in-this-list") && rwUnknown.includes("不属于本次列表") && rwUnknown.includes("team_link_list_sessions"));
+check("U5 readIds 含未知/非本列表 id: 拒绝并**指出那个 id**，指路先复制正确的 id", rwUnknown.includes("列出会话失败") && rwUnknown.includes("session-not-in-this-list") && rwUnknown.includes("不属于本次列表") && rwUnknown.includes("team_agency_list_sessions"));
 check("U5 readIds 含未知 id: 同样**零读**", rwEnv.query.surfaceReads.length === rwBefore);
 const rwBoth = await listCall(rwEnv, { readIds: [RW_IDS[0]], offset: 0 });
 check("U6 互斥: readIds 与 offset 同现 → 拒绝（明说互斥与成本上限同源）", rwBoth.includes("列出会话失败") && rwBoth.includes("互斥"));
@@ -8516,7 +8518,7 @@ const MD_CONCLUSION = "结论：agent-team 档应叫「单会话兜底档」";
  * —— 2026-09-27 真机实测「宿主 agentTeams 服务已挂载」，旧的「未复核」限定词已作废）。
  * 改这条锁 = 改事实源，两处必须同改。 */
 const MD_MATRIX_ROWS = [
-	"| 跨会话投递（team_link_send） | ✅ 主用途 | ❌ 成员是子代理，不是可投递目标 |",
+	"| 跨会话投递（team_agency_send） | ✅ 主用途 | ❌ 成员是子代理，不是可投递目标 |",
 	"| 双门批准 / 配对 | ✅ | ❌ 用不上（宿主那套没有独立信任模型） |",
 	"| 换届（rotate）/ 恢复（recover） | ✅ | ❌ 没有可换届的会话；Lead 会话没了团队就散了 |",
 	"| 看门狗（watch） | ✅ | ❌ teammate 不是根代理，盯不了 |",
@@ -8556,7 +8558,7 @@ function makeAgentTeams({ isMember = true, readThrows = false } = {}) {
  * 会在**参数 schema** 上直接拒绝（抛错，不是返回字符串）—— 收成一段文本，让新判据在旧实现上
  * 报 FAIL 而不是把整轮打崩。 */
 async function rosterCall(env, args, exec = undefined) {
-	const tool = env.tool("team_link_roster");
+	const tool = env.tool("team_agency_roster");
 	if (tool === undefined) return "【roster 工具未注册】";
 	try { return String(await tool.execute(args, exec ?? execFor(env.senderAgent))); }
 	catch (error) { return `【参数被拒：${String(error?.message ?? error)}】`; }
@@ -8688,7 +8690,7 @@ check("B/U2 确认框正文: 明示「省略即默认取本次调用会话」＋
 			&& ask.questions[0].options.map((option) => option.label).join(",") === "切换,取消";
 	})());
 check("B/U2 返回体: 附新档的能力矩阵与那句结论（人不必再去读一次设计档）",
-	smOkOut.includes("能力矩阵（新档 agent-team") && smOkOut.includes("| 跨会话投递（team_link_send） | ✅ 主用途 | ❌ 成员是子代理，不是可投递目标 |") && smOkOut.includes(MD_CONCLUSION));
+	smOkOut.includes("能力矩阵（新档 agent-team") && smOkOut.includes("| 跨会话投递（team_agency_send） | ✅ 主用途 | ❌ 成员是子代理，不是可投递目标 |") && smOkOut.includes(MD_CONCLUSION));
 
 // --- U3: 无确认服务 ⇒ fail-closed（零写入）------------------------------------
 const smNoUq = modeSetEnv({ omitUserQuestions: true });
@@ -8785,7 +8787,7 @@ check("B/U7 形状: leadSessionId 不符合 ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ �
 const smGoneLead = modeSetEnv();
 const smGoneLeadOut = await rosterCall(smGoneLead, { action: "set-mode", team: SM_TEAM, mode: "agent-team", leadSessionId: "session-typo-1" }, execFor(smGoneLead.senderAgent));
 check("B/U7 在场校验: leadSessionId 形状合法但**不在本次会话列表快照**里 ⇒ 拒绝并指路先复制正确的 id（防转录错位），零写入",
-	smGoneLeadOut.includes("切换失败") && smGoneLeadOut.includes("session-typo-1") && smGoneLeadOut.includes("team_link_list_sessions") && smGoneLeadOut.includes("转录错位") && smGoneLead.uq.requests.length === 0 && smGoneLead.row().mode === undefined);
+	smGoneLeadOut.includes("切换失败") && smGoneLeadOut.includes("session-typo-1") && smGoneLeadOut.includes("team_agency_list_sessions") && smGoneLeadOut.includes("转录错位") && smGoneLead.uq.requests.length === 0 && smGoneLead.row().mode === undefined);
 const smMisuse = modeSetEnv();
 const smMisuseOut = await rosterCall(smMisuse, { action: "set-mode", team: SM_TEAM, mode: "sessions", leadSessionId: SM_OTHER }, execFor(smMisuse.senderAgent));
 check("B/U7 参数误用: mode=sessions 同时给 leadSessionId ⇒ 拒绝（多会话档没有 Lead 这个角色，参数不许静默生效），零写入",
@@ -8814,7 +8816,7 @@ check("B/U11b 切回不探测: 切**回** sessions **不探测**宿主（回默�
 // 闭集，而批 H 往它的末位追加了第六个动词 `delete`（`lib/index.js` 的 `enum`）。除期望串多一个值
 // 之外**逐字未动**（`description.includes("set-mode")` 与 `mode` / `leadSessionId` 两半原样）——
 // 这是闭集锁必须跟着枚举走，**不是** set-mode 的语义变更（U8 的另一半钉住语义没动）。
-const smTool = mdEnv.tool("team_link_roster");
+const smTool = mdEnv.tool("team_agency_roster");
 check("B/宣传面=实现面: roster 的 action 闭集与描述都写上了第五个动词 set-mode，且参数面给出 mode / leadSessionId（★ 批 H 同批改写：闭集末位加第六个动词 delete）",
 	smTool.parameters.properties.action.enum.join(",") === "get,upsert-team,set-role,retire,set-mode,delete,alerting" && smTool.description.includes("set-mode") && smTool.description.includes("alerting") && smTool.parameters.properties.mode !== undefined && smTool.parameters.properties.leadSessionId !== undefined);
 
@@ -8872,8 +8874,8 @@ const st3SoleSettingsBefore = JSON.stringify(st3Sole.ns.data);
 const st3SoleOut = await rosterCall(st3Sole, { action: "get" }, execFor(st3Sole.senderAgent));
 const st3SoleStatus = await statusCall(st3Sole, { team: "sole-team" });
 check("B/U14 诊断行（出现）: 除自己外没有其他可达会话 ⇒ 读面（roster get 与状态卡）各附一行，文案点名 set-mode 这条路，并写明**只提示**",
-	st3SoleOut.includes("⚠ 多会话通道看起来不可用（列表里没有其他会话）—— 你可以让协调者切到 agent-team 档（team_link_roster action=set-mode）")
-		&& st3SoleOut.includes("只提示：本插件绝不自动切档") && st3SoleStatus.includes("team_link_roster action=set-mode）") && st3SoleStatus.includes("只提示"));
+	st3SoleOut.includes("⚠ 多会话通道看起来不可用（列表里没有其他会话）—— 你可以让协调者切到 agent-team 档（team_agency_roster action=set-mode）")
+		&& st3SoleOut.includes("只提示：本插件绝不自动切档") && st3SoleStatus.includes("team_agency_roster action=set-mode）") && st3SoleStatus.includes("只提示"));
 const smGet = await rosterCall(smOk, { action: "get" }, execFor(smOk.senderAgent));
 check("B/U14 诊断行（不出现）: 列表里有别的会话 ⇒ 一行都不打（同一个渲染器，判据只有一条）",
 	mdGet.includes("多会话通道看起来不可用") === false && smGet.includes("多会话通道看起来不可用") === false);
@@ -8896,8 +8898,8 @@ check("B/U12 零回归（rotate / recover）: 两个工具的动词闭集锁定�
 	__testing.writerGate.length === 2 && __testing.retireGate.length === 2 && __testing.rotateGate.length === 3
 		// ★ 批 S（D1：扩 action、不建新工具）：闭集多了第三个动词 `prepare-batch` —— 本行是**列表同改**，
 		//   两个动词的顺序与 recover 的闭集一字未动。
-		&& rgEnv.tool("team_link_rotate").parameters.properties.action.enum.join(",") === "prepare,claim,prepare-batch"
-		&& rgEnv.tool("team_link_recover").parameters.properties.action.enum.join(",") === "revive,reappoint");
+		&& rgEnv.tool("team_agency_rotate").parameters.properties.action.enum.join(",") === "prepare,claim,prepare-batch"
+		&& rgEnv.tool("team_agency_recover").parameters.properties.action.enum.join(",") === "revive,reappoint");
 check("B/U12 只动两个键: 切档只改 mode / leadSessionId —— 团队行的键集恰是规范形状（多出来的正是那两个；★ D7 起另有 alerting 一项提醒设置），roles / policy / workspace / createdAt 逐字节不变",
 	Object.keys(smOk.ns.data.teams[0]).sort().join(",") === "alerting,createdAt,leadSessionId,mode,name,policy,roles,rotationBackup,rotationBackups,workspace"
 		&& JSON.stringify(smOk.ns.data.teams[0].policy) === JSON.stringify({ writer: "coordinator" })
@@ -8917,9 +8919,9 @@ check("D1 拒绝文案通用化: 「怎么开」不再断言「本部署没装�
 	smNoHostOut.includes("当前活动的 profile") && smNoHostOut.includes("dsh.profile.bundles")
 		&& smNoHostOut.includes("@deepseek-ai/dsh-experimental-agent-team-profile")
 		&& smNoHostOut.includes("本部署") === false && smNoHostOut.includes("本部署未装载") === false);
-check("D1 设置 UI 兜底路: 拒绝文案补上「用户经设置 UI 直接改 team-link.teams[].mode / leadSessionId」这条永远可用的路",
+check("D1 设置 UI 兜底路: 拒绝文案补上「用户经设置 UI 直接改 team-agency.teams[].mode / leadSessionId」这条永远可用的路",
 	smNoHostOut.includes("兜底路（永远可用）") && smNoHostOut.includes("用户经设置 UI 永远是超级写者")
-		&& smNoHostOut.includes("team-link.teams[].mode") && smNoHostOut.includes("leadSessionId"));
+		&& smNoHostOut.includes("team-agency.teams[].mode") && smNoHostOut.includes("leadSessionId"));
 
 // --- D2: 名册投影不可读的分支（服务在场）＋ D5: 确认框的不可读档 ---------------
 /** D2/D5 夹具：同一个团队行（agent-team + Lead），只换宿主替身。 */
@@ -9119,23 +9121,23 @@ check("R5 反面对照（有身份时判据照样生效）: 同一个夹具**带
 
 // U1 —— 无 settings 服务时的第 2 档落点：写进文件、读得回来。
 const u1Env = setup({ sessions: [], selfCwd: TEAM_WS });
-const u1Roster = u1Env.tool("team_link_roster");
+const u1Roster = u1Env.tool("team_agency_roster");
 const u1Out = await u1Roster.execute({ action: "upsert-team", team: "threat-intel" }, execFor(u1Env.senderAgent));
-const u1File = path.join(u1Env.policyHome, "team-link", "policy.json");
+const u1File = path.join(u1Env.policyHome, "team-agency", "policy.json");
 let u1Doc = null;
 try { u1Doc = JSON.parse(await readFile(u1File, "utf8")); } catch { u1Doc = null; }
-check("U1 文件后端: 无 settings 服务时一次写入落在 <DSH_HOME>/team-link/policy.json（不是工作区）",
-	u1Out.includes("已创建团队 threat-intel") && existsSync(u1File) && !existsSync(path.join(TEAM_WS, "team-link", "policy.json")));
+check("U1 文件后端: 无 settings 服务时一次写入落在 <DSH_HOME>/team-agency/policy.json（不是工作区）",
+	u1Out.includes("已创建团队 threat-intel") && existsSync(u1File) && !existsSync(path.join(TEAM_WS, "team-agency", "policy.json")));
 check("U1 文件后端: 文件 schema 是 {schema,savedAt,foldedAt,policy}，policy 键集**镜像** settings 命名空间的十一个键（批 I 起含配对待清 `blocks`；★ 批 34 / FR-7 起含台账写门开关 `antiDrift`）",
 	u1Doc !== null && u1Doc.schema === 1 && typeof u1Doc.savedAt === "string" && Number.isFinite(Date.parse(u1Doc.savedAt))
 		&& u1Doc.foldedAt === null && u1Doc.policy !== null
-		&& Object.keys(u1Doc.policy).sort().join(",") === ["antiDrift", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"].sort().join(","));
+		&& Object.keys(u1Doc.policy).sort().join(",") === ["antiDrift", "autoWatchdog", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"].sort().join(","));
 check("U1 文件后端: 读回一致 —— 磁盘上的 roster 与本次 `roster get` 看到的是同一份",
 	u1Doc !== null && Array.isArray(u1Doc.policy.teams) && u1Doc.policy.teams.length === 1 && u1Doc.policy.teams[0].name === "threat-intel"
 		&& (await u1Roster.execute({ action: "get" }, execFor(u1Env.senderAgent))).includes("threat-intel"));
 check("U1 文件后端: 落点目录在**全局** home 下（团队按名字全局寻址，不随工作区搬家）",
 	existsSync(TEAM_WS) && u1File.startsWith(u1Env.policyHome + path.sep) && !u1File.startsWith(TEAM_WS + path.sep)
-		&& !existsSync(path.join(TEAM_WS, "team-link")));
+		&& !existsSync(path.join(TEAM_WS, "team-agency")));
 
 // U2 —— 原子写：读只认 `policy.json`，半写的临时文件不参与。
 // ★ 批 L 改写（同一份判断、改的是临时文件的**名字口径**）：批 L 起临时名是**每次写唯一**的
@@ -9143,11 +9145,11 @@ check("U1 文件后端: 落点目录在**全局** home 下（团队按名字全�
 // 「别人崩在中间留下的半写临时文件」不能再叫 `policy.json.tmp`（那个名字插件**再也不会**产生、
 // 更不会消费它）。判据的本意一字未动：**读只认 `policy.json`** ∧ **一次成功写入之后不留自己的残骸**。
 const u2Env = setup({ sessions: [], selfCwd: TEAM_WS });
-const u2Dir = path.join(u2Env.policyHome, "team-link");
+const u2Dir = path.join(u2Env.policyHome, "team-agency");
 mkdirSync(u2Dir, { recursive: true });
 const u2Stray = path.join(u2Dir, "policy.json.tmp-999999-deadbeef");
 writeFileSync(u2Stray, "{\"schema\":1,\"policy\":{\"teams\":[{\"name\":\"HALF-WRITTEN", "utf8");
-const u2Roster = u2Env.tool("team_link_roster");
+const u2Roster = u2Env.tool("team_agency_roster");
 const u2Seed = await u2Roster.execute({ action: "upsert-team", team: "night-shift" }, execFor(u2Env.senderAgent));
 const u2File = path.join(u2Dir, "policy.json");
 let u2Doc = null;
@@ -9164,16 +9166,16 @@ const u7FromEnv = __testing.resolvePolicyFilePath({ env: { DSH_HOME: "C:/dsh-hom
 const u7MissingEnv = __testing.resolvePolicyFilePath({ env: {}, homedir: () => "C:/Users/whoever" });
 const u7MissingHome = __testing.resolvePolicyFilePath({ env: {}, homedir: () => "" });
 check("U7 路径: DSH_HOME 在场时优先用它（homedir 不参与）",
-	u7FromEnv.ok === true && u7FromEnv.file === path.join("C:/dsh-home", "team-link", "policy.json")
+	u7FromEnv.ok === true && u7FromEnv.file === path.join("C:/dsh-home", "team-agency", "policy.json")
 		&& !u7FromEnv.file.includes("whoever"));
-check("U7 路径: DSH_HOME 缺失时退回 homedir/.dsh/team-link/policy.json",
-	u7MissingEnv.ok === true && u7MissingEnv.file === path.join("C:/Users/whoever", ".dsh", "team-link", "policy.json"));
+check("U7 路径: DSH_HOME 缺失时退回 homedir/.dsh/team-agency/policy.json",
+	u7MissingEnv.ok === true && u7MissingEnv.file === path.join("C:/Users/whoever", ".dsh", "team-agency", "policy.json"));
 check("U7 路径: 两者皆缺 ⇒ 解析失败（第 3 档，进程内存 + warn），不猜任何目录",
 	u7MissingHome.ok === false && u7MissingHome.reason === "路径解析失败" && typeof u7MissingHome.file === "undefined");
 // 同样三支的 **store 级**读数：夹具声明「既无 DSH_HOME 也无 homedir」。
 const u7NoPathEnv = setup({ sessions: [], selfCwd: TEAM_WS, policyHome: false });
 const u7NoPathWarns = u7NoPathEnv.log.lines.warn;
-const u7NoPathGet = await u7NoPathEnv.tool("team_link_roster").execute({ action: "get" }, execFor(u7NoPathEnv.senderAgent));
+const u7NoPathGet = await u7NoPathEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(u7NoPathEnv.senderAgent));
 check("U7 路径: 解析失败时 warn 说出原因，且没有任何一行再宣称落点或持久化",
 	u7NoPathWarns.filter((line) => line.includes("路径解析失败")).length === 1
 		&& !u7NoPathWarns.some((line) => line.includes("落点：文件后端"))
@@ -9190,32 +9192,32 @@ const policyDoc = (policy, foldedAt = null) => ({ schema: 1, savedAt: "2026-09-2
 
 // U3 —— 文件里已有状态 + 设置服务晚挂 ⇒ 折叠并入服务（§3.1 档 4 的正例）。
 const u3Env = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS, policySeed: policyDoc({ teams: [teamRow({ name: "file-team" })] }) });
-const u3Before = await u3Env.tool("team_link_roster").execute({ action: "get" }, execFor(u3Env.senderAgent));
+const u3Before = await u3Env.tool("team_agency_roster").execute({ action: "get" }, execFor(u3Env.senderAgent));
 check("U3 折叠: 服务缺席时读面看到的是**文件里**那一份（不是内存默认值）", u3Before.includes("file-team"));
 await u3Env.provideSettingsFiber();
 await waitForChain(u3Env, 1);
-const u3Ns = (u3Env.settings.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name);
-const u3After = await u3Env.tool("team_link_roster").execute({ action: "get" }, execFor(u3Env.senderAgent));
-const u3Doc = JSON.parse(await readFile(path.join(u3Env.policyHome, "team-link", "policy.json"), "utf8"));
+const u3Ns = (u3Env.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name);
+const u3After = await u3Env.tool("team_agency_roster").execute({ action: "get" }, execFor(u3Env.senderAgent));
+const u3Doc = JSON.parse(await readFile(path.join(u3Env.policyHome, "team-agency", "policy.json"), "utf8"));
 check("U3 折叠: 文件里那一份在服务晚挂后并入了设置命名空间（档 4 的正例）", u3Ns.join(",") === "file-team" && u3After.includes("file-team"));
 check("U3 折叠: 折叠后文件里是**合并后**的那一份，并盖上 foldedAt（下次重启读到的就是它）",
 	u3Doc.policy.teams.map((team) => team.name).join(",") === "file-team" && typeof u3Doc.foldedAt === "string" && u3Doc.foldedAt !== null);
 check("U3 折叠: 折叠只留一行 warn（不搞 warn 风暴，§5.3 红线）", u3Env.log.lines.warn.filter((line) => line.includes("unattached startup window")).length === 1);
-check("U3 折叠: 落点已切到服务（设置服务在场时文件不再落点）", u3After.split("\n")[0] === "存储：设置服务（team-link 命名空间）");
+check("U3 折叠: 落点已切到服务（设置服务在场时文件不再落点）", u3After.split("\n")[0] === "存储：设置服务（team-agency 命名空间）");
 
 // U4 —— 两边都非默认 ⇒ §3.3 裁决：服务胜 + 文件归档 + 一行留痕，**不静默合并**。
 const u4Env = setup({
 	sessions: [],
 	lateSettings: true,
 	selfCwd: TEAM_WS,
-	settingsSeed: { "team-link": { teams: [teamRow({ name: "service-team" })] } },
+	settingsSeed: { "team-agency": { teams: [teamRow({ name: "service-team" })] } },
 	policySeed: policyDoc({ teams: [teamRow({ name: "file-team" })] }),
 });
-const u4SeedBytes = await readFile(path.join(u4Env.policyHome, "team-link", "policy.json"), "utf8");
+const u4SeedBytes = await readFile(path.join(u4Env.policyHome, "team-agency", "policy.json"), "utf8");
 await u4Env.provideSettingsFiber();
 await waitForChain(u4Env, 1);
-const u4Ns = (u4Env.settings.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name);
-const u4Dir = path.join(u4Env.policyHome, "team-link");
+const u4Ns = (u4Env.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name);
+const u4Dir = path.join(u4Env.policyHome, "team-agency");
 const u4Archives = readdirSync(u4Dir).filter((name) => /^policy\.superseded-.*\.json$/u.test(name));
 const u4Doc = JSON.parse(await readFile(path.join(u4Dir, "policy.json"), "utf8"));
 check("U4 裁决: 服务非默认时服务胜出，文件那一份**不**被并入（没有静默合并）", u4Ns.join(",") === "service-team");
@@ -9228,19 +9230,19 @@ check("U4 裁决: 留痕一行说清「服务胜出 + 文件归档了」",
 	u4Env.log.lines.info.some((line) => line.includes("折叠裁决") && line.includes(u4Archives[0]) && line.includes("服务胜出"))
 		&& u4Env.log.lines.info.some((line) => line.includes("memory window: not folded (settings namespace already in use)")));
 
-// U5 —— §3.5 三态首行：roster get 与 team_link_status 都要说得出状态存在哪。
+// U5 —— §3.5 三态首行：roster get 与 team_agency_status 都要说得出状态存在哪。
 // ★ t-13 🟡2（task-16 B）：这里原来写的是 `teamEnv([teamRow(...)])` —— 数组传给了「选项对象」形参，
 // 名册其实是**空的**（夹具在撒谎：它自称有 served-team，实际一个团队都没有）。改对之后 U5 的覆盖才变真：
 // 名册非空 ⇒ 段①数出 1 个团队、调用方是该队现任协调者 ⇒ 状态卡第 2 行多出 FR-4 的重钉行（下面两处随之更新）。
 const u5ServiceEnv = teamEnv({ teams: [teamRow({ name: "served-team" })] });
-const u5ServiceRoster = (await u5ServiceEnv.tool("team_link_roster").execute({ action: "get" }, execFor(u5ServiceEnv.senderAgent))).split("\n");
+const u5ServiceRoster = (await u5ServiceEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(u5ServiceEnv.senderAgent))).split("\n");
 const u5ServiceStatus = (await statusCall(u5ServiceEnv, {})).split("\n");
-const u5FileRoster = (await u1Env.tool("team_link_roster").execute({ action: "get" }, execFor(u1Env.senderAgent))).split("\n");
+const u5FileRoster = (await u1Env.tool("team_agency_roster").execute({ action: "get" }, execFor(u1Env.senderAgent))).split("\n");
 const u5FileStatus = (await statusCall(u1Env, {})).split("\n");
-const u5MemoryRoster = (await u7NoPathEnv.tool("team_link_roster").execute({ action: "get" }, execFor(u7NoPathEnv.senderAgent))).split("\n");
+const u5MemoryRoster = (await u7NoPathEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(u7NoPathEnv.senderAgent))).split("\n");
 const u5MemoryStatus = (await statusCall(u7NoPathEnv, {})).split("\n");
-check("U5 落点行: 服务在场 ⇒ 两个读面的**首行**都是「存储：设置服务（team-link 命名空间）」",
-	u5ServiceRoster[0] === "存储：设置服务（team-link 命名空间）" && u5ServiceStatus[0] === "存储：设置服务（team-link 命名空间）");
+check("U5 落点行: 服务在场 ⇒ 两个读面的**首行**都是「存储：设置服务（team-agency 命名空间）」",
+	u5ServiceRoster[0] === "存储：设置服务（team-agency 命名空间）" && u5ServiceStatus[0] === "存储：设置服务（team-agency 命名空间）");
 check("U5 落点行: 文件后端在场 ⇒ 首行是「存储：文件 <绝对路径>」",
 	u5FileRoster[0] === `存储：文件 ${u1File}` && u5FileStatus[0] === `存储：文件 ${u1File}` && path.isAbsolute(u1File));
 check("U5 落点行: 落点未定/不可用 ⇒ 首行是 ⚠ 三态行，且**带原因码**（R2 可核，红线）",
@@ -9251,10 +9253,10 @@ check("U5 落点行: 首行之下就是各自原来的第一行（落点行是�
 		// 名册非空 + 调用方是现任协调者 ⇒ 第 2 行是 FR-4 的重钉行，卡标题顺延到第 3 行（首行仍是落点行）。
 		&& u5ServiceStatus[1].startsWith("角色重钉：") && u5ServiceStatus[2].includes("团队状态卡"));
 // 分歧审计修复轮 🔵#9：段①标题那一处「来源：…」也报落点，而它此前是**写死**的「设置
-// team-link 的 teams 键」—— 文件后端部署里于是出现两个互相打架的落点（首行「存储：文件
+// team-agency 的 teams 键」—— 文件后端部署里于是出现两个互相打架的落点（首行「存储：文件
 // …」、下一段「来源：设置 …」）。判据与首行同源，三态各说一句。
 check("U5 落点行: 状态卡段①的「来源」**跟随落点** —— 设置 / 文件 / 内存三态各说一句（🔵#9）",
-	u5ServiceStatus.some((line) => line === "--- 团队与角色（共 1 个团队；来源：设置 team-link 的 teams 键）---")
+	u5ServiceStatus.some((line) => line === "--- 团队与角色（共 1 个团队；来源：设置 team-agency 的 teams 键）---")
 		&& u5FileStatus.some((line) => line === `--- 团队与角色（共 1 个团队；来源：文件 ${u1File} 的 teams 键）---`)
 		&& u5MemoryStatus.some((line) => line === "--- 团队与角色（共 0 个团队；来源：进程内存的 teams 键（重启即失））---"));
 check("U5 落点行: 落点不是设置服务时，段①**不再**说「来源：设置」（首行与段①不许互相打架）",
@@ -9262,37 +9264,37 @@ check("U5 落点行: 落点不是设置服务时，段①**不再**说「来源�
 
 // U6 —— 只写一处：服务在场时文件**一个字节都不动**（不读、不写、不建）。
 const u6Env = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS });
-await u6Env.tool("team_link_roster").execute({ action: "upsert-team", team: "service-only" }, execFor(u6Env.senderAgent));
-// ★ 批 K 同批改准（改写不是删除）：原来判的是「`<home>/team-link` 目录**不存在**」，而批 K 把
-// 崩溃现场心跳写在**同一个根**下（`<home>/team-link/forensics/<bootId>/`，设计档 D1 ⇒ 目录必然存在）。
+await u6Env.tool("team_agency_roster").execute({ action: "upsert-team", team: "service-only" }, execFor(u6Env.senderAgent));
+// ★ 批 K 同批改准（改写不是删除）：原来判的是「`<home>/team-agency` 目录**不存在**」，而批 K 把
+// 崩溃现场心跳写在**同一个根**下（`<home>/team-agency/forensics/<bootId>/`，设计档 D1 ⇒ 目录必然存在）。
 // 该条的**本意**是「状态**落点**（policy.json 与它的归档）在设置服务在场时一个都不建」——
 // 所以改成**点名条目集**（比原来的布尔判断更强：除了 forensics 根，多任何一个条目都红）。
-const u6Entries = existsSync(path.join(u6Env.policyHome, "team-link"))
-	? readdirSync(path.join(u6Env.policyHome, "team-link")).sort()
+const u6Entries = existsSync(path.join(u6Env.policyHome, "team-agency"))
+	? readdirSync(path.join(u6Env.policyHome, "team-agency")).sort()
 	: [];
 check("U6 只写一处: 设置服务在场时**不建** policy.json、不建任何 superseded 归档（状态只在设置服务；`forensics/` 是批 K 的自家心跳根，不是状态落点）",
 	!u6Entries.includes("policy.json") && !u6Entries.some((name) => name.startsWith("policy.superseded-"))
 		&& u6Entries.every((name) => name === "forensics")
-		&& u6Env.settings.namespaces.get("team-link") !== undefined);
+		&& u6Env.settings.namespaces.get("team-agency") !== undefined);
 const u6Env2 = setup({
 	sessions: [],
 	useSettings: true,
 	selfCwd: TEAM_WS,
-	settingsSeed: { "team-link": { teams: [teamRow({ name: "service-team" })] } },
+	settingsSeed: { "team-agency": { teams: [teamRow({ name: "service-team" })] } },
 	policySeed: policyDoc({ teams: [teamRow({ name: "file-team" })] }),
 });
-const u6File = path.join(u6Env2.policyHome, "team-link", "policy.json");
+const u6File = path.join(u6Env2.policyHome, "team-agency", "policy.json");
 const u6Before = await readFile(u6File, "utf8");
-await u6Env2.tool("team_link_roster").execute({ action: "upsert-team", team: "service-added" }, execFor(u6Env2.senderAgent));
+await u6Env2.tool("team_agency_roster").execute({ action: "upsert-team", team: "service-added" }, execFor(u6Env2.senderAgent));
 const u6After = await readFile(u6File, "utf8");
-const u6Ns = (u6Env2.settings.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name);
+const u6Ns = (u6Env2.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name);
 check("U6 只写一处: 服务在场时文件**一个字节都没动**（连读都不读 —— 否则文件那一侧会被并进来）",
 	u6After === u6Before && u6Ns.join(",") === "service-team,service-added" && !u6Ns.includes("file-team"));
 // ---------------------------------------------------------------------------
 // 策略持久化自持化 S3 迁移与可核：§3.6 一次性迁移。
 // 判据：U8（遗留命名空间迁移**一行不动** —— 文件后端不得改写它的判定）·
 // U9（导入之后「团队在 + 落点行指向文件」两件事同时可核）。
-// 代码**从不**读宿主配置：迁移的输入是人工放进 <home>/team-link/policy.json 的那份文档，
+// 代码**从不**读宿主配置：迁移的输入是人工放进 <home>/team-agency/policy.json 的那份文档，
 // 下面两个夹具就是它的可复现等价物（真机上的等价命令见 CHANGELOG 的本节）。
 // ---------------------------------------------------------------------------
 
@@ -9310,9 +9312,9 @@ const u8Env = setup({
 await u8Env.provideSettingsFiber();
 await waitForChain(u8Env, 1);
 const u8Chain = u8Env.log.lines.info.find((line) => line.includes("post-attach policy chain finished")) ?? "";
-const u8Ns = u8Env.settings.namespaces.get("team-link")?.data ?? {};
+const u8Ns = u8Env.settings.namespaces.get("team-agency")?.data ?? {};
 const u8Legacy = u8Env.settings.namespaces.get("session-link-pro")?.data ?? {};
-const u8Doc = JSON.parse(await readFile(path.join(u8Env.policyHome, "team-link", "policy.json"), "utf8"));
+const u8Doc = JSON.parse(await readFile(path.join(u8Env.policyHome, "team-agency", "policy.json"), "utf8"));
 check("U8 遗留命名空间: 文件后端不挡掉迁移 —— 链上两件事都发生（折叠并入 + 旧命名空间迁移）",
 	u8Chain.includes("memory window: folded into settings") && u8Chain.includes("legacy migration: migrated"));
 check("U8 遗留命名空间: 迁移进来的信任数据与折叠进来的 roster 都在服务命名空间里（两边各管各的，没有互相踩）",
@@ -9335,19 +9337,19 @@ const u8bEnv = setup({
 await u8bEnv.provideSettingsFiber();
 await waitForChain(u8bEnv, 1);
 const u8bChain = u8bEnv.log.lines.info.find((line) => line.includes("post-attach policy chain finished")) ?? "";
-const u8bNs = u8bEnv.settings.namespaces.get("team-link")?.data ?? {};
+const u8bNs = u8bEnv.settings.namespaces.get("team-agency")?.data ?? {};
 const u8bLegacy = u8bEnv.settings.namespaces.get("session-link-pro")?.data ?? {};
 check("U8 遗留命名空间: 文件与服务都已有信任数据时不静默合并 —— 旧命名空间那份被「已在用」挡住、留在原处、并在链上留痕",
 	u8bChain.includes("legacy migration: kept (current namespace in use)")
 		&& (u8bNs.trustedSenders ?? []).join(",") === "session-file-sender"
 		&& (u8bLegacy.trustedSenders ?? []).join(",") === "session-legacy-sender"
 		&& u8bEnv.log.lines.info.some((line) => line.includes("legacy policy namespace") && line.includes("kept untouched")));
-// U9 —— 一次性迁移**可核**：把那份文档放进 <home>/team-link/policy.json 之后，
+// U9 —— 一次性迁移**可核**：把那份文档放进 <home>/team-agency/policy.json 之后，
 //「团队在」与「落点指向那个文件」两件事都必须当场读得出来。
 const u9SeedDoc = policyDoc({ teams: [teamRow({ name: "threat-intel" })] });
 const u9Env = setup({ sessions: [], selfCwd: TEAM_WS, policySeed: u9SeedDoc });
-const u9File = path.join(u9Env.policyHome, "team-link", "policy.json");
-const u9Roster = (await u9Env.tool("team_link_roster").execute({ action: "get" }, execFor(u9Env.senderAgent))).split("\n");
+const u9File = path.join(u9Env.policyHome, "team-agency", "policy.json");
+const u9Roster = (await u9Env.tool("team_agency_roster").execute({ action: "get" }, execFor(u9Env.senderAgent))).split("\n");
 const u9Status = (await statusCall(u9Env, {})).split("\n");
 check("U9 迁移可核: 导入之后 `roster get` 真的看得见 threat-intel（不是「已导入」的承诺，是当场读数）",
 	u9Roster.some((line) => line.startsWith("- threat-intel ")) && u9Status.some((line) => line.includes("threat-intel")));
@@ -9355,9 +9357,9 @@ check("U9 迁移可核: 落点行 = 「存储：文件 <绝对路径>」，两�
 	u9Roster[0] === `存储：文件 ${u9File}` && u9Status[0] === `存储：文件 ${u9File}` && existsSync(u9File));
 check("U9 迁移可核: 仅仅**导入**不产生任何写 —— 磁盘上仍是人工放进去的那一份（savedAt 一字未动）",
 	JSON.parse(await readFile(u9File, "utf8")).savedAt === u9SeedDoc.savedAt
-		// ★ 批 K 同批改准（改写不是删除）：`<home>/team-link` 下现在还有批 K 的心跳根 `forensics/`
+		// ★ 批 K 同批改准（改写不是删除）：`<home>/team-agency` 下现在还有批 K 的心跳根 `forensics/`
 		//   （设计档 D1 把它钉在与 policy.json **同级**的位置）⇒ 原判据「条目数 === 1」改为**点名条目集**。
-		&& (await readdirSync(path.join(u9Env.policyHome, "team-link"))).sort().join(",") === "forensics,policy.json");
+		&& (await readdirSync(path.join(u9Env.policyHome, "team-agency"))).sort().join(",") === "forensics,policy.json");
 
 // U10 —— **快路径折叠**（分歧审计修复轮 🟡#5；设计档 §3.1 档 4 + §4）。
 // 现象：`loadPolicyFile()` 过去只有一处调用（`if (scope === null)`），所以设置服务在
@@ -9369,18 +9371,18 @@ check("U9 迁移可核: 仅仅**导入**不产生任何写 —— 磁盘上仍�
 // （`u6Env2` 夹具：服务非默认 + 文件有状态），此处只做交叉引用。
 const u10FoldSeedDoc = policyDoc({ teams: [teamRow({ name: "file-team" })] });
 const u10FoldEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, policySeed: u10FoldSeedDoc });
-const u10FoldFile = path.join(u10FoldEnv.policyHome, "team-link", "policy.json");
+const u10FoldFile = path.join(u10FoldEnv.policyHome, "team-agency", "policy.json");
 const u10FoldChain = await waitForChain(u10FoldEnv, 1);
-const u10FoldRoster = (await u10FoldEnv.tool("team_link_roster").execute({ action: "get" }, execFor(u10FoldEnv.senderAgent))).split("\n");
+const u10FoldRoster = (await u10FoldEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(u10FoldEnv.senderAgent))).split("\n");
 const u10FoldDoc = JSON.parse(await readFile(u10FoldFile, "utf8"));
-const u10FoldArchives = readdirSync(path.join(u10FoldEnv.policyHome, "team-link")).filter((name) => /^policy\.superseded-.+\.json$/u.test(name));
+const u10FoldArchives = readdirSync(path.join(u10FoldEnv.policyHome, "team-agency")).filter((name) => /^policy\.superseded-.+\.json$/u.test(name));
 check("U10 快路径折叠: 服务在 activation 就已挂上且为默认时，文件里那一份照样并入命名空间（修复前文件从不被读 ⇒ 团队不可见）",
 	u10FoldChain === 1 && u10FoldRoster.some((line) => line.startsWith("- file-team "))
-		&& (u10FoldEnv.settings.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name).join(",") === "file-team");
+		&& (u10FoldEnv.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "file-team");
 check("U10 快路径折叠: 折叠后落点是设置服务（首行如实说是服务，不是文件）",
-	u10FoldRoster[0] === "存储：设置服务（team-link 命名空间）");
+	u10FoldRoster[0] === "存储：设置服务（team-agency 命名空间）");
 check("U10 快路径折叠: 并入之前文件那一侧被**原样归档**（policy.superseded-*.json 逐字是导入那一份）",
-	u10FoldArchives.length === 1 && await readFile(path.join(u10FoldEnv.policyHome, "team-link", u10FoldArchives[0]), "utf8") === JSON.stringify(u10FoldSeedDoc, null, 2));
+	u10FoldArchives.length === 1 && await readFile(path.join(u10FoldEnv.policyHome, "team-agency", u10FoldArchives[0]), "utf8") === JSON.stringify(u10FoldSeedDoc, null, 2));
 check("U10 快路径折叠: 折叠后文件里是**合并后**的那一份并盖上 foldedAt（下次服务缺席时读到的是它）",
 	u10FoldDoc.policy.teams[0]?.name === "file-team" && typeof u10FoldDoc.foldedAt === "string" && Number.isFinite(Date.parse(u10FoldDoc.foldedAt)));
 check("U10 快路径折叠: 留痕两行 —— 折叠那一行只出现一次（§5.3 不搞 warn 风暴）+ 链上「folded into settings」",
@@ -9400,9 +9402,9 @@ check("U10 快路径折叠: 留痕两行 —— 折叠那一行只出现一次�
 // `fileUsable`）。这里 seed 的是**半截 JSON**（原文写盘，夹具在 `apply` 之前落盘）。
 const u11BrokenBytes = '{ "schema": 1, "policy": { "teams": [';
 const u11Env = setup({ sessions: [], selfCwd: TEAM_WS, policySeed: u11BrokenBytes });
-const u11File = path.join(u11Env.policyHome, "team-link", "policy.json");
+const u11File = path.join(u11Env.policyHome, "team-agency", "policy.json");
 const u11SeedBytes = await readFile(u11File, "utf8");
-const u11RosterTool = u11Env.tool("team_link_roster");
+const u11RosterTool = u11Env.tool("team_agency_roster");
 const u11Out = await u11RosterTool.execute({ action: "upsert-team", team: "after-corruption" }, execFor(u11Env.senderAgent));
 await u11RosterTool.execute({ action: "upsert-team", team: "after-corruption-2" }, execFor(u11Env.senderAgent));
 const u11AfterBytes = await readFile(u11File, "utf8");
@@ -9426,11 +9428,11 @@ check("U11 损坏档: 状态本身不受影响（写进内存、读面看得见�
 // 失败 warn 过之后**再下一次失败完全静默**（与 `attachWarned` 按窗口复位的范式不一致）。
 // 夹具用「把 policy.json 变成一个非空目录」让 `rename(tmp, file)` 必失败，解开即写成功。
 const u12Env = setup({ sessions: [], selfCwd: TEAM_WS });
-const u12File = path.join(u12Env.policyHome, "team-link", "policy.json");
+const u12File = path.join(u12Env.policyHome, "team-agency", "policy.json");
 const u12Block = () => { rmSync(u12File, { recursive: true, force: true }); mkdirSync(u12File, { recursive: true }); writeFileSync(path.join(u12File, "blocker"), "x", "utf8"); };
 const u12Unblock = () => rmSync(u12File, { recursive: true, force: true });
 const u12WriteWarns = () => u12Env.log.lines.warn.filter((line) => line.includes("policy file write failed"));
-const u12RosterTool = u12Env.tool("team_link_roster");
+const u12RosterTool = u12Env.tool("team_agency_roster");
 u12Block();
 await u12RosterTool.execute({ action: "upsert-team", team: "u12-fail-1" }, execFor(u12Env.senderAgent));
 await u12RosterTool.execute({ action: "upsert-team", team: "u12-fail-2" }, execFor(u12Env.senderAgent));
@@ -9457,19 +9459,19 @@ const b3Env = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS, policy
 await b3Env.provideSettingsFiber();
 const b3ChainCount = await waitForChain(b3Env, 1);
 const b3ChainLine = b3Env.log.lines.info.find((line) => line.includes("post-attach policy chain finished")) ?? "";
-const b3Doc = JSON.parse(await readFile(path.join(b3Env.policyHome, "team-link", "policy.json"), "utf8"));
-const b3Roster = (await b3Env.tool("team_link_roster").execute({ action: "get" }, execFor(b3Env.senderAgent))).split("\n");
+const b3Doc = JSON.parse(await readFile(path.join(b3Env.policyHome, "team-agency", "policy.json"), "utf8"));
+const b3Roster = (await b3Env.tool("team_agency_roster").execute({ action: "get" }, execFor(b3Env.senderAgent))).split("\n");
 check("🔵#3 foldedAt 盖戳门: 本次链上没有折叠发生（memory window: none）时**不重盖** foldedAt —— 它继续指上一次真正落定的折叠，不是「最近一次 attach」（修复前：无条件盖新戳）",
 	b3ChainCount === 1 && b3Doc.foldedAt === b3SeedFoldedAt);
 check("🔵#3 ★ 负相（控制项：不冒充红相）: 上面那条的夹具确实落在「没有折叠」这一支上（链上 memory window: none、落点已切到服务）—— 判据是活的，不是恒假",
 	b3ChainLine.includes("memory window: none (no writes while unattached)")
-		&& b3Roster[0] === "存储：设置服务（team-link 命名空间）");
+		&& b3Roster[0] === "存储：设置服务（team-agency 命名空间）");
 
 // 🔵#4 —— `refused` 也是**真实的未挂载窗口**：服务在场但**拒绝注册**、后来才挂上。
 // 旧判据 `activationReason !== "attached" && activationReason !== "refused"` 把它排除出去，
 // 于是留痕说成「服务从一开始就在场」（快路径措辞）并顺手给本进程自己写的镜像多归档一份。
 const b4Env = setup({ sessions: [], useSettings: true, settingsRegisterThrows: true, selfCwd: TEAM_WS });
-const b4RosterTool = b4Env.tool("team_link_roster");
+const b4RosterTool = b4Env.tool("team_agency_roster");
 const b4Out = await b4RosterTool.execute({ action: "upsert-team", team: "refused-window-team" }, execFor(b4Env.senderAgent));
 // 这个窗口里的写入走的是**文件后端**（服务还在拒注册）：先把这一点钉住，再让同一个服务
 // 「改口」—— 下一读触发惰性重试，链上才真的有折叠可并入。
@@ -9478,11 +9480,11 @@ b4Env.settings.stopRefusing();
 await b4RosterTool.execute({ action: "get" }, execFor(b4Env.senderAgent));
 const b4ChainCount = await waitForChain(b4Env, 1);
 const b4FoldWarns = b4Env.log.lines.warn.filter((line) => line.includes("policy store attached"));
-const b4Archives = readdirSync(path.join(b4Env.policyHome, "team-link")).filter((name) => /^policy\.superseded-.+\.json$/u.test(name));
+const b4Archives = readdirSync(path.join(b4Env.policyHome, "team-agency")).filter((name) => /^policy\.superseded-.+\.json$/u.test(name));
 check("🔵#4 ★ 负相（控制项：夹具必须真的挂上了，否则下面两条是空转的红 —— 本条在红相里也绿）: 拒注册之后新到的服务挂上、窗口里的写入折叠并入命名空间",
 	b4Out.includes("已创建团队 refused-window-team") && b4ChainCount === 1
 		&& b4WindowRoster[0].includes("存储：文件")
-		&& (b4Env.settings.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name).join(",") === "refused-window-team");
+		&& (b4Env.settings.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "refused-window-team");
 check("🔵#4 refused 窗口: 折叠留痕如实说「服务在场但拒绝注册」—— 不说成「服务从一开始就在场」的那句快路径措辞（修复前：走的是快路径措辞）",
 	b4FoldWarns.length === 1
 		&& b4FoldWarns[0].includes("after the active provider REFUSED the register")
@@ -9508,7 +9510,7 @@ check("🔵#4 refused 窗口: 不给本进程自己写的镜像多归档一份�
 // 拒绝 ⇒ 走链的 catch 支。留痕恢复正常后，catch 支与随后的回写照常跑完。
 const h1SeedFoldedAt = "2026-09-01T00:00:00.000Z";
 const h1Env = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS, policySeed: policyDoc({ teams: [teamRow({ name: "file-team" })] }, h1SeedFoldedAt) });
-const h1File = path.join(h1Env.policyHome, "team-link", "policy.json");
+const h1File = path.join(h1Env.policyHome, "team-agency", "policy.json");
 const h1RealWarn = h1Env.log.service.warn;
 let h1Armed = 2;
 h1Env.log.service.warn = (message) => {
@@ -9564,10 +9566,10 @@ check("🟡#1 ★ 负相（控制项：不冒充红相）: 上面那条的夹具
 // 「损坏档被覆盖」。
 const b2SeedBytes = `{ "schema": 1, "policy": [] }`;
 const b2Env = setup({ sessions: [], selfCwd: TEAM_WS, policySeed: b2SeedBytes });
-const b2File = path.join(b2Env.policyHome, "team-link", "policy.json");
+const b2File = path.join(b2Env.policyHome, "team-agency", "policy.json");
 const b2SeedOnDisk = await readFile(b2File, "utf8");
-const b2Out = await b2Env.tool("team_link_roster").execute({ action: "upsert-team", team: "after-array-policy" }, execFor(b2Env.senderAgent));
-const b2RosterLines = (await b2Env.tool("team_link_roster").execute({ action: "get" }, execFor(b2Env.senderAgent))).split("\n");
+const b2Out = await b2Env.tool("team_agency_roster").execute({ action: "upsert-team", team: "after-array-policy" }, execFor(b2Env.senderAgent));
+const b2RosterLines = (await b2Env.tool("team_agency_roster").execute({ action: "get" }, execFor(b2Env.senderAgent))).split("\n");
 const b2AfterBytes = await readFile(b2File, "utf8");
 check("🔵#2 数组 policy: `{\"schema\":1,\"policy\":[]}` 判为损坏档 ⇒ 落点行报**第 5 个原因**（修复前：`typeof [] === \"object\"` ⇒ 被当合法空档，落点翻成「存储：文件」）",
 	b2RosterLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：文件损坏（不覆盖；请人工处理）`
@@ -9582,22 +9584,22 @@ check("🔵#2 ★ 负相（控制项：不冒充红相）: 夹具真的把那份
 // 出过事（这里是损坏）。旧形状是 `no-register` 单方面胜出，用户看不到「你的文件坏了、
 // 需要人工处理」这条**唯一的行动信号**。
 const twoEnv = setup({ sessions: [], useSettings: true, settingsRegisterThrows: true, selfCwd: TEAM_WS, policySeed: b2SeedBytes });
-const twoRosterLines = (await twoEnv.tool("team_link_roster").execute({ action: "get" }, execFor(twoEnv.senderAgent))).split("\n");
+const twoRosterLines = (await twoEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(twoEnv.senderAgent))).split("\n");
 const twoStatusLines = (await statusCall(twoEnv, {})).split("\n");
 check("🔵#3 两因并存: 服务在场却拒注册 **且** 文件损坏 ⇒ 落点行**并陈**两条原因，roster 与 status 逐字同形（修复前：`no-register` 独占一行，把「文件损坏、请人工处理」整条吞掉）",
 	twoRosterLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：no-register；另：文件损坏（不覆盖；请人工处理）`
 		&& twoStatusLines[0] === twoRosterLines[0]);
 const oneEnv = setup({ sessions: [], useSettings: true, settingsRegisterThrows: true, selfCwd: TEAM_WS });
-const oneNoRegisterLines = (await oneEnv.tool("team_link_roster").execute({ action: "get" }, execFor(oneEnv.senderAgent))).split("\n");
-const onePathLines = (await u7NoPathEnv.tool("team_link_roster").execute({ action: "get" }, execFor(u7NoPathEnv.senderAgent))).split("\n");
-const oneUnwritableLines = (await u12Env.tool("team_link_roster").execute({ action: "get" }, execFor(u12Env.senderAgent))).split("\n");
-const oneCorruptLines = (await u11Env.tool("team_link_roster").execute({ action: "get" }, execFor(u11Env.senderAgent))).split("\n");
+const oneNoRegisterLines = (await oneEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(oneEnv.senderAgent))).split("\n");
+const onePathLines = (await u7NoPathEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(u7NoPathEnv.senderAgent))).split("\n");
+const oneUnwritableLines = (await u12Env.tool("team_agency_roster").execute({ action: "get" }, execFor(u12Env.senderAgent))).split("\n");
+const oneCorruptLines = (await u11Env.tool("team_agency_roster").execute({ action: "get" }, execFor(u11Env.senderAgent))).split("\n");
 // ★ 批 2a（设计档 docs/2026-12-13-panel-activities-design.md §5.2 · 用户裁决 D2）：**这一条**按设计档
 // 明确要求改准 —— 服务在场却注册不出本命名空间、落点路径已解析成功、文件侧没出过事（= 本机首启
 // 实测形态，报文**不带**「；另：」后缀）时，落点行从「⚠ 仅进程内存（重启即失）—— 原因：no-register」
 // 改成「尚无数据（首次写入会落盘到 <绝对路径>）」；`kind` 仍是 memory。其余三态逐字不变。
 check("🔵#3 ★ 负相（控制项：不冒充红相）: 并陈**只**发生在两因并存时 —— 单因形态各一行、无「另：」；其中 no-register 那一态经批 2a §5.2 改成「尚无数据 ＋ 目标绝对路径」（文件态 / 不可写 / 损坏三条逐字不变）",
-	oneNoRegisterLines[0] === `存储：尚无数据（首次写入会落盘到 ${path.join(oneEnv.policyHome, "team-link", "policy.json")}）`
+	oneNoRegisterLines[0] === `存储：尚无数据（首次写入会落盘到 ${path.join(oneEnv.policyHome, "team-agency", "policy.json")}）`
 		&& onePathLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：路径解析失败`
 		&& oneUnwritableLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：文件不可写`
 		&& oneCorruptLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：文件损坏（不覆盖；请人工处理）`);
@@ -9615,7 +9617,7 @@ check("🔵#3 ★ 负相（控制项：不冒充红相）: 并陈**只**发生�
 // `memory window: fold failed` 与「窗口数据仍在文件里」一起作控制，钉住夹具真落在那一支。
 const g1SeedFoldedAt = "2026-09-01T00:00:00.000Z";
 const g1Env = setup({ sessions: [], lateSettings: true, settingsUpdateThrows: true, selfCwd: TEAM_WS, policySeed: policyDoc({ teams: [teamRow({ name: "file-team" })] }, g1SeedFoldedAt) });
-const g1File = path.join(g1Env.policyHome, "team-link", "policy.json");
+const g1File = path.join(g1Env.policyHome, "team-agency", "policy.json");
 const g1SeedBytes = await readFile(g1File, "utf8");
 await g1Env.provideSettingsFiber();
 const g1ChainCount = await waitForChain(g1Env, 1);
@@ -9642,17 +9644,17 @@ const g2Env = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS });
 const g2Provider1 = await g2Env.provideSettingsFiber();
 await g2Provider1.dispose();
 await tick();
-const g2DetachedWrite = await g2Env.tool("team_link_roster").execute({ action: "upsert-team", team: "detach-window-team" }, execFor(g2Env.senderAgent));
+const g2DetachedWrite = await g2Env.tool("team_agency_roster").execute({ action: "upsert-team", team: "detach-window-team" }, execFor(g2Env.senderAgent));
 const g2Provider2 = makeSettings();
 await g2Env.provideSettingsFiber(g2Provider2);
 const g2ChainCount = await waitForChain(g2Env, 2);
 // 措辞四支的前缀两种都认：晚挂/拒注册支是 "policy store attached …"，detach 支是
 // "policy store re-attached …"（第 3 轮 🟡#2 的新前缀）。
 const g2FoldWarns = g2Env.log.lines.warn.filter((line) => line.includes("policy store attached") || line.includes("policy store re-attached"));
-const g2Archives = readdirSync(path.join(g2Env.policyHome, "team-link")).filter((name) => /^policy\.superseded-.+\.json$/u.test(name));
+const g2Archives = readdirSync(path.join(g2Env.policyHome, "team-agency")).filter((name) => /^policy\.superseded-.+\.json$/u.test(name));
 check("🟡#2 detach 窗口判据: 折叠留痕如实说「provider 被 detach 后又回来」—— 不说快路径措辞、也不说成 startup window（修复前：判据不随 detach 复位，走的还是 activation 写下的那一句）；且不给本进程自己写的镜像多归档一份（detach 也是未挂载窗口，判据与 🔵#4 同源）",
 	g2DetachedWrite.includes("已创建团队 detach-window-team") && g2ChainCount === 2
-		&& (g2Provider2.namespaces.get("team-link")?.data.teams ?? []).map((team) => team.name).join(",") === "detach-window-team"
+		&& (g2Provider2.namespaces.get("team-agency")?.data.teams ?? []).map((team) => team.name).join(",") === "detach-window-team"
 		&& g2FoldWarns.length === 1
 		&& g2FoldWarns[0].includes("re-attached after its settings owner was detached")
 		&& g2FoldWarns[0].includes("provider 被 detach 后又回来")
@@ -9666,7 +9668,7 @@ check("🟡#2 detach 窗口判据: 折叠留痕如实说「provider 被 detach �
 // and the three team fixtures. (有界修复轮 A 项之后，这些目录全在本进程独有的
 // `TEST_ROOT`（os.tmpdir() 之下）里，工作树一个字节都不落。)
 // ===========================================================================
-// C 批（客户端面 · C1）· §3.0 跨半边取数通道：只读路由 GET /team-link/panel
+// C 批（客户端面 · C1）· §3.0 跨半边取数通道：只读路由 GET /team-agency/panel
 // 设计档 docs/client-panel-batch-design-2026-09-27.md §3.0/§3.1/§3.2/§3.4；
 // 判据 W1–W3 · W5–W7 · W9（W4 = C2 阶段；W8 = 两套件逐条绿）。
 // 断言名以判据号开头：实现之前这一段整批 FAIL，就是本节的红相读数。
@@ -9721,7 +9723,7 @@ function pnSetup(extra = {}) {
 }
 const pnEnv = pnSetup();
 const pnChain = await waitForChain(pnEnv, 1);
-const pnFile = path.join(pnEnv.policyHome, "team-link", "policy.json");
+const pnFile = path.join(pnEnv.policyHome, "team-agency", "policy.json");
 const pnTasksPath = path.join(PN_WS, "team", PN_TEAM, "tasks.md");
 await mkdir(path.dirname(pnTasksPath), { recursive: true });
 await writeFile(pnTasksPath, [
@@ -9734,21 +9736,21 @@ await writeFile(pnTasksPath, [
 	"7 | 2026-09-26T21:31:00.000Z | session-wb | claim | t-8 | 接了",
 ].join("\n") + "\n", "utf8");
 
-const pnRouteOf = (env) => env.routes.find((route) => route.path === "/team-link/panel");
+const pnRouteOf = (env) => env.routes.find((route) => route.path === "/team-agency/panel");
 /** 驱动路由 handler 本身（与导出的既有夹具同一条缝）：绝不重新实现一份路由。 */
 async function pnCallOn(env, query = "", options = {}) {
 	const route = pnRouteOf(env);
 	if (route === undefined) return { missing: true, status: 0, headers: {}, json: null, body: "" };
 	// 0.6.2：面板路由与导出路由同一条准入契约。默认按「浏览器带着有效 cookie」的
 	// 已准入形态调用（`peer: ADMITTED_PEER`）；要测拒绝面就显式传 `peer: undefined`。
-	const res = await callRoute(route, { method: options.method ?? "GET", url: "/team-link/panel" + query, headers: options.headers ?? {}, peer: "peer" in options ? options.peer : ADMITTED_PEER });
+	const res = await callRoute(route, { method: options.method ?? "GET", url: "/team-agency/panel" + query, headers: options.headers ?? {}, peer: "peer" in options ? options.peer : ADMITTED_PEER });
 	let json = null;
 	try { json = JSON.parse(res.body); } catch { json = null; }
 	return { missing: false, status: res.statusCode, headers: res.headers ?? {}, json, body: res.body };
 }
 const pnCall = await pnCallOn(pnEnv, "?session=session-self");
 /** `setup` 只建 store，不建 `ns` 句柄（那是 `teamEnv` 的便利层）；这里按同一读法取。 */
-const pnNs = (env) => env.settings.namespaces.get("team-link");
+const pnNs = (env) => env.settings.namespaces.get("team-agency");
 const pnSeg = (payload, key) => (payload === null || payload === undefined ? undefined : payload[key]);
 const pnRowsOf = (call) => (pnSeg(call === null || call === undefined ? null : call.json, "sessions")?.rows ?? []);
 
@@ -9757,23 +9759,23 @@ check("W1 前置: 夹具真的折叠过（文件后端的团队已并入设置�
 // --- W1：同一道栅栏（挂载期成对门 + 请求期逐例同判 + 非 GET 405 + 拒时零读）------
 const pnFenceEnv = pnSetup({ sessions: [{ header: { id: "session-fence", createdAt: 1, cwd: PN_WS }, live: true, persisted: true }], eventsBySession: { "session-fence": pnRecentEvents("session-fence") }, connectionStub: makeFencedConnection() });
 const pnFencePanelRoute = pnRouteOf(pnFenceEnv);
-const pnFenceExportRoute = pnFenceEnv.routes.find((route) => route.path === "/team-link/export");
+const pnFenceExportRoute = pnFenceEnv.routes.find((route) => route.path === "/team-agency/export");
 /** Y7 安全调用：路由缺席（实现之前）时给一个「什么都没发生」的读数，而不是把整轮掀翻。 */
 const pnCallRouteSafe = async (route, options) => (route === undefined || route === null ? { statusCode: 0, body: "", headers: {} } : await callRoute(route, options));
 const pnFenceMark = pnFenceEnv.query.surfaceReads.length;
-const pnNoPeerPanel = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080" }, peer: undefined });
-const pnNoPeerExport = await pnCallRouteSafe(pnFenceExportRoute, { method: "GET", url: "/team-link/export?session=session-fence&format=md", headers: { host: "127.0.0.1:3080" }, peer: undefined });
+const pnNoPeerPanel = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-agency/panel?session=session-self", headers: { host: "127.0.0.1:3080" }, peer: undefined });
+const pnNoPeerExport = await pnCallRouteSafe(pnFenceExportRoute, { method: "GET", url: "/team-agency/export?session=session-fence&format=md", headers: { host: "127.0.0.1:3080" }, peer: undefined });
 check("W1: 面板路由与导出路由在**同一道准入**下逐例同判 —— 没有 peer 时两条都自己问 `connection.admit`，无 cookie ⇒ 同样回 401 `unauthorized`",
 	pnNoPeerPanel.statusCode === 401 && pnNoPeerExport.statusCode === 401 && pnNoPeerPanel.body === "unauthorized");
 // 服务缺席那一档：问不到结论 ⇒ 503（两种宿主形状下都不许「放行」）。
 const pnNoConnEnv = pnSetup({ omitConnection: true });
-const pnNoConnPanel = await pnCallRouteSafe(pnRouteOf(pnNoConnEnv), { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" }, peer: undefined });
+const pnNoConnPanel = await pnCallRouteSafe(pnRouteOf(pnNoConnEnv), { method: "GET", url: "/team-agency/panel?session=session-self", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" }, peer: undefined });
 check("W1: connection 缺席 ⇒ 面板 503 `unavailable`（本次请求从未被裁决，不能冒充任何信任结论）",
 	pnNoConnPanel.statusCode === 503 && pnNoConnPanel.body === "unavailable");
 check("W1: 未被准入的面板请求**零数据外泄**（连一次 surface 读都没发生；导出路由那条缝的既有判据是 readSession 为零）—— 且那两条 401 真的来自这两条路由（路由缺席时读数是 0，不算通过）",
 	pnFenceEnv.query.surfaceReads.length === pnFenceMark && pnNoPeerPanel.statusCode !== 0 && pnNoPeerExport.statusCode !== 0);
 // ★ 适配回归锁：0.2.2-rc.5 不传 peer，认 cookie 的是 connection.admit —— 面板必须 200。
-const pnFenceAllowed = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080", origin: "http://127.0.0.1:3080", cookie: "dsh_session=ok" }, peer: undefined });
+const pnFenceAllowed = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-agency/panel?session=session-self", headers: { host: "127.0.0.1:3080", origin: "http://127.0.0.1:3080", cookie: "dsh_session=ok" }, peer: undefined });
 check("W1 对照（★ 适配回归锁）: 同一条路由、**没有 peer 第三参数**、`connection.admit` 认这个 cookie ⇒ 照常服务（200 + placementLine）—— 上面那两条 401 因此不是「什么都拒」的空断言；0.6.2 在这里恒 503，就是真机的「面板数据不可用」",
 	pnFenceAllowed.statusCode === 200 && pnFenceAllowed.body.includes("placementLine"));
 const pnPostPanel = await pnCallOn(pnEnv, "?session=session-self", { method: "POST", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } });
@@ -9785,8 +9787,8 @@ check("W1（★ 适配回归锁）: 面板路由也不把 connection 当挂载�
 
 // --- W2：落点行与宿主**同源**（同一函数，不是各写一份字符串） -------------------
 const pnPlacement = pnCall.json === null || pnCall.json === undefined ? "" : String(pnCall.json.placementLine ?? "");
-const pnRosterFirst = String(await pnEnv.tool("team_link_roster").execute({ action: "get", team: PN_TEAM }, execFor(pnEnv.senderAgent))).split("\n")[0];
-const pnStatusFirst = String(await pnEnv.tool("team_link_status").execute({ team: PN_TEAM }, execFor(pnEnv.senderAgent))).split("\n")[0];
+const pnRosterFirst = String(await pnEnv.tool("team_agency_roster").execute({ action: "get", team: PN_TEAM }, execFor(pnEnv.senderAgent))).split("\n")[0];
+const pnStatusFirst = String(await pnEnv.tool("team_agency_status").execute({ team: PN_TEAM }, execFor(pnEnv.senderAgent))).split("\n")[0];
 check("W2: 面板顶部那一行与 roster / status 两个读面的首行**逐字同一串**（三面共用 policy.placementLine()）",
 	pnPlacement !== "" && pnPlacement === pnRosterFirst && pnPlacement === pnStatusFirst && pnPlacement.includes("存储："));
 check("W2: ... 而客户端半边**一个字节都不自造**这个三态（lib/client.js 里没有「存储：」字面量，也没有第二条格式化逻辑）",
@@ -9822,15 +9824,15 @@ check("W9 ★ 病灶锁（结构锁）: 面板读路径的实现里没有惰性�
 	typeof __testing.buildPanelPayload === "function" && !String(__testing.buildPanelPayload).includes("sweep") && !String(__testing.buildPanelPayload).includes("expire"));
 const pnSweepEnv = pnSetup();
 await waitForChain(pnSweepEnv, 1);
-const pnSweepFile = path.join(pnSweepEnv.policyHome, "team-link", "policy.json");
+const pnSweepFile = path.join(pnSweepEnv.policyHome, "team-agency", "policy.json");
 const pnSweepBefore = await readFile(pnSweepFile, "utf8");
-await pnSweepEnv.tool("team_link_team_read").execute({ team: PN_TEAM }, execFor(pnSweepEnv.senderAgent));
+await pnSweepEnv.tool("team_agency_team_read").execute({ team: PN_TEAM }, execFor(pnSweepEnv.senderAgent));
 const pnSweepAfter = await readFile(pnSweepFile, "utf8");
 check("W9 ★ 负相（控制项：本夹具真的能检出「读路径写了一次」）: 同一款夹具走**会写**的那条读路（team_read 的惰性清扫）时，过期令牌被清掉、落点文件随之改变 —— 上面那条「不变」因此不是因为夹具里没东西可清",
 	pnSweepAfter !== pnSweepBefore || (pnNs(pnSweepEnv).data.teams[0].roles[0].pending ?? null) === null);
 
 // --- W6：台账尾与派生读数与 team_read **同源同形** ----------------------------
-const pnReadOut = String(await pnEnv.tool("team_link_team_read").execute({ team: PN_TEAM }, execFor(pnEnv.senderAgent)));
+const pnReadOut = String(await pnEnv.tool("team_agency_team_read").execute({ team: PN_TEAM }, execFor(pnEnv.senderAgent)));
 const pnTailSeg = pnSeg(pnCall.json, "tasksTail");
 const pnRawTailRows = (pnTailSeg?.lines ?? []).filter((line) => line.includes("| plan |") || line.includes("| claim |") || line.includes("| done |"));
 check("W6: 台账尾的原始行与 team_read 的原始行逐字同源（同一读法 blackboardLines + 同一批行）",
@@ -9887,11 +9889,18 @@ const pnVerdictRows = pnRows.filter((row) => pnRowHas(row, "verdict="));
 const pnUnreadRows = pnRows.filter((row) => pnRowHas(row, "未读"));
 // 预算不变量（§3.0 ④）：**一次渲染 = 一次路由调用**。★ 批 2a（裁决 B，设计档 §6.2）起，面板这一次渲染
 // 除了会话池那 12 行，还要读**调用方自己**的会话面那一次（收件段）⇒ 恰 13 次；工具面仍守 ≤12。
-const pnBudgetMark = pnEnv.query.surfaceReads.length;
-await pnCallOn(pnEnv, "?session=session-self");
-const pnBudgetReads = pnEnv.query.surfaceReads.length - pnBudgetMark;
-check("W7: 读窗内的行有真 verdict、窗口外的行**显示为未读**（两集合都不空、不相交，合起来正是全部会话面行）；且这一次渲染的**面读预算恰 13 次（会话池 12 ＋ 调用方自己 1）**（16 个会话面行 ⇒ 会话池仍守 ≤12；面板另读调用方自己 1 次 ⇒ 本次 13）",
-	pnVerdictRows.length === 12 && pnUnreadRows.length === PN_ALL.length - 12 && pnVerdictRows.every((row) => !pnRowHas(row, "未读")) && pnUnreadRows.every((row) => !pnRowHas(row, "verdict=")) && pnBudgetReads === 13);
+// agency fork: panel surfaces are cached (cold 5min / live 20s), so the cold
+// read budget is measured on a fresh plugin context. A second render on the
+// same context must hit the cache (0 new surface reads).
+const pnBudgetEnv = pnSetup({ eventsBySession: Object.fromEntries([...PN_ALL, "session-self"].map((id) => [id, pnRecentEvents(id)])) });
+await pnCallOn(pnBudgetEnv, "?session=session-self");
+const pnBudgetReads = pnBudgetEnv.query.surfaceReads.length;
+const pnWarmMark = pnBudgetEnv.query.surfaceReads.length;
+await pnCallOn(pnBudgetEnv, "?session=session-self");
+const pnWarmIds = pnBudgetEnv.query.surfaceReads.slice(pnWarmMark);
+const pnWarmReads = pnWarmIds.length;
+check("W7: 读窗内的行有真 verdict、窗口外的行**显示为未读**（两集合都不空、不相交，合起来正是全部会话面行）；冷缓存一次渲染面读恰 13 次（会话池 12 ＋ 调用方自己 1），同 ctx 第二次渲染缓存命中 0 次新读（agency fork 面板缓存）" + show({ pnBudgetReads, pnWarmReads, pnWarmIds, verdicts: pnVerdictRows.length, unread: pnUnreadRows.length, all: PN_ALL.length }),
+	pnVerdictRows.length === 12 && pnUnreadRows.length === PN_ALL.length - 12 && pnVerdictRows.every((row) => !pnRowHas(row, "未读")) && pnUnreadRows.every((row) => !pnRowHas(row, "verdict=")) && pnBudgetReads === 13 && pnWarmReads === 0);
 check("W7: 未读行那句「未读」点名的是**本面板**的窗口（不借列表工具的措辞，也不给一个没读过的 verdict）",
 	pnUnreadRows.length > 0 && pnUnreadRows.every((row) => row.lines.some((line) => line.includes("未读") && line.includes("本面板"))));
 const pnTail = pnSeg(pnCall.json, "sessions")?.tail;
@@ -9979,7 +9988,7 @@ await writeFile(pnTasks2Path, [
 const pnTwoCall = await pnCallOn(pnTwoEnv, "?session=session-self");
 const pnTwoDerived = pnSeg(pnTwoCall.json, "tasksTail")?.derived ?? [];
 const pnAttrHead = (teamName) => "- " + teamName + "/tasks.md：";
-const pnTwoReadOut = String(await pnTwoEnv.tool("team_link_team_read").execute({ team: PN_TEAM2 }, execFor(pnTwoEnv.senderAgent)));
+const pnTwoReadOut = String(await pnTwoEnv.tool("team_agency_team_read").execute({ team: PN_TEAM2 }, execFor(pnTwoEnv.senderAgent)));
 check("🔵#4 派生行带团队归属: 多团队（两支）时每支队伍的派生块都以自己的「- <team>/tasks.md：」头开场（与同一段台账尾的三处头同形）—— 旧实现把两支队伍的派生行顺序拼进同一个数组、一个团队名都不带，面板上分不出谁是谁",
 	pnTwoDerived.filter((line) => line.startsWith(pnAttrHead(PN_TEAM))).length === 1
 		&& pnTwoDerived.filter((line) => line.startsWith(pnAttrHead(PN_TEAM2))).length === 1
@@ -10015,11 +10024,11 @@ check("🔵#4 归属头只是**面板加的那一层**: 第二队那一块的行
 const c3SeedFoldedAt = "2026-09-01T00:00:00.000Z";
 const c3SeedDoc = policyDoc({ teams: [teamRow({ name: "c3-team" })] }, c3SeedFoldedAt);
 const c3Env = setup({ sessions: [], useSettings: true, settingsUpdateThrows: true, selfCwd: TEAM_WS, policySeed: c3SeedDoc });
-const c3File = path.join(c3Env.policyHome, "team-link", "policy.json");
+const c3File = path.join(c3Env.policyHome, "team-agency", "policy.json");
 const c3SeedBytes = await readFile(c3File, "utf8");
 const c3Chain = await waitForChain(c3Env, 1);
 const c3Lines = [...c3Env.log.lines.info, ...c3Env.log.lines.warn];
-const c3Archives = readdirSync(path.join(c3Env.policyHome, "team-link")).filter((name) => name.indexOf("policy.superseded-") === 0);
+const c3Archives = readdirSync(path.join(c3Env.policyHome, "team-agency")).filter((name) => name.indexOf("policy.superseded-") === 0);
 let c3Doc = null;
 try { c3Doc = JSON.parse(await readFile(c3File, "utf8")); } catch { c3Doc = null; }
 check("C3-b 快路径 + fold failed（新夹具）: 折叠失败 ⇒ ① 文件里那份**逐字节不变**（窗口数据仍在落点里）② foldedAt 不重盖 ③ 留痕说得出是 fold failed（夹具真落在那一支）④ **归档数目与留痕一致，且两者都必须是 0** —— 没有折叠落定就没有归档、也没有那句留痕（旧实现会在折叠**之前**先归档一份并留下「折叠存档」那行）",
@@ -10030,7 +10039,7 @@ check("C3-a 快路径归档留痕**条件化**: 没有折叠落定时**没有任
 const c3OkEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, policySeed: c3SeedDoc });
 await waitForChain(c3OkEnv, 1);
 const c3OkLines = [...c3OkEnv.log.lines.info, ...c3OkEnv.log.lines.warn];
-const c3OkArchives = readdirSync(path.join(c3OkEnv.policyHome, "team-link")).filter((name) => name.indexOf("policy.superseded-") === 0);
+const c3OkArchives = readdirSync(path.join(c3OkEnv.policyHome, "team-agency")).filter((name) => name.indexOf("policy.superseded-") === 0);
 check("C3-a/b ★ 负相（控制项：不冒充）: 同一份种子、同一款夹具，`update` 不抛错时**照旧**归档并留下「折叠存档」那行（本轮只把它挪到 update 成功之后）—— 上面那条「零归档」拒的是「没折叠」，不是「这一段本来就不归档」",
 	c3OkArchives.length === 1 && c3OkLines.some((line) => line.includes("折叠存档")) && c3OkLines.some((line) => line.includes("随后文件会被改写成合并结果")));
 
@@ -10096,7 +10105,7 @@ const pausedGoal = { phase: "paused", activation: "disarmed", roundsStarted: 3, 
 // --- FR-3a / U11: /team_session 建队成功处自动注册一条覆盖全队的看门狗 --------------
 const wbEnv = teamSessionEnv({ askScript: ["创建", "创建"] });
 const wbOut = await wbEnv.run("n=2 team=wb-team roles=worker-a,worker-b task=做接口");
-const wbNs = wbEnv.settings.namespaces.get("team-link").data;
+const wbNs = wbEnv.settings.namespaces.get("team-agency").data;
 const wbAutoRows = () => (wbNs.watchdogs ?? []).filter((entry) => entry.origin === "auto");
 const wbWorkerIds = wbEnv.creates.map((entry) => entry.sessionId);
 check("U11 auto 注册: 建队成功处自动挂**一条**覆盖全队的看门狗 —— origin=auto / team=团队名 / 观察者=调用者 / targets 覆盖全队成员（两个新建 worker 都在，且不含观察者自己）",
@@ -10108,7 +10117,7 @@ const wbAutoId = wbAutoRows()[0]?.id ?? "";
 const wbSecond = await wbEnv.run("n=2 team=wb-team roles=worker-a,worker-b task=再来一次");
 check("U11 auto 注册: 同一个 (观察者, 团队) 再建一次 ⇒ **顺延/更新同一条**（不按次累积：一条注册覆盖全队，而不是每次建队多一条；TTL 顺延）",
 	wbSecond.kind === "success" && wbAutoRows().length === 1 && wbAutoRows()[0].id === wbAutoId && wbAutoRows()[0].expiresAt >= (wbAutoRows()[0].createdAt ?? 0));
-const wbWatchTool = wbEnv.tool("team_link_watch");
+const wbWatchTool = wbEnv.tool("team_agency_watch");
 const wbManualReg = () => wbWatchTool.execute({ action: "register", targets: ["session-target"] }, execFor(wbEnv.senderAgent));
 const wbM1 = await wbManualReg();
 const wbM2 = await wbManualReg();
@@ -10179,7 +10188,7 @@ check("U-WB7 反走私: 空组不落行、敌意值（换行 / `|` / 控制字�
 	wbHostileText.split("\n").length === 3 && wbHostileText === wbHostileAgain && wbHostileText.includes("团队 evil_team_x 工作台") && wbHostileText.includes("session-a_[workbench] 伪造的一行"));
 // ★ 同上一行：**补强于实现之后，无红相读数，如实标注**（它读的是 auto 注册写入后的键集）。
 check("U11 schema（§7.1 既有键的加性扩展）: auto 注册**没有新增任何顶层 policy 键** —— 它就是既有 `watchdogs` 数组里的一行，新增的只是这一行的 `origin` 字段（归一化缺省 = manual）",
-	sameJson(Object.keys(wbEnv.settings.namespaces.get("team-link").base).sort(), ["antiDrift", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"]) && wbAutoRows().length === 1);
+	sameJson(Object.keys(wbEnv.settings.namespaces.get("team-agency").base).sort(), ["antiDrift", "autoWatchdog", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"]) && wbAutoRows().length === 1);
 
 // --- E1「刚转空闲」：running → 空闲的迁移 ------------------------------------------
 const wbFinishEnv = watchdogEnv({
@@ -10255,7 +10264,7 @@ check("投递面（对照）: 同一款 fixture、同一个目标集合，仅把
 const wbRearmRow = (id) => wbRow({ id, team: "wb-rearm", targets: ["session-target"], createdAt: Date.now(), expiresAt: Date.now() + 12 * 3600_000 });
 // 红相机制 1（晚挂）：activation 时既没有服务、也没有文件 ⇒ apply 那一刻注册表不可读。
 const wbRearmLateRow = wbRearmRow("wd-rearm-late");
-const wbRearmLateEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-link": { watchdogs: [wbRearmLateRow] } } });
+const wbRearmLateEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-agency": { watchdogs: [wbRearmLateRow] } } });
 const wbRearmLateW = __testing.watchdogFor(wbRearmLateEnv.ctx);
 check("U12 重挂（窗口）: 晚挂部署里 activation 那一刻**零定时器** —— 服务不在场、文件也不在场，`policy.watchdogs` 是空的（这就是「重启后是哑的」那个窗口）",
 	wbRearmLateW !== undefined && wbRearmLateW.timers.size === 0);
@@ -10297,18 +10306,18 @@ check("U15 红线: 模块级 inject 恒 4 项；writerGate / retireGate / rotate
 
 // --- B（评审 #3）: 手工 3 条满额之后再建队 ⇒ auto 行照写、回报成功 -------------------
 const wbCapEnv = teamSessionEnv({ askScript: ["创建"] });
-const wbCapWatch = wbCapEnv.tool("team_link_watch");
+const wbCapWatch = wbCapEnv.tool("team_agency_watch");
 const wbCapRegs = [];
 for (let index = 0; index < 3; index += 1) wbCapRegs.push(await wbCapWatch.execute({ action: "register", targets: ["session-target"] }, execFor(wbCapEnv.senderAgent)));
 const wbCapOut = await wbCapEnv.run("n=1 team=wb-cap roles=worker-a task=满额之后再建队");
-const wbCapAuto = (wbCapEnv.settings.namespaces.get("team-link").data.watchdogs ?? []).filter((entry) => entry.origin === "auto");
+const wbCapAuto = (wbCapEnv.settings.namespaces.get("team-agency").data.watchdogs ?? []).filter((entry) => entry.origin === "auto");
 check("B 额度边界（评审 #3）: 手工 3 条已满额时建队 —— auto 注册**照写**（额度只数手工那几条），回报仍是成功且点名它（锁住「将来给 auto 路径加额度检查」这条回归：那种改动会让这条断言红）",
 	wbCapRegs.every((out) => out.includes("已注册看门狗")) && wbCapOut.kind === "success" && wbCapAuto.length === 1
 		&& wbCapOut.text.includes("工作台（FR-3a）：已自动注册看门狗") && wbCapOut.text.includes(wbCapAuto[0].id));
 
 // --- C（评审 #4）: 顺延断言收紧为**严格变大** -------------------------------------
 const wbTtlEnv = teamSessionEnv({ askScript: ["创建", "创建"] });
-const wbTtlRow = () => (wbTtlEnv.settings.namespaces.get("team-link").data.watchdogs ?? []).filter((entry) => entry.origin === "auto")[0];
+const wbTtlRow = () => (wbTtlEnv.settings.namespaces.get("team-agency").data.watchdogs ?? []).filter((entry) => entry.origin === "auto")[0];
 // 第二次必须**真的再建一个会话**才会走到 arming（全部已登记的那条「无需创建」早退支不重挂 ——
 // 见交付报告 §三.6 的边界登记），所以第一次 worker-a、第二次 worker-b。
 await wbTtlEnv.run("n=1 team=wb-ttl roles=worker-a task=第一次");
@@ -10421,7 +10430,7 @@ wbIsoWatchdog.schedule = wbIsoSchedule;
 // 于是它把「已落盘、只是本进程没挂定时器」误报成「写入失败」。现在两段文案分开钉：
 // ① 行**真的写进 settings 了**（读命名空间，不看报文）；② 报文如实说「已写入但定时器未挂上」；
 // ③ 一行 warn 点名；④ 命令本身照旧成功（失败隔离不变）。
-const wbIsoAuto = () => (wbIsoEnv.settings.namespaces.get("team-link").data.watchdogs ?? []).filter((entry) => entry.origin === "auto");
+const wbIsoAuto = () => (wbIsoEnv.settings.namespaces.get("team-agency").data.watchdogs ?? []).filter((entry) => entry.origin === "auto");
 check("G① 写入段与挂表段分开报（t-14 B）: schedule 抛错时那条 auto 注册**已经落盘**（命名空间里读得到），报文如实说「已写入 <id>：首挂失败（…），已由 rearm 补上」——不再谎称「写入失败」；命令照旧成功、会话已建、roster 已写",
 	wbIsoOut.kind === "success" && wbIsoOut.text.includes("工作台（FR-3a）：已写入 ") && wbIsoOut.text.includes("首挂失败") && wbIsoOut.text.includes("已由 rearm 补上")
 		&& wbIsoAuto().length === 1 && wbIsoOut.text.includes(wbIsoAuto()[0].id) && wbIsoEnv.creates.length === 1
@@ -10444,25 +10453,25 @@ check("G① 分支②（schedule 失败，rearm 也没能补上）: 文案「已
 
 // --- G②（验证者 🟡3）: 另两条 attach 窗口（refused / detached）也重挂 --------------
 const wbRearmRefusedRow = wbRearmRow("wd-rearm-refused");
-const wbRearmRefusedEnv = setup({ sessions: [], selfCwd: TEAM_WS, useSettings: true, settingsRegisterThrows: true, settingsSeed: { "team-link": { watchdogs: [wbRearmRefusedRow] } } });
+const wbRearmRefusedEnv = setup({ sessions: [], selfCwd: TEAM_WS, useSettings: true, settingsRegisterThrows: true, settingsSeed: { "team-agency": { watchdogs: [wbRearmRefusedRow] } } });
 const wbRearmRefusedW = __testing.watchdogFor(wbRearmRefusedEnv.ctx);
 check("U12 重挂（refused 窗口 · 前置）: 服务在场但拒注册 ⇒ 那一刻零定时器（scope 没挂上，注册表读不到）", wbRearmRefusedW.timers.size === 0);
 wbRearmRefusedEnv.settings.stopRefusing();
-await wbRearmRefusedEnv.tool("team_link_roster").execute({ action: "get" }, execFor(wbRearmRefusedEnv.senderAgent));
+await wbRearmRefusedEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(wbRearmRefusedEnv.senderAgent));
 await waitForChain(wbRearmRefusedEnv, 1);
 check("U12 重挂（refused 窗口）: 惰性重试真的把服务挂上之后，持久化注册拿到定时器", wbRearmRefusedW.timers.has(wbRearmRefusedRow.id));
 const wbRearmDetachedRowA = wbRearmRow("wd-rearm-detach-a");
 const wbRearmDetachedEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS });
 const wbRearmDetachedW = __testing.watchdogFor(wbRearmDetachedEnv.ctx);
-const wbRearmProviderA = await wbRearmDetachedEnv.provideSettingsFiber(makeSettings({ "team-link": { watchdogs: [wbRearmDetachedRowA] } }));
+const wbRearmProviderA = await wbRearmDetachedEnv.provideSettingsFiber(makeSettings({ "team-agency": { watchdogs: [wbRearmDetachedRowA] } }));
 await waitForChain(wbRearmDetachedEnv, 1);
 check("U12 重挂（detached 窗口 · 第一次挂上）: 晚挂的服务第一次挂上 ⇒ 它带来的注册拿到定时器", wbRearmDetachedW.timers.has(wbRearmDetachedRowA.id));
 await wbRearmProviderA.dispose();
 await tick();
 check("U12 重挂（detached 窗口 · 掉线期间）: provider 掉线不拆定时器（拆掉就等于把注册变成哑的；巡逻每次都重新读 policy.get()）", wbRearmDetachedW.timers.has(wbRearmDetachedRowA.id));
 const wbRearmDetachedRowB = wbRearmRow("wd-rearm-detach-b");
-await wbRearmDetachedEnv.provideSettingsFiber(makeSettings({ "team-link": { watchdogs: [wbRearmDetachedRowB] } }));
-await wbRearmDetachedEnv.tool("team_link_roster").execute({ action: "get" }, execFor(wbRearmDetachedEnv.senderAgent));
+await wbRearmDetachedEnv.provideSettingsFiber(makeSettings({ "team-agency": { watchdogs: [wbRearmDetachedRowB] } }));
+await wbRearmDetachedEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(wbRearmDetachedEnv.senderAgent));
 await waitForChain(wbRearmDetachedEnv, 2);
 check("U12 重挂（detached 窗口 · 再挂上）: 新 provider 带来的注册也被挂上 ⇒ 两条注册都有定时器（每一次 attach 都对着**当时**的视图重挂）",
 	wbRearmDetachedW.timers.has(wbRearmDetachedRowA.id) && wbRearmDetachedW.timers.has(wbRearmDetachedRowB.id));
@@ -10501,15 +10510,15 @@ const wb2Team = (name = "wb2-team", roles = undefined) => ({
 });
 /** 批 2 的夹具：名册直接种进命名空间（服务在 activation 就在场 ⇒ apply 那一刻就读得到 ⇒ 注册钩子②当场跑）。
  *  ★ D1（差异审计，2026-10-10）：`sections`（FR-9 的总开关）必须在这里**显式接住**并嵌进
- *  `settingsSeed["team-link"]` —— 照 `wb4Env`（见下方「批 3 夹具」）那行既有写法。
+ *  `settingsSeed["team-agency"]` —— 照 `wb4Env`（见下方「批 3 夹具」）那行既有写法。
  *  原先它没在形参里，`wb2Env({ sections: … })` 的键落进 `...rest` 转发给 `setup()`，而 **`setup` 没有
  *  `sections` 这个形参**（见它的签名）⇒ 键被**静默丢弃**、开关保持缺省 true ⇒
  *  U5 的 `env.systemPrompt.contexts.length === 0` **恒假**（那条断言因此恒红）。
  *  修错的形状就是本仓踩过两次的那一族（AGENTS.md §六风险行「夹具可能撒谎」）：参数传错形状、
  *  断言却一直按错误假设读数。红相＝把这个形参删掉 ⇒ U5 立刻回到恒红。 */
-const wb2Env = ({ teams = [wb2Team()], extraAgents = [{ id: "session-worker-a", status: "idle", cwd: TEAM_WS }], projections = undefined, sections = undefined, ...rest } = {}) => setup({
+const wb2Env = ({ teams = [wb2Team()], extraAgents = [{ id: "session-worker-a", status: "idle", cwd: TEAM_WS }], projections = undefined, sections = { role: true, resources: true }, ...rest } = {}) => setup({
 	sessions: [], useSettings: true, selfCwd: TEAM_WS, extraAgents,
-	settingsSeed: { "team-link": { teams, ...(sections === undefined ? {} : { sections }) } },
+	settingsSeed: { "team-agency": { teams, sections } },
 	...(projections === undefined ? {} : { projectionsReadings: projections }),
 	...rest,
 });
@@ -10526,9 +10535,9 @@ const wb2EnvBase = wb2Env({ projections: wb2Readings() });
 const wb2Sections = __testing.sectionsFor(wb2EnvBase.ctx);
 const wb2LiveRecords = wb2EnvBase.systemPrompt.live();
 const wb2SectionsRecords = wb2EnvBase.systemPrompt.sections;
-check("U2 注册: 名册里的两个活现任各拿到**恰一个**段 —— name=team-link:role、order 取 getSectionOrder(\"TEAM_POLICY\")（夹具答 900）、text 是**函数**",
+check("U2 注册: 名册里的两个活现任各拿到**恰一个**段 —— name=team-agency:role、order 取 getSectionOrder(\"TEAM_POLICY\")（夹具答 900）、text 是**函数**",
 	wb2Sections !== undefined && wb2Sections.registered.size === 2 && wb2LiveRecords.length === 2
-		&& wb2LiveRecords.every((record) => record.name === "team-link:role" && record.order === 900 && typeof record.text === "function"));
+		&& wb2LiveRecords.every((record) => record.name === "team-agency:role" && record.order === 900 && typeof record.text === "function"));
 /** 按注册表里的顺序取「那个会话的段」：注册表是 sessionId -> plan，段记录是同序 push 的。 */
 // 段的**归属**按注册顺序读：planSections 先过一遍协调者、再过 worker —— 所以 [0] 是协调者的段、[1] 是
 // worker 的段。注意不能用「文本里含 sessionId」去认领：worker 的义务行点名的是**角色**（worker-a）
@@ -10548,8 +10557,8 @@ check("U2 宪章只给现任协调者: 协调者那一段是宪章（含「职�
 		&& !wb2WorkerText().includes("职责边界"));
 // --- task-11（t-9 存疑 #2 的裁定）: worker 义务行走**角色寻址**，不含裸会话 id ----------
 // 红相（见交付报告）：把义务行改回嵌裸 id（或按 coordinatorId 渲染）⇒ 本条红。
-check("task-11 角色寻址: worker 版段里**不含任何裸会话 id 形状**（session-… / team-link-… 都不许出现），且含 team:<团队>/coordinator 角色寻址 —— 而协调者版**不受影响**（它点名的是它自己）",
-	wb2WorkerText() !== "" && !/session-[0-9a-zA-Z_-]+|team-link-[0-9a-zA-Z_-]+/u.test(wb2WorkerText())
+check("task-11 角色寻址: worker 版段里**不含任何裸会话 id 形状**（session-… / team-agency-… 都不许出现），且含 team:<团队>/coordinator 角色寻址 —— 而协调者版**不受影响**（它点名的是它自己）",
+	wb2WorkerText() !== "" && !/session-[0-9a-zA-Z_-]+|team-agency-[0-9a-zA-Z_-]+/u.test(wb2WorkerText())
 		&& wb2WorkerText().includes("team:wb2-team/coordinator")
 		&& wb2CoordText().includes("现任会话 session-self"));
 check("U2 注册: 缺席的现任**不注册**（名册里有 worker-b 但无活代理 ⇒ 它那一格没有段，且不产生多余 warn）",
@@ -10619,21 +10628,21 @@ check("批 C · U1 对照（★ 负相：夹具真的推得动，上一条不是
 
 // --- 批 C · U2：段文本零命中 --------------------------------------------------------
 const wb2SectionTexts = wb2EnvBase.systemPrompt.live().map((record) => record.text({}));
-check("批 C · U2 段文本零命中: 两个活段里都没有「[team-link 会话资源]」字面量，也没有 压力 / 累计 / 第 <数字> 轮 三个模式（★ 禁词模式写成 `第 <数字> 轮`、**不用**裸『轮』—— 宪章第 3 条含「不必轮询」，裸『轮』会假红）",
-	wb2SectionTexts.length === 2 && wb2SectionTexts.every((text) => text.length > 0 && !text.includes("[team-link 会话资源]")
+check("批 C · U2 段文本零命中: 两个活段里都没有「[team-agency 会话资源]」字面量，也没有 压力 / 累计 / 第 <数字> 轮 三个模式（★ 禁词模式写成 `第 <数字> 轮`、**不用**裸『轮』—— 宪章第 3 条含「不必轮询」，裸『轮』会假红）",
+	wb2SectionTexts.length === 2 && wb2SectionTexts.every((text) => text.length > 0 && !text.includes("[team-agency 会话资源]")
 		&& !/压力/u.test(text) && !/累计/u.test(text) && !/第 \d+ 轮/u.test(text))
-		&& wb2WorkerSectionText.includes("不要静默等待") && !wb2WorkerSectionText.includes("[team-link 会话资源]"));
+		&& wb2WorkerSectionText.includes("不要静默等待") && !wb2WorkerSectionText.includes("[team-agency 会话资源]"));
 check("批 C · U2 对照（★ 负相：模式写准了、不是恒真）: 同一时刻资源行**确实**命中那三个模式；而宪章里唯一的「轮」是「不必轮询」⇒ 裸『轮』会假红、`第 <数字> 轮` 不会",
 	/压力/u.test(wb2SelfLine) && /累计/u.test(wb2SelfLine) && /第 \d+ 轮/u.test(wb2SelfLine)
 		&& /轮/u.test(wb2CharterText) && !/第 \d+ 轮/u.test(wb2CharterText));
 
 // --- 批 C · U3：资源行走 context() 通道（name / order===130 / text 是函数） ---------
 const wb2LiveContexts = wb2EnvBase.systemPrompt.liveContexts();
-check("批 C · U3 注册参数逐字: 两个活现任各拿到**恰一条**动态运行时上下文 —— name=team-link:resources、order === 130（裸常量；宿主契约允许外部贡献方用任意有限 order，见设计档 §4.3）、text 是**函数**",
+check("批 C · U3 注册参数逐字: 两个活现任各拿到**恰一条**动态运行时上下文 —— name=team-agency:resources、order === 130（裸常量；宿主契约允许外部贡献方用任意有限 order，见设计档 §4.3）、text 是**函数**",
 	wb2LiveContexts.length === 2
-		&& wb2LiveContexts.every((record) => record.name === "team-link:resources" && record.order === 130 && typeof record.text === "function"));
+		&& wb2LiveContexts.every((record) => record.name === "team-agency:resources" && record.order === 130 && typeof record.text === "function"));
 check("批 C · U3 落点唯一（★ 负相：没有两处并存）: 段面**仍只有**那两个段（没有多出第三个），且段文本里零资源行 —— 资源行只有 context 这一处落点",
-	wb2EnvBase.systemPrompt.sections.length === 2 && wb2SectionTexts.every((text) => !text.includes("[team-link 会话资源]")));
+	wb2EnvBase.systemPrompt.sections.length === 2 && wb2SectionTexts.every((text) => !text.includes("[team-agency 会话资源]")));
 check("批 C · U3 桩镜像宿主面（AGENTS.md §四 / 会诊 #34 K3）: 桩**同时**提供 context() 与 getContextOrder()（即使实现不调后者）—— 闭集三键仍是 110/115/120、130 未被占用",
 	typeof wb2EnvBase.systemPrompt.service.context === "function" && typeof wb2EnvBase.systemPrompt.service.getContextOrder === "function"
 		&& wb2EnvBase.systemPrompt.service.getContextOrder("SANDBOX_POLICY") === 110
@@ -10643,7 +10652,7 @@ check("批 C · U3 桩镜像宿主面（AGENTS.md §四 / 会诊 #34 K3）: 桩*
 
 // --- 批 C · U4：四项展示值 ← 三个 key ＋ 只读三 key ＋ 单行 --------------------------
 check("批 C · U4 资源行四项 ← 三个 key: 窗口 / 压力（含百分比）/ 累计 / 轮次逐项与 stateOf 读数一致（夹具给的就是那三个 key 的读数）",
-	wb2SelfLine.startsWith("[team-link 会话资源]")
+	wb2SelfLine.startsWith("[team-agency 会话资源]")
 		&& wb2SelfLine.includes("窗口 1.00M") && wb2SelfLine.includes("压力 250.0K（25.0%）")
 		&& wb2SelfLine.includes("累计 ≈1.0K") && wb2SelfLine.includes("第 7 轮"));
 check("批 C · U4 渲染结果是**单行**（NFR-4 的判据落点）: 资源行不含换行、恰 1 行 —— 装配开销不随会话规模增长",
@@ -10767,8 +10776,8 @@ check("批 C · U6 ⑤（两面都缺：sp 在，但 section / getSectionOrder /
 			const warnState = __testing.sectionsFor(env.ctx).warnState();
 			// 两份按**真实**门文案构出来的期望行（`replace` 只换掉「宿主没有」那一段，其余逐字照抄）：
 			// 行里出现两次「宿主没有」（一次在替换串里、一次在保留的后半句里）⇒ 只替换**首次**出现。
-			const sectionLine = "角色/宪章段未注册（宿主没有 agent.ctx.systemPrompt.section 或 getSectionOrder）—— 其余功能不受影响：资源行照常挂动态运行时上下文通道，角色文本仍可由 team_link_roster action=get 与 /team_session 的完成回报重钉。";
-			const contextLine = "资源行未挂上动态运行时上下文通道（宿主没有 agent.ctx.systemPrompt.context）—— 其余功能不受影响：角色/宪章段照常；资源行仍出现在 team_link_status 第 ⑧ 段与工作台摘要脚注里。";
+			const sectionLine = "角色/宪章段未注册（宿主没有 agent.ctx.systemPrompt.section 或 getSectionOrder）—— 其余功能不受影响：资源行照常挂动态运行时上下文通道，角色文本仍可由 team_agency_roster action=get 与 /team_session 的完成回报重钉。";
+			const contextLine = "资源行未挂上动态运行时上下文通道（宿主没有 agent.ctx.systemPrompt.context）—— 其余功能不受影响：角色/宪章段照常；资源行仍出现在 team_agency_status 第 ⑧ 段与工作台摘要脚注里。";
 			return __testing.sectionsFor(env.ctx).registered.size === 0
 				&& env.systemPrompt.sections.length === 0 && env.systemPrompt.contexts.length === 0
 				&& wb2SectionFaceWarnCount(env) === 1 && wb2ContextFaceWarnCount(env) === 1
@@ -10784,7 +10793,7 @@ check("批 C · U5 resources=false: 段里**没有**资源行（段只剩角色�
 	(() => {
 		const env = wb2Env({ sections: { resources: false }, projections: wb2Readings() });
 		return __testing.sectionsFor(env.ctx).registered.size === 2 && env.systemPrompt.live().length === 2
-			&& env.systemPrompt.live().every((record) => record.text({}).length > 0 && !record.text({}).includes("[team-link 会话资源]"))
+			&& env.systemPrompt.live().every((record) => record.text({}).length > 0 && !record.text({}).includes("[team-agency 会话资源]"))
 			&& env.systemPrompt.contexts.length === 0;
 	})());
 check("批 C · U5（★ 前置：夹具真的推得动开关）: 同一个 `wb2Env` 在**缺省**（不传 sections）时上下文通道**确实注册了**（两条）—— 这条是上一条的对照，证明「零注册」读的是开关、不是夹具把开关丢了（D1 静默丢参 ⇒ 上一条恒红、本条仍绿）",
@@ -10802,7 +10811,7 @@ const wb2DualEnv = wb2Env({ projections: wb2Readings() });
 const wb2DualSectionRecord = at(wb2DualEnv.systemPrompt.sections, 1, { disposed: -1 });   // worker-a 的段
 const wb2DualContextRecord = at(wb2DualEnv.systemPrompt.contexts, 1, { disposed: -1 });   // worker-a 的上下文
 wb2DualEnv.setHiddenAgent("session-worker-a", true);
-await wb2DualEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "wb2-team" }, execFor(wb2DualEnv.senderAgent));
+await wb2DualEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "wb2-team" }, execFor(wb2DualEnv.senderAgent));
 check("批 C · U7 双 disposer: 代理消失 ⇒ 该会话的段与上下文**各被释放一次**（两个记录各自 disposed === 1，合计 **2**；只释放一个 ⇒ 合计 1 ≠ 2 ⇒ 红），注册表里零残留",
 	wb2DualSectionRecord.disposed === 1 && wb2DualContextRecord.disposed === 1
 		&& wb2DualSectionRecord.disposed + wb2DualContextRecord.disposed === 2
@@ -10860,7 +10869,7 @@ const wb2SwapEnv = wb2Env({
 	projections: wb2Readings(),
 });
 const wb2Swap = __testing.sectionsFor(wb2SwapEnv.ctx);
-const wb2SwapOut = await wb2SwapEnv.tool("team_link_roster").execute({ action: "set-role", team: "wb2-team", role: "coordinator", session: "session-worker-b" }, execFor(wb2SwapEnv.senderAgent));
+const wb2SwapOut = await wb2SwapEnv.tool("team_agency_roster").execute({ action: "set-role", team: "wb2-team", role: "coordinator", session: "session-worker-b" }, execFor(wb2SwapEnv.senderAgent));
 check("U3 换现任: 旧现任的段被 **dispose**（disposer 真被调用）且注册表里不再有它 —— 宪章不会挂在卸任者身上",
 	wb2SwapOut.includes("已设置：团队 wb2-team 的角色 coordinator") && at(wb2SwapEnv.systemPrompt.sections, 0, {}).disposed === 1 && !wb2Swap.registered.has("session-self"));
 check("U3 换现任: 新现任拿到段、**宪章内容跟着换人**，旁观者（worker-a）逐字未动、活段数仍等于活现任数（一次 sync 之内完成换段，零残留）",
@@ -10874,18 +10883,18 @@ check("U3 换现任: 新现任拿到段、**宪章内容跟着换人**，旁观�
 const wb2GoneEnv = wb2Env({ projections: wb2Readings() });
 const wb2Gone = __testing.sectionsFor(wb2GoneEnv.ctx);
 wb2GoneEnv.setHiddenAgent("session-worker-a", true);
-await wb2GoneEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "wb2-team" }, execFor(wb2GoneEnv.senderAgent));
+await wb2GoneEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "wb2-team" }, execFor(wb2GoneEnv.senderAgent));
 check("U4 代理消失: 名册还留着它，但代理没了 ⇒ 段被 dispose、注册表里零残留（不泄漏）",
 	wb2GoneEnv.systemPrompt.sections.some((record) => record.disposed === 1) && !wb2Gone.registered.has("session-worker-a") && wb2Gone.registered.size === 1);
 
 // --- 批 C · U9：coordinator 与 worker **两类会话同覆盖**（用户 2026-10-10 明确要求） --
-check("批 C · U9 两类会话同覆盖（★ 批 D 按 §5.2 第 2 行改写「资源行随读数变」那一句）：coordinator 与 worker **都**拿到 context 注册（同名同 order：team-link:resources / 130）、**两者**的段文本跨步逐字节恒定、**两者**的资源行**同回合内不变 / 跨回合跟随**（先只改读数不推进 turns ⇒ 两条都必须逐字节不变；再推进 turns ⇒ 两条都跟随）；worker 的段仍含义务行且**不含**资源行（只给协调者挂 context ⇒ 本条红）",
+check("批 C · U9 两类会话同覆盖（★ 批 D 按 §5.2 第 2 行改写「资源行随读数变」那一句）：coordinator 与 worker **都**拿到 context 注册（同名同 order：team-agency:resources / 130）、**两者**的段文本跨步逐字节恒定、**两者**的资源行**同回合内不变 / 跨回合跟随**（先只改读数不推进 turns ⇒ 两条都必须逐字节不变；再推进 turns ⇒ 两条都跟随）；worker 的段仍含义务行且**不含**资源行（只给协调者挂 context ⇒ 本条红）",
 	(() => {
 		const env = wb2Env({ projections: wb2Readings() });
 		const liveContexts = env.systemPrompt.liveContexts();
 		const liveSections = env.systemPrompt.live();
 		if (liveContexts.length !== 2 || liveSections.length !== 2) return false;
-		if (!liveContexts.every((record) => record.name === "team-link:resources" && record.order === 130 && typeof record.text === "function")) return false;
+		if (!liveContexts.every((record) => record.name === "team-agency:resources" && record.order === 130 && typeof record.text === "function")) return false;
 		const coordSection = liveSections[0].text({});
 		const workerSection = liveSections[1].text({});
 		const coordLine = liveContexts[0].text({});
@@ -10898,10 +10907,10 @@ check("批 C · U9 两类会话同覆盖（★ 批 D 按 §5.2 第 2 行改写�
 		const nextTurn = liveContexts[0].text({}) !== coordLine && liveContexts[1].text({}) !== workerLine;
 		return sameTurn && nextTurn
 			&& liveSections[0].text({}) === coordSection && liveSections[1].text({}) === workerSection
-			&& coordSection.startsWith("你是团队 wb2-team 的协调者") && coordSection.includes("职责边界") && !coordSection.includes("[team-link 会话资源]")
+			&& coordSection.startsWith("你是团队 wb2-team 的协调者") && coordSection.includes("职责边界") && !coordSection.includes("[team-agency 会话资源]")
 			&& workerSection.startsWith("你是团队 wb2-team 的角色 worker-a") && workerSection.includes("不要静默等待") && !workerSection.includes("职责边界")
-			&& !workerSection.includes("[team-link 会话资源]")
-			&& coordLine.startsWith("[team-link 会话资源]") && workerLine.startsWith("[team-link 会话资源]");
+			&& !workerSection.includes("[team-agency 会话资源]")
+			&& coordLine.startsWith("[team-agency 会话资源]") && workerLine.startsWith("[team-agency 会话资源]");
 	})());
 
 // --- 批 C · U9 续（批 D 分歧修复轮 · 审计 D4）：门控**按 sessionId 分键**的隔离性 ---------
@@ -10947,29 +10956,29 @@ const wb2LiveRow = { id: "wd-live-0001", team: null, watcherSession: "session-se
 // 观察等价（兜底支挑的就是 expiresAt 最大那条 = 那条活行 ⇒ 定时器集合一样）⇒ 全绿。两条活行之下，
 // 恒 true 只剩兜底支的**一条**定时器 ⇒ 与「两条活行都挂上」区分得开。
 const wb2LiveRow2 = { ...wb2LiveRow, id: "wd-live-0002", expiresAt: Date.now() + 6 * 3600_000 };
-const wb2RearmEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-link": { watchdogs: [wb2ExpiredRow, wb2LiveRow, wb2LiveRow2] } } });
+const wb2RearmEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-agency": { watchdogs: [wb2ExpiredRow, wb2LiveRow, wb2LiveRow2] } } });
 const wb2RearmTimers = __testing.watchdogFor(wb2RearmEnv.ctx).timers;
 check("#9（评审裁定）rearm 按 expiresAt 过滤: 过期条目不挂定时器、**两条活条目都挂上**（修复前：逐条 schedule ⇒ 过期那条也有定时器；「expired 恒 true」下只剩兜底那一条 ⇒ 本条红）",
 	!wb2RearmTimers.has(wb2ExpiredRow.id) && wb2RearmTimers.has(wb2LiveRow.id) && wb2RearmTimers.has(wb2LiveRow2.id) && wb2RearmTimers.size === 2);
-const wb2AllExpiredEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-link": { watchdogs: [wb2ExpiredRow] } } });
+const wb2AllExpiredEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-agency": { watchdogs: [wb2ExpiredRow] } } });
 const wb2AllExpiredW = __testing.watchdogFor(wb2AllExpiredEnv.ctx);
 check("#9 对照（★ 负相：跳过 ≠ 不清理）: 全部过期时仍留**一个**清扫专用定时器（否则那些行永远清不掉），它一跑就把过期行收掉",
 	wb2AllExpiredW.timers.size === 1 && wb2AllExpiredW.timers.has(wb2ExpiredRow.id));
 await wb2AllExpiredW.patrol({ now: Date.now() });
 check("#9 清扫: 那次巡逻真的把过期行清掉了（policy 里零注册 + 定时器清空）",
-	wb2AllExpiredEnv.settings.namespaces.get("team-link").data.watchdogs.length === 0 && wb2AllExpiredW.timers.size === 0);
+	wb2AllExpiredEnv.settings.namespaces.get("team-agency").data.watchdogs.length === 0 && wb2AllExpiredW.timers.size === 0);
 // ★ t-14 A（评审 #2 🟡 · 真行为缺陷）：**多条**全过期时清扫必须持续推进。
 // 机理：定时器回调走的是 `patrol({ id: entry.id })`（单条巡逻），全过期时兜底只给最新那条挂清扫
 // 定时器 ⇒ 它被收掉（stopTimer）之后，其余过期行**再也没有定时器**，永远留在 policy 里。
 // 判据按定时器回调的真实形状逐步驱动（不是一次性 patrol 全量 —— 那会绕开这个形状）。
 const wb2ExpiredA = { ...wb2ExpiredRow, id: "wd-expired-a", expiresAt: 1_000 };
 const wb2ExpiredB = { ...wb2ExpiredRow, id: "wd-expired-b", expiresAt: 2_000 };
-const wb2TwoExpiredEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-link": { watchdogs: [wb2ExpiredA, wb2ExpiredB] } } });
+const wb2TwoExpiredEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-agency": { watchdogs: [wb2ExpiredA, wb2ExpiredB] } } });
 // ★ 先等 attach 后置链落定：链尾会调一次 notifyAttached()（⇒ rearm），若它落在测量窗内会把
 // 「removeWatchdog 有没有接棒」这件事遮住（本轮实测：它恰好在我第一趟 patrol 的间隙补挂了 a）。
 await waitForChain(wb2TwoExpiredEnv, 1);
 const wb2TwoExpiredW = __testing.watchdogFor(wb2TwoExpiredEnv.ctx);
-const wb2TwoRows = () => wb2TwoExpiredEnv.settings.namespaces.get("team-link").data.watchdogs;
+const wb2TwoRows = () => wb2TwoExpiredEnv.settings.namespaces.get("team-agency").data.watchdogs;
 check("#9 对照（t-14 A · 前置）: 两条全过期时兜底只挂**一个**清扫定时器（挑最新那条 b）—— 这就是停摆的形状",
 	wb2TwoExpiredW.timers.size === 1 && wb2TwoExpiredW.timers.has(wb2ExpiredB.id));
 await wb2TwoExpiredW.patrol({ now: Date.now(), id: wb2ExpiredB.id });
@@ -10985,7 +10994,7 @@ const wb2RelayBlock = wb2RelayAt === -1 ? "" : hostSource.slice(wb2RelayAt, host
 check("U15 红线（批 2 复核）: 模块级 inject 恒 4 项 · 三道门元数未动 · 本批一个字都没碰 relayUserMessage（它仍恰三成员）",
 	JSON.stringify(indexModule.inject) === JSON.stringify(["sessionReferenceResolver", "tools", "sessionQuery", "agents"])
 		&& __testing.writerGate.length === 2 && __testing.retireGate.length === 2 && __testing.rotateGate.length === 3
-		&& wb2RelayBlock.length > 0 && !/team-link:role|sections|renderRoleText|renderResourceContext/u.test(wb2RelayBlock));
+		&& wb2RelayBlock.length > 0 && !/team-agency:role|sections|renderRoleText|renderResourceContext/u.test(wb2RelayBlock));
 // --- B（task-9 · t-8 验证者探针 → 仓库断言）: 换届 claim 的段生命周期 ----------------
 // 这条路径此前**零覆盖**（复验者实测：把 A 那一行移到写入之后，出货套件照旧全绿）。判据读真控制器：
 // prepare（现任发起）→ claim（继任者凭令牌）→ 段必须换人。
@@ -10998,7 +11007,7 @@ const wb3TeamRow = {
 const wb3Env = setup({
 	sessions: [], useSettings: true, selfCwd: TEAM_WS,
 	extraAgents: [{ id: "session-worker-a", status: "idle", cwd: TEAM_WS }, { id: SUCCESSOR, status: "idle", cwd: TEAM_WS }],
-	settingsSeed: { "team-link": { teams: [wb3TeamRow] } },
+	settingsSeed: { "team-agency": { teams: [wb3TeamRow] } },
 	projectionsReadings: wb2Readings(),
 	askScript: [["session-worker-a"]],
 });
@@ -11008,10 +11017,10 @@ const wb3WorkerRecord = at(wb3Env.systemPrompt.sections, 1, { disposed: -1, text
 const wb3WorkerTextBefore = wb3WorkerRecord.text({});
 const wb3WorkerPlanBefore = wb3Sections.registered.get("session-worker-a");
 const wb3Before = { self: wb3Sections.registered.has(ROT_SELF), succ: wb3Sections.registered.has(SUCCESSOR) };
-const wb3Rotate = wb3Env.tool("team_link_rotate");
+const wb3Rotate = wb3Env.tool("team_agency_rotate");
 const wb3Prep = await wb3Rotate.execute({ action: "prepare", team: "night-shift", role: "coordinator", successor: SUCCESSOR }, execFor(wb3Env.senderAgent));
 const wb3Claim = await wb3Rotate.execute({ action: "claim", team: "night-shift", role: "coordinator", token: tokenOf(wb3Prep) }, execFor(wb3Env.agentFor(SUCCESSOR)));
-const wb3Current = () => (wb3Env.settings.namespaces.get("team-link").data.teams[0].roles.find((entry) => entry.role === "coordinator") ?? {}).current ?? null;
+const wb3Current = () => (wb3Env.settings.namespaces.get("team-agency").data.teams[0].roles.find((entry) => entry.role === "coordinator") ?? {}).current ?? null;
 const wb3SuccRecord = wb3Env.systemPrompt.sections.find((record) => record.disposed === 0 && record.text({}).includes(SUCCESSOR) && record.text({}).includes("协调者"));
 check("B 换届 claim 的段生命周期（t-8 复验 🟡 → 仓库断言）: claim 成功之后 —— ① 旧现任的协调者段被 **dispose**；② 继任者拿到**协调者版**段（宪章点名继任者）；③ 旁观 worker 段逐字未动、注册对象都没换；④ 注册表里旧现任零残留",
 	wb3Env.agentFor(SUCCESSOR) !== undefined && wb3Claim.length > 0 && wb3Current() === SUCCESSOR
@@ -11029,13 +11038,13 @@ check("B 换届 claim 的段生命周期（t-8 复验 🟡 → 仓库断言）: 
 /** 批 3 夹具：调用会话就是 wb4-team 的现任协调者（settings 直接种名册与开关）。 */
 const wb4Env = ({ readings = wb2Readings(), sections = undefined, extraAgents = [], sessions = [], eventsBySession = {}, teams = undefined, omitProjections = false, projectionsThrows = false } = {}) => setup({
 	sessions, eventsBySession, useSettings: true, selfCwd: TEAM_WS, extraAgents, omitProjections, projectionsThrows,
-	settingsSeed: { "team-link": { teams: teams ?? [wb2Team("wb4-team")], ...(sections === undefined ? {} : { sections }) } },
+	settingsSeed: { "team-agency": { teams: teams ?? [wb2Team("wb4-team")], ...(sections === undefined ? {} : { sections }) } },
 	projectionsReadings: readings,
 });
 const wb4CharterLine = (team) => __testing.charterReinforceLine(team);
 /** README 的键集描述（U17 的「同批更新」判据读它）。 */
 const readmeSource = await readFile(fileURLToPath(new URL("./README.md", import.meta.url)), "utf8");
-const wb4StatusLines = async (env) => String(await env.tool("team_link_status").execute({}, execFor(env.senderAgent))).split("\n");
+const wb4StatusLines = async (env) => String(await env.tool("team_agency_status").execute({}, execFor(env.senderAgent))).split("\n");
 const wb4SectionOf = (lines, head) => {
 	const start = lines.findIndex((line) => line.startsWith(head));
 	if (start === -1) return [];
@@ -11053,19 +11062,19 @@ const wb4Status = await wb4StatusLines(wb4EnvBase);
 const wb4StatusText = wb4Status.join("\n");
 check("U16 首行与第 2 行: 首行仍是 placementLine（可核落点，R2 红线），第 2 行是 FR-4 的角色重钉（调用方是现任协调者）",
 	wb4Status[0].startsWith("存储：") && wb4Status[1] === wb4CharterLine("wb4-team") && wb4Status[2].includes("团队状态卡"));
-check("U16 描述: team_link_status 的工具描述由「七段」改「八段」并列出新段（⑧ 资源/预算）",
-	(() => { const desc = String(wb4EnvBase.tool("team_link_status").description ?? ""); return desc.includes("八段") && desc.includes("⑧") && !desc.includes("七段"); })());
+check("U16 描述: team_agency_status 的工具描述由「七段」改「八段」并列出新段（⑧ 资源/预算）",
+	(() => { const desc = String(wb4EnvBase.tool("team_agency_status").description ?? ""); return desc.includes("八段") && desc.includes("⑧") && !desc.includes("七段"); })());
 
 // --- U18：四处重钉（现任含 / 非现任缺席） -----------------------------------------
 const wb4CreateEnv = wb4Env({ teams: [] });
-const wb4CreateOut = String(await wb4CreateEnv.tool("team_link_roster").execute({ action: "upsert-team", team: "wb4-fresh" }, execFor(wb4CreateEnv.senderAgent)));
+const wb4CreateOut = String(await wb4CreateEnv.tool("team_agency_roster").execute({ action: "upsert-team", team: "wb4-fresh" }, execFor(wb4CreateEnv.senderAgent)));
 check("U18 重钉点①（upsert-team 创建分支）: 创建即认领 ⇒ 回报带一行宪章要点", wb4CreateOut.includes(wb4CharterLine("wb4-fresh")));
 const wb4BuildEnv = teamSessionEnv({ askScript: ["创建"] });
 const wb4BuildOut = await wb4BuildEnv.run("n=1 team=wb4-build roles=worker-a task=建队");
 check("U18 重钉点②（/team_session 完成回报）: 调用方成为现任协调者 ⇒ 回报带一行宪章要点", wb4BuildOut.kind === "success" && wb4BuildOut.text.includes(wb4CharterLine("wb4-build")));
 const wb4ForeignEnv = wb4Env({ teams: [wb2Team("wb4-other", [wb2Role("coordinator", "session-someone-else")])] });
 const wb4ForeignStatus = await wb4StatusLines(wb4ForeignEnv);
-check("U18 重钉点③（team_link_status 第 2 行）· 非现任缺席: 调用方不是现任协调者 ⇒ 第 2 行没有重钉行（首行仍是落点行）",
+check("U18 重钉点③（team_agency_status 第 2 行）· 非现任缺席: 调用方不是现任协调者 ⇒ 第 2 行没有重钉行（首行仍是落点行）",
 	wb4ForeignStatus[0].startsWith("存储：") && !wb4ForeignStatus.join("\n").includes("角色重钉："));
 // 该 fixture 必须**同时**种名册 —— FR-4 的判据是「观察者是该队现任协调者」，没有名册就永远是 false。
 const wb4DigestEnv = watchdogEnv({ targets: { "session-free": { events: oneShotSurface(WD_NOW - 120_000) } }, teams: [wb2Team("wb4-team")], watchdogs: [wbRow({ id: "wd-auto-fr4", team: "wb4-team", targets: ["session-free"] })] });
@@ -11214,17 +11223,17 @@ check("U8 E2E: 卡片行尾确实挂上标记，并给出那句现成命令（�
 		const lines = await wb4StatusLines(env);
 		const section = wb4SectionOf(lines, "--- 资源/预算");
 		return section.some((line) => line.includes("⚠ 轮换候选（turns=101 / tokens≈1.0K）"))
-			&& section.some((line) => line.includes("team_link_rotate action=prepare successor:auto"));
+			&& section.some((line) => line.includes("team_agency_rotate action=prepare successor:auto"));
 	})());
 
 // --- U13：零写（第 ⑧ 段在场也不破「全只读」合同） ---------------------------------
-const wb4NsBefore = JSON.stringify(wb4EnvBase.settings.namespaces.get("team-link").data);
+const wb4NsBefore = JSON.stringify(wb4EnvBase.settings.namespaces.get("team-agency").data);
 await wb4StatusLines(wb4EnvBase);
 check("U13 零写: 第 ⑧ 段在场时，调用前后 settings 命名空间**逐字节不变**（纯读：只读 sessionProjections 与 policy）",
-	JSON.stringify(wb4EnvBase.settings.namespaces.get("team-link").data) === wb4NsBefore);
+	JSON.stringify(wb4EnvBase.settings.namespaces.get("team-agency").data) === wb4NsBefore);
 
 // --- U17：总开关（role / resources 各自关断，resources 三处全缺） ------------------
-const wb4NoRoleEnv = wb4Env({ sections: { role: false } });
+const wb4NoRoleEnv = wb4Env({ sections: { role: false, resources: true } });
 const wb4NoRoleText = (await wb4StatusLines(wb4NoRoleEnv)).join("\n");
 const wb4NoRoleSection = __testing.sectionsFor(wb4NoRoleEnv.ctx);
 const wb4NoRoleRecords = wb4NoRoleEnv.systemPrompt.live();
@@ -11232,34 +11241,34 @@ check("U17 role=false（批 C 复核）: 工具返回面零重钉行；**段不�
 	!wb4NoRoleText.includes("角色重钉：") && wb4NoRoleEnv.systemPrompt.sections.length === 0
 		&& wb4NoRoleRecords.length === 0
 		&& wb4NoRoleEnv.systemPrompt.liveContexts().length >= 1
-		&& wb4NoRoleEnv.systemPrompt.liveContexts().every((record) => record.name === "team-link:resources" && record.text({}).startsWith("[team-link 会话资源]"))
+		&& wb4NoRoleEnv.systemPrompt.liveContexts().every((record) => record.name === "team-agency:resources" && record.text({}).startsWith("[team-agency 会话资源]"))
 		&& wb4NoRoleSection.registered.size >= 1);
 const wb4NoResEnv = wb4Env({ sections: { resources: false } });
 const wb4NoResStatus = await wb4StatusLines(wb4NoResEnv);
 const wb4NoResText = wb4NoResStatus.join("\n");
-check("U17 resources=false 三处 ①②（批 C 复核）: 第 ⑧ 段**整段不出现**（连段头都不出现）；段里零资源行，且动态运行时上下文通道**零注册**（不是「注册了但渲染空串」）",
-	!wb4NoResText.includes("--- 资源/预算") && !wb4NoResText.includes("[team-link 会话资源]")
+check("U17 resources=false ①（agency fork）: 动态运行时上下文通道零注册，但 team_agency_status 第 ⑧ 段仍可读（状态卡不随开关隐藏）" + show({ hasSection: wb4NoResText.includes("--- 资源/预算"), contexts: wb4NoResEnv.systemPrompt.contexts.length, live: wb4NoResEnv.systemPrompt.live().length }),
+	wb4NoResText.includes("--- 资源/预算")
 		&& wb4NoResEnv.systemPrompt.live().length >= 1
-		&& wb4NoResEnv.systemPrompt.live().every((record) => !record.text({}).includes("[team-link 会话资源]"))
+		&& wb4NoResEnv.systemPrompt.live().every((record) => !record.text({}).includes("[team-agency 会话资源]"))
 		&& wb4NoResEnv.systemPrompt.contexts.length === 0);
 const wb4NoResDigestEnv = watchdogEnv({ targets: { "session-free": { events: oneShotSurface(WD_NOW - 120_000) } }, teams: [wb2Team("wb4-team")], sections: { resources: false }, watchdogs: [wbRow({ id: "wd-auto-nores", team: "wb4-team", targets: ["session-free"] })] });
 await wb4NoResDigestEnv.watchdog.patrol({ now: WD_NOW });
 const wb4NoResDigestText = textOfFirst(digestOf(wb4NoResDigestEnv));
 check("U17 resources=false 三处 ③: digest 脚注里也没有资源行（但摘要正文与角色重钉照常）",
-	wb4NoResDigestText.includes("[workbench]") && !wb4NoResDigestText.includes("[team-link 会话资源]") && wb4NoResDigestText.includes("角色重钉："));
+	wb4NoResDigestText.includes("[workbench]") && !wb4NoResDigestText.includes("[team-agency 会话资源]") && wb4NoResDigestText.includes("角色重钉："));
 const wb4BothOffEnv = wb4Env({ sections: { role: false, resources: false } });
 check("U17 两处都关 ⇒ 零段注册: 没有段可挂（注册表为空、两面都零注册），也不产生多余 warn",
 	__testing.sectionsFor(wb4BothOffEnv.ctx).registered.size === 0 && wb4BothOffEnv.systemPrompt.sections.length === 0
 		&& wb4BothOffEnv.systemPrompt.contexts.length === 0
 		&& wb4BothOffEnv.log.lines.warn.filter((line) => line.includes("角色/资源段未注册")).length === 0);
-check("U17 键集与 README 同批: PolicyConfig 声明面 = 十一项（FR-9 新增 sections、批 I 新增 blocks、★ 批 34 / FR-7 新增 antiDrift）；README 的键集描述同批写成十一项（U17 的红线面）",
-	sameJson(Object.keys(wb4EnvBase.settings.namespaces.get("team-link").base).sort(), ["antiDrift", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"])
-		&& /十一项|11 个键/.test(readmeSource) && readmeSource.includes("sections") && readmeSource.includes("antiDrift"));
+check("U17 键集与 README 同批: PolicyConfig 声明面 = 十二项（FR-9 新增 sections、批 I 新增 blocks、★ 批 34 / FR-7 新增 antiDrift、agency fork 新增 autoWatchdog）；README 的键集描述同批写成十二项（U17 的红线面）",
+	sameJson(Object.keys(wb4EnvBase.settings.namespaces.get("team-agency").base).sort(), ["antiDrift", "autoWatchdog", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"])
+		&& /十二项|12 个键/.test(readmeSource) && readmeSource.includes("sections") && readmeSource.includes("antiDrift") && readmeSource.includes("autoWatchdog"));
 
 // --- U17 续：清掉的 auto 注册同进程不自愈 ------------------------------------------
 const wb4ClearEnv = teamSessionEnv({ askScript: ["创建"] });
 await wb4ClearEnv.run("n=1 team=wb4-clear roles=worker-a task=建队");
-const wb4ClearAuto = () => (wb4ClearEnv.settings.namespaces.get("team-link").data.watchdogs ?? []).filter((entry) => entry.origin === "auto");
+const wb4ClearAuto = () => (wb4ClearEnv.settings.namespaces.get("team-agency").data.watchdogs ?? []).filter((entry) => entry.origin === "auto");
 const wb4ClearFirst = wb4ClearAuto()[0]?.id;
 // ★ t-13 🔵3（task-16 C）: **前置守卫** —— auto 行不存在时 clear 会退化成 no-op，而下面的「不自愈」
 // 断言照样绿（假绿）。先把「确实有一条 auto 注册」钉住。
@@ -11269,7 +11278,7 @@ check("U17 clear 前置（t-13 🔵3）: 建队确实写了一条 auto 注册（
 //   旧判据「清掉的 auto 注册**同进程不自愈**」的**对象已不存在**（清都清不掉，无所谓自愈）。
 //   原意图「没有任何懒自愈支路」原样保留，只把对象换成**手工**那一档（它仍可被 clear 清掉），
 //   并把 auto 那一档改成一条**更强**的性质：根本拿不走。设计档见 §5.2 的改写纪律与 §6.5。
-const wb4ClearOut = String(await wb4ClearEnv.tool("team_link_watch").execute({ action: "clear", id: wb4ClearFirst }, execFor(wb4ClearEnv.senderAgent)));
+const wb4ClearOut = String(await wb4ClearEnv.tool("team_agency_watch").execute({ action: "clear", id: wb4ClearFirst }, execFor(wb4ClearEnv.senderAgent)));
 check("U17 clear 前置（批 D 改写 · 原名「clear 真的删掉了那一条」）: auto 注册**拿不走** —— clear id=<auto 的 id> 被拒（回执点名「全队工作台」＋「未清除」＋那个 id），注册表里那条 auto **仍在且 id 未变**（真期望＝它只由 TTL 到期或团队解散消失）",
 	wb4ClearOut.includes("清除失败") && wb4ClearOut.includes("全队工作台") && wb4ClearOut.includes("未清除")
 		&& wb4ClearOut.includes(wb4ClearFirst)
@@ -11277,15 +11286,15 @@ check("U17 clear 前置（批 D 改写 · 原名「clear 真的删掉了那一�
 		&& __testing.watchdogFor(wb4ClearEnv.ctx).timers.has(wb4ClearFirst));
 // 对象换成**手工**那一档：清掉之后，状态卡与一轮巡逻都不把它挂回来（原意图「没有懒自愈支路」）。
 const wb4ManualTarget = at(wb4ClearEnv.creates, 0, {}).sessionId;
-const wb4ManualReg = String(await wb4ClearEnv.tool("team_link_watch").execute({ action: "register", targets: [wb4ManualTarget] }, execFor(wb4ClearEnv.senderAgent)));
+const wb4ManualReg = String(await wb4ClearEnv.tool("team_agency_watch").execute({ action: "register", targets: [wb4ManualTarget] }, execFor(wb4ClearEnv.senderAgent)));
 const wb4ManualId = (wb4ManualReg.match(/(wd-[0-9a-f-]{36})/u) ?? [])[1];
-const wb4ManualClear = String(await wb4ClearEnv.tool("team_link_watch").execute({ action: "clear", id: wb4ManualId }, execFor(wb4ClearEnv.senderAgent)));
+const wb4ManualClear = String(await wb4ClearEnv.tool("team_agency_watch").execute({ action: "clear", id: wb4ManualId }, execFor(wb4ClearEnv.senderAgent)));
 await wb4StatusLines(wb4ClearEnv);
 await __testing.watchdogFor(wb4ClearEnv.ctx).patrol({ now: Date.now() });
 check("U17 同进程不自愈（批 D 改写 · 原名「清掉的 auto 注册同进程不自愈」，对象由 auto 换成**手工**）: 手工那条 clear 成功（回执点名 id）⇒ 随后状态卡 + 一轮巡逻都**不把它挂回来**（没有任何懒自愈支路）；同时 auto 那条全程仍在、它的定时器仍在（两条读数一起读，证明「不回来」不是清场清出来的）",
 	typeof wb4ManualTarget === "string" && wb4ManualId !== undefined
 		&& wb4ManualClear.includes("已清理看门狗注册 " + wb4ManualId)
-		&& !wb4ClearEnv.settings.namespaces.get("team-link").data.watchdogs.some((entry) => entry.id === wb4ManualId)
+		&& !wb4ClearEnv.settings.namespaces.get("team-agency").data.watchdogs.some((entry) => entry.id === wb4ManualId)
 		&& wb4ClearAuto().length === 1 && at(wb4ClearAuto(), 0, {}).id === wb4ClearFirst
 		&& __testing.watchdogFor(wb4ClearEnv.ctx).timers.has(wb4ClearFirst)
 		&& !__testing.watchdogFor(wb4ClearEnv.ctx).timers.has(wb4ManualId));
@@ -11302,7 +11311,7 @@ const B5_WS = path.join(TEAM_TMP, "b5-ws");
 /** 名册行（规范形状；与 teamRow / wb2Team 同一套字段）。 */
 const b5Team = (name, workspace, roles, writer = "coordinator") => ({ name, createdAt: 1_700_000_000_000, workspace, policy: { writer }, mode: "sessions", leadSessionId: "", roles });
 /** 命名空间里的注册行（**落盘形状**，不是归一化后的读面）。 */
-const b5Watchdogs = (env) => env.settings.namespaces.get("team-link").data.watchdogs ?? [];
+const b5Watchdogs = (env) => env.settings.namespaces.get("team-agency").data.watchdogs ?? [];
 const b5Auto = (env) => b5Watchdogs(env).filter((entry) => entry.origin === __testing.WATCHDOG_ORIGIN_AUTO);
 /** 段体提取：段头可能带前置标注行（【读窗=…】），所以按**含**匹配而不是 startsWith。 */
 const b5SectionOf = (card, head) => {
@@ -11320,6 +11329,7 @@ const b5SectionOf = (card, head) => {
 // --- U20: attach 按队补挂（FR-10）----------------------------------------------
 const U20_TEAM = "u20-legacy";
 const u20Env = watchdogEnv({
+	autoWatchdog: true,
 	teams: [b5Team(U20_TEAM, B5_WS, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "u20-worker-a"), wb2Role("worker-b", "u20-worker-b")])],
 });
 await waitForChain(u20Env, 1);
@@ -11327,7 +11337,7 @@ await tick();
 const u20Rows = b5Auto(u20Env);
 const u20RowId = at(u20Rows, 0, {}).id;
 /** 落过的 `watchdogs` 补丁数（U20 的「缺失才写」读数：创建那次恰一次，第二次提醒零次）。 */
-const u20WatchdogWrites = () => u20Env.settings.namespaces.get("team-link").updates.filter((patch) => Object.prototype.hasOwnProperty.call(patch, "watchdogs")).length;
+const u20WatchdogWrites = () => u20Env.settings.namespaces.get("team-agency").updates.filter((patch) => Object.prototype.hasOwnProperty.call(patch, "watchdogs")).length;
 check("U20 attach 补挂: 名册里一个**无 auto 注册**的队 ⇒ attach 之后恰有一条 origin=auto —— watcher=该队现任协调者、team=队名、targets=除观察者外的全队成员（名册序）、巡检=auto 档 10min、TTL 在场，并且**拿到定时器**（不只是落一行账）",
 	u20Rows.length === 1 && at(u20Rows, 0, {}).watcherSession === "session-self" && at(u20Rows, 0, {}).team === U20_TEAM
 		&& Array.isArray(at(u20Rows, 0, {}).targets) && at(u20Rows, 0, {}).targets.join(",") === "u20-worker-a,u20-worker-b"
@@ -11357,6 +11367,7 @@ const U21_INCUMBENT = "u21-coordinator";
 // 队里唯一的非现任成员**没有活代理**（只有名册行）—— 于是 attach 那一刻段注册器真的是空的；
 // 晚启动的正是现任协调者本人（U21 要覆盖的那一档）。
 const u21Env = watchdogEnv({
+	autoWatchdog: true,
 	teams: [b5Team(U21_TEAM, B5_WS, [wb2Role("coordinator", U21_INCUMBENT), wb2Role("worker-a", "u21-worker-absent")])],
 });
 await waitForChain(u21Env, 1);
@@ -11374,13 +11385,14 @@ const u21Text = (() => { const record = at(u21Env.systemPrompt.live(), 0); retur
 check("U21 一个巡检间隔内拿到段（红相＝摘掉 patrol 里那句 sections.sync ⇒ 本条红）: 一轮巡逻之后晚启动的现任补上了 —— 注册表里 kind=coordinator、team 正确、段文本是协调者版宪章（点名团队与现任会话）；同时**没有**多挂一格（那条缺席的 worker 名册行不会被凭空注册）",
 	u21Sections.registered.get(U21_INCUMBENT)?.kind === "coordinator" && u21Sections.registered.get(U21_INCUMBENT)?.team === U21_TEAM
 		&& u21Text.startsWith("你是团队 " + U21_TEAM + " 的协调者（现任会话 " + U21_INCUMBENT + "）")
-		&& u21Sections.registered.size === 1 && u21Env.systemPrompt.live().length === 1 && u21Env.systemPrompt.liveContexts().length === 1);
+		&& u21Sections.registered.size === 1 && u21Env.systemPrompt.live().length === 1 && u21Env.systemPrompt.liveContexts().length === 0);
 
-// --- U22: team_link_watch action=arm-team（FR-12）-------------------------------
+// --- U22: team_agency_watch action=arm-team（FR-12）-------------------------------
 const U22_TEAM = "u22-arm";
 const U22_VACANT = "u22-vacant";
 const U22_OUTSIDE = "u22-outside";
 const u22Env = watchdogEnv({
+	autoWatchdog: true,
 	targets: { [U22_OUTSIDE]: { events: oneShotSurface(WD_NOW) } },
 	teams: [
 		b5Team(U22_TEAM, B5_WS, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "u22-worker-a"), wb2Role("worker-b", "u22-worker-b")]),
@@ -11389,7 +11401,7 @@ const u22Env = watchdogEnv({
 });
 await waitForChain(u22Env, 1);
 await tick();
-const u22Tool = u22Env.tool("team_link_watch");
+const u22Tool = u22Env.tool("team_agency_watch");
 check("U22 描述面（模型可见）: 新动词进 action 枚举，描述正文同时写清「幂等补挂自己队」「非现任 / 队不在名册 ⇒ 拒绝并点名原因」「不占这 3 条手工额度」三件事 —— 描述面与实现面同一批更新（本仓「描述与代码不一致」的教训）",
 	// ★ 批 U（2026-10-23）：看门狗新增 update / mute / unmute 三条运维口令 ⇒ 枚举**同批改准**
 	//   （描述面与实现面同一批更新，正是本条要守的那件事）。
@@ -11403,7 +11415,7 @@ check("U22 描述面（模型可见）: 新动词进 action 枚举，描述正�
 // 零注册态。判据仍是「该队此刻零注册」，守的还是原来那件事：否则「新增一条」会被别处补挂的旧行顶替。
 const U22_ARM = "u22-arm-fresh";
 const U22_ARM_WORKER = "u22-worker-c";
-const u22Roster = u22Env.tool("team_link_roster");
+const u22Roster = u22Env.tool("team_agency_roster");
 await u22Roster.execute({ action: "upsert-team", team: U22_ARM }, execFor(u22Env.senderAgent));
 await u22Roster.execute({ action: "set-role", team: U22_ARM, role: "worker-a", session: U22_ARM_WORKER }, execFor(u22Env.senderAgent));
 const u22ArmRows = () => b5Watchdogs(u22Env).filter((entry) => entry.team === U22_ARM);
@@ -11443,7 +11455,7 @@ const u22AnyEnv = watchdogEnv({
 await waitForChain(u22AnyEnv, 1);
 await tick();
 const u22AnyRowsBefore = b5Watchdogs(u22AnyEnv).length;
-const u22AnyRefuse = String(await u22AnyEnv.tool("team_link_watch").execute({ action: "arm-team", team: U22_ANY }, execFor(u22AnyEnv.agentFor(U22_OUTSIDE))));
+const u22AnyRefuse = String(await u22AnyEnv.tool("team_agency_watch").execute({ action: "arm-team", team: U22_ANY }, execFor(u22AnyEnv.agentFor(U22_OUTSIDE))));
 check("U22 边界（writer=any 的队）: 仍然只受理现任（比 writerGate 紧一档，且理由按档说 —— 不念那句 coordinator 档的话），零写入",
 	u22AnyRefuse.includes("补挂失败") && u22AnyRefuse.includes("只有团队 " + U22_ANY + " 的现任协调者会话 session-self")
 		&& u22AnyRefuse.includes("紧一档") && !u22AnyRefuse.includes("policy.writer=coordinator 时非现任拒写")
@@ -11479,10 +11491,10 @@ const b5CrossEnv = (extra = {}) => setup({
 	useSettings: true,
 	selfCwd: U23_CALLER_WS,
 	extraAgents: [{ id: U23_TEAM_PEER, status: "idle" }, { id: U23_CALLER_PEER, status: "idle" }],
-	settingsSeed: { "team-link": { teams: [b5Team(U23_TEAM, U23_TEAM_WS, [wb2Role("coordinator", "session-self")])] } },
+	settingsSeed: { "team-agency": { teams: [b5Team(U23_TEAM, U23_TEAM_WS, [wb2Role("coordinator", "session-self")])] } },
 	...extra,
 });
-const b5StatusCard = async (env, team = U23_TEAM) => String(await env.tool("team_link_status").execute(team === null ? {} : { team }, execFor(env.senderAgent)));
+const b5StatusCard = async (env, team = U23_TEAM) => String(await env.tool("team_agency_status").execute(team === null ? {} : { team }, execFor(env.senderAgent)));
 const u23Env = b5CrossEnv();
 await waitForChain(u23Env, 1);
 await tick();
@@ -11497,7 +11509,7 @@ check("U23 支Ⅰ（宿主支持 cwd 子句：真签名 filterSessions(clauses, 
 		&& b5SectionOf(u23Card, "--- 会话面（该队工作区其他会话").some((line) => line.includes(U23_TEAM_PEER)));
 // 对照（夹具不空转）：同一条会话走**列表工具**（调用方工作区口径）时看得见 —— 证明卡上看不见它
 // 不是因为「它不存在 / 不可读」，而是因为读窗按团队工作区取。
-const u23CallerList = String(await u23Env.tool("team_link_list_sessions").execute({}, execFor(u23Env.senderAgent)));
+const u23CallerList = String(await u23Env.tool("team_agency_list_sessions").execute({}, execFor(u23Env.senderAgent)));
 check("U23 对照（负相，不冒充）: 调用方工作区那条会话在**列表工具**里看得见、团队工作区那条看不见 —— 两张卡的口径差正是「按团队 workspace 取窗」这一件事本身",
 	u23CallerList.includes(U23_CALLER_PEER) && !u23CallerList.includes(U23_TEAM_PEER));
 // 支Ⅱ：宿主**没有** filterSessions 这个面（§9「宿主不支持按工作区取窗」的降级行）。
@@ -11531,7 +11543,7 @@ const b5CrossAgents = [{ id: U23_CALLER_PEER, status: "idle" }, { id: U23_ELSEWH
 // Ⅲ-a：该队**没有** workspace 记录（老团队 / 手写名册行的形状）⇒ 窗口只能是调用方工作区。
 const u23NoWsEnv = setup({
 	sessions: b5CrossSessions, useSettings: true, selfCwd: U23_CALLER_WS, extraAgents: b5CrossAgents,
-	settingsSeed: { "team-link": { teams: [b5Team(U23_NOWS, "", [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "u23-nows-worker")])] } },
+	settingsSeed: { "team-agency": { teams: [b5Team(U23_NOWS, "", [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "u23-nows-worker")])] } },
 });
 await waitForChain(u23NoWsEnv, 1);
 await tick();
@@ -11545,7 +11557,7 @@ check("U23 支Ⅲ-a（团队无 workspace 记录，task-28）: 回退这一支**
 // Ⅲ-b：聚合卡且所示团队的工作区**不止一个**（同一个 fetch 的另一条触发路径，同批补上，不留静默支）。
 const u23MixedEnv = setup({
 	sessions: b5CrossSessions, useSettings: true, selfCwd: U23_CALLER_WS, extraAgents: b5CrossAgents,
-	settingsSeed: { "team-link": { teams: [
+	settingsSeed: { "team-agency": { teams: [
 		b5Team("u23-mix-a", U23_TEAM_WS, [wb2Role("coordinator", "session-self")]),
 		b5Team("u23-mix-b", U23_ELSEWHERE_WS, [wb2Role("coordinator", "session-self")]),
 	] } },
@@ -11595,16 +11607,17 @@ const U26_TEAM = "u26-late-data";
 const U26_INCUMBENT = "u26-coordinator";
 const u26Team = b5Team(U26_TEAM, B5_WS, [wb2Role("coordinator", U26_INCUMBENT), wb2Role("worker-a", "u26-worker")]);
 const u26SavedRow = { id: "wd-u26-persisted", team: "", watcherSession: U26_INCUMBENT, targets: ["session-self"], silentMinutes: 10, intervalMinutes: 5, expiresAt: Date.now() + 12 * 3600_000, createdAt: Date.now(), origin: "manual" };
-const u26Env = setup({ sessions: [], useSettings: true, settingsSeed: { "team-link": {} }, extraAgents: [{ id: U26_INCUMBENT, status: "idle" }] });
+const u26Env = setup({ sessions: [], useSettings: true, settingsSeed: { "team-agency": {} }, extraAgents: [{ id: U26_INCUMBENT, status: "idle" }] });
 await waitForChain(u26Env, 1); // 后置链落定；此刻视图仍然是空的（真机那一刻的形状）
-const u26Ns = u26Env.settings.namespaces.get("team-link");
+const u26Ns = u26Env.settings.namespaces.get("team-agency");
 const u26Policy = __testing.policyFor(u26Env.ctx);
 const u26Notices = [];
 // 计数处理器：登记即被通知一次（scope 已 attach、数据为空）⇒ 记下当时看到的名册长度（= 0）。
 u26Policy.onAttach(() => { u26Notices.push(u26Policy.get().teams.length); });
 u26Ns.data.teams = [structuredClone(u26Team)];
 u26Ns.data.watchdogs = [structuredClone(u26SavedRow)];
-const u26Get = async () => { await u26Env.tool("team_link_roster").execute({ action: "get" }, execFor(u26Env.senderAgent)); };
+u26Ns.data.autoWatchdog = true; // fork default OFF; this upstream test covers opted-in attach rearm
+const u26Get = async () => { await u26Env.tool("team_agency_roster").execute({ action: "get" }, execFor(u26Env.senderAgent)); };
 await u26Get();
 await tick();
 await u26Get(); // 再来一次：**恰好一次** ⇒ 这里不许再多出一条
@@ -11617,12 +11630,12 @@ check("U26 数据后到 · 补一次通知: handler 在「scope 已 attach 但�
 // 真机那一次的形状（文件后端：scope 根本没有）—— 读数取 policy.json 本身（真机证据正是它的 mtime 与 watchdogs 条数）。
 const U26B_TEAM = "u26b-file";
 const u26bRow = { id: "wd-u26b-persisted", team: "", watcherSession: "session-self", targets: ["session-target"], silentMinutes: 10, intervalMinutes: 5, expiresAt: Date.now() + 12 * 3600_000, createdAt: Date.now(), origin: "manual" };
-const u26bEnv = setup({ sessions: [], policySeed: policyDoc({ teams: [b5Team(U26B_TEAM, B5_WS, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "u26b-worker")])], watchdogs: [u26bRow] }) });
+const u26bEnv = setup({ sessions: [], policySeed: policyDoc({ autoWatchdog: true, teams: [b5Team(U26B_TEAM, B5_WS, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "u26b-worker")])], watchdogs: [u26bRow] }) });
 await tick();
 // 落盘是异步的（原子写：写临时文件 → rename），所以**有界地等**那一条出现，不赌一个 tick。
 const u26bReadRows = async () => {
 	try {
-		return JSON.parse(await readFile(path.join(u26bEnv.policyHome, "team-link", "policy.json"), "utf8")).policy.watchdogs ?? [];
+		return JSON.parse(await readFile(path.join(u26bEnv.policyHome, "team-agency", "policy.json"), "utf8")).policy.watchdogs ?? [];
 	} catch {
 		return [];
 	}
@@ -11663,6 +11676,7 @@ const U27_D = "u27-lonely";
 const u27AutoForB = { id: "wd-u27-present", team: U27_B, watcherSession: "session-self", targets: ["u27-b-worker"], silentMinutes: 10, intervalMinutes: 10, expiresAt: Date.now() + 12 * 3600_000, createdAt: Date.now(), origin: __testing.WATCHDOG_ORIGIN_AUTO };
 const u27ManualRow = { id: "wd-u27-manual", team: null, watcherSession: "session-self", targets: ["u27-peer"], silentMinutes: 10, intervalMinutes: 5, expiresAt: Date.now() + 12 * 3600_000, createdAt: Date.now(), origin: __testing.WATCHDOG_ORIGIN_MANUAL };
 const u27Env = watchdogEnv({
+	autoWatchdog: true,
 	targets: { "u27-peer": { events: oneShotSurface(WD_NOW) } },
 	teams: [
 		b5Team(U27_A, B5_WS, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "u27-a-worker")]),
@@ -11674,10 +11688,10 @@ const u27Env = watchdogEnv({
 });
 await waitForChain(u27Env, 1);
 await tick();
-const u27NsBefore = JSON.stringify(u27Env.settings.namespaces.get("team-link").data);
+const u27NsBefore = JSON.stringify(u27Env.settings.namespaces.get("team-agency").data);
 const u27Lines = await wb4StatusLines(u27Env);
 const u27Line = u27Lines.find((line) => line.startsWith("attach 后置链（最近一次 ")) ?? "";
-const u27NsAfter = JSON.stringify(u27Env.settings.namespaces.get("team-link").data);
+const u27NsAfter = JSON.stringify(u27Env.settings.namespaces.get("team-agency").data);
 check("U27 三档齐全（状态卡 ③ 段里的一行）: rearm 计数 · 段同步变化数 · 按队补挂四态 + 首因 —— 三档都在同一行上，且该行落在看门狗段内（读数：" + u27Line + "）",
 	u27Line.startsWith("attach 后置链（最近一次 ")
 		// 3 = 两条种子注册（auto + manual）+ 补挂刚写进来的那条（A 队）—— 这一档同时把 FR-7 与 FR-10 串起来。
@@ -11720,7 +11734,7 @@ const u31Env = setup({
 	sessions: [],
 	useSettings: true,
 	settingsUpdateThrows: true, // store 拒写（夹具里那类「写入失败」）
-	settingsSeed: { "team-link": { teams: [b5Team(U31_TEAM, B5_WS, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "u31-worker")])] } },
+	settingsSeed: { "team-agency": { autoWatchdog: true, teams: [b5Team(U31_TEAM, B5_WS, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "u31-worker")])] } },
 });
 await waitForChain(u31Env, 1);
 await tick();
@@ -11734,7 +11748,7 @@ const u31Plan = await __testing.armTeamWatchdog(wbIsoUnitCtx, wbIsoUnitPolicy(as
 const u31Write = await __testing.armTeamWatchdog(wbIsoUnitCtx, wbIsoUnitPolicy(async () => { throw new Error("update refused"); }), wbIsoUnitWatchdog(() => {}), wbIsoUnitRequest);
 const u31Schedule = await __testing.armTeamWatchdog(wbIsoUnitCtx, wbIsoUnitPolicy(async () => {}), wbIsoUnitWatchdog(() => { throw new Error("schedule refused"); }), wbIsoUnitRequest);
 // 命令面（批 5 的 arm-team）同口径核对：写入失败这条路上它会走 skip 那句吗？——不该。
-const u31ArmOut = String(await u31Env.tool("team_link_watch").execute({ action: "arm-team" }, execFor(u31Env.senderAgent)));
+const u31ArmOut = String(await u31Env.tool("team_agency_watch").execute({ action: "arm-team" }, execFor(u31Env.senderAgent)));
 check("U31 arm-team 命令面同口径: store 拒写 ⇒ 命令回「补挂失败 —— 写入失败…」，不是非失败语义那句「未补挂」；U20 的 fail-open 判据不受影响（它走的是「现任空缺」那一支的 skip 路径：零注册 + 链照常 + 无 warn，逐字未动）· 读数：" + u31ArmOut.replace(/\n/gu, " ⏎ "),
 	u31ArmOut.includes("补挂失败 —— 写入失败（") && u31ArmOut.includes("本次没有落盘") && !u31ArmOut.includes("未补挂"));
 
@@ -11901,12 +11915,13 @@ check("批 D · U3 边界不变（红相＝让自愈绕过 `ctx.agents.get` 直�
 const WB6_TEAM = "wb6-clear";
 const WB6_PEER = "wb6-peer";
 const wb6Env = watchdogEnv({
+	autoWatchdog: true,
 	targets: { [WB6_PEER]: { events: oneShotSurface(WD_NOW) } },
 	teams: [b5Team(WB6_TEAM, B5_WS, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "wb6-worker")])],
 });
 await waitForChain(wb6Env, 1);
 await tick();
-const wb6Rows = () => wb6Env.settings.namespaces.get("team-link").data.watchdogs ?? [];
+const wb6Rows = () => wb6Env.settings.namespaces.get("team-agency").data.watchdogs ?? [];
 const wb6Reg = String(await wb6Env.watch.execute({ action: "register", targets: [WB6_PEER] }, execFor(wb6Env.senderAgent)));
 const wb6AutoId = at(wb6Rows().filter((entry) => entry.origin === "auto"), 0, {}).id;
 const wb6ManualId = at(wb6Rows().filter((entry) => entry.origin !== "auto"), 0, {}).id;
@@ -11958,15 +11973,15 @@ const wb6AutoTickDirect = __testing.tickMessage("session-self", "session-silent"
 /** auto 档正文的两条后置条件（§6.7）：不含 clear 建议 ＋ 点名全队工作台。 */
 const wb6AutoBodyOk = (text) => typeof text === "string" && text.length > 0
 	&& !/可用[^。]*clear/u.test(text) && !text.includes("误报或不再需要盯人可用")
-	&& text.includes("全队工作台") && !text.includes("误报或不再需要盯人可用 team_link_watch clear");
+	&& text.includes("全队工作台") && !text.includes("误报或不再需要盯人可用 team_agency_watch clear");
 check("批 D · U5 ② auto 的 tick 不得建议 clear（★ 红相①＝两档共用同一句正文 ⇒ 本条红；红相②＝调用点不传 origin ⇒ 端到端那半红）: 一条 origin=auto 的注册在观察者空闲时**照旧发告警 tick**（前置守卫：确实投了一条，否则本条会假绿 —— 这正是交付方原称「tick 只投手工」被代码推翻的那一支），而它的正文**不含**「可用 … clear」这类建议（连批 1 那句原话也不得出现），并**点名**该注册来自**全队工作台**；直调同一档（origin=auto）得到同样合格的一句",
 	alarmsOf(wb6AutoTickEnv).length === 1 && wb6AutoBodyOk(wb6AutoTickText) && wb6AutoBodyOk(wb6AutoTickDirect));
 // ③ 手工档：那句建议**逐字原样保留**（对它是准确的；批 1 的逐字断言 `silent-idle tick body is exactly…`
 //    同批仍绿）。`origin` 缺省（未归一化的历史行）与显式 "manual" 必须走**同一**支。
 const wb6ManualTickText = __testing.tickMessage("session-self", "session-silent", { verdict: "silent-idle", silenceMs: 60_000 }, WD_NOW, "manual").content[0].text;
 const wb6LegacyTickText = __testing.tickMessage("session-self", "session-silent", { verdict: "silent-idle", silenceMs: 60_000 }, WD_NOW).content[0].text;
-check("批 D · U5 ③ 手工的 tick 原样保留那句建议（红相＝把两档合成一句 / 顺手删掉手工那句 ⇒ 本条红）: origin=manual 的正文**逐字**保留「请用 team_link_list_sessions 复核后处置；误报或不再需要盯人可用 team_link_watch clear。」那句，且**不提**全队工作台；`origin` 缺省的历史行逐字节同句（两档的判据是 `=== \"auto\"` 的二值选择，未归一化也安全）",
-	wb6ManualTickText.includes("请用 team_link_list_sessions 复核后处置；误报或不再需要盯人可用 team_link_watch clear。")
+check("批 D · U5 ③ 手工的 tick 原样保留那句建议（红相＝把两档合成一句 / 顺手删掉手工那句 ⇒ 本条红）: origin=manual 的正文**逐字**保留「请用 team_agency_list_sessions 复核后处置；误报或不再需要盯人可用 team_agency_watch clear。」那句，且**不提**全队工作台；`origin` 缺省的历史行逐字节同句（两档的判据是 `=== \"auto\"` 的二值选择，未归一化也安全）",
+	wb6ManualTickText.includes("请用 team_agency_list_sessions 复核后处置；误报或不再需要盯人可用 team_agency_watch clear。")
 		&& wb6LegacyTickText === wb6ManualTickText
 		&& !wb6ManualTickText.includes("全队工作台")
 		&& wb6ManualTickText !== wb6AutoTickDirect);
@@ -12007,7 +12022,7 @@ const wb8Context = at(wb8Env.systemPrompt.liveContexts(), 1, { text: () => "" })
 wb8Context.text({});
 const wb8GateBefore = wb8Sections.turnGate.has(WB8_WORKER);
 wb8Env.setHiddenAgent(WB8_WORKER, true);
-await wb8Env.tool("team_link_roster").execute({ action: "upsert-team", team: "wb2-team" }, execFor(wb8Env.senderAgent));
+await wb8Env.tool("team_agency_roster").execute({ action: "upsert-team", team: "wb2-team" }, execFor(wb8Env.senderAgent));
 check("批 D · U8 门控缓存释放（红相＝只清注册不清缓存 ⇒ 本条红）: 代理消失 ⇒ 该会话的**门控缓存被清**（缓存只随注册活着，不泄漏），且注册表同批清空 —— 三条读数一起读（缓存 / 注册表 / 那两个 disposer 的记录）",
 	wb8GateBefore === true && wb8Sections.turnGate.has(WB8_WORKER) === false
 		&& wb8Sections.registered.has(WB8_WORKER) === false && wb8Sections.registered.size === 1
@@ -12104,7 +12119,7 @@ check("批 E · U5 ② N>1 处 ⇒ 占位符**带编号** `… 1/N`、`… 2/N`�
 check("批 E · U5 ③ 三处同样逐处编号，且**总处数**取自独立扫描（不是「替换到第几个」）",
 	u5Three.removed === 3 && u5Three.text.includes(framePh(1, 3)) && u5Three.text.includes(framePh(2, 3)) && u5Three.text.includes(framePh(3, 3)));
 // ★ U5 的第 ⑤ 条（「不静默在**真实回执**上成立」）落在下面 U1 那一段 —— 它读的是
-//   `team_link_team_append` 真跑出来的回执文本，只有在那一批夹具跑完之后才存在。
+//   `team_agency_team_append` 真跑出来的回执文本，只有在那一批夹具跑完之后才存在。
 
 // --- U6 零污染对照：含 token 的夹具去掉 token 之后，输出与**不含** token 的输入逐字节相同 ---
 // ★ 分歧修复轮（🟡#7 的同族缺陷）：这条夹具**必须真干净**（零命中）。旧写法把「20 词包裹」
@@ -12141,7 +12156,7 @@ const u7Thrown = [];
 const u7Env = setup({ sessions: [], useSettings: true, selfCwd: BE_WS });
 try {
 	__testing.setStripImpl(() => { throw new Error("batch-E U7 桩：消毒内部必抛"); });
-	const u7Out = await u7Env.tool("team_link_roster").execute({ action: "get", team: "u7-team" }, execFor(u7Env.senderAgent));
+	const u7Out = await u7Env.tool("team_agency_roster").execute({ action: "get", team: "u7-team" }, execFor(u7Env.senderAgent));
 	u7Thrown.push(String(u7Out));
 } catch (error) {
 	u7Thrown.push(`【抛出：${String(error?.message ?? error)}】`);
@@ -12177,9 +12192,9 @@ check("批 E · U11 ② 两处一次替换（一处裸包裹 ＋ 一处前缀形
 // 出模型可见文本，而 `render` 就是消毒挂在 `wellFormed` 上的那一处 ⇒ 「一个都没漏」是
 // **结构性**的，不是逐处记得。判据对每个工具**逐个**喂一个带毒返回值（模型可见文本不可能是
 // 调用方以外的字节 —— 这一面正是「返回值里出现什么都必须干净」），断言渲染出的每一个文本块都干净。
-// ★ 批 I 把清单与计数从 10 改到 11（新增 `team_link_block`，它也走 `textOutput()`）—— 这一格是
+// ★ 批 I 把清单与计数从 10 改到 11（新增 `team_agency_block`，它也走 `textOutput()`）—— 这一格是
 // 「同一份工具清单两处写、只改一处即红」的同类锁（清单本身 + 标签里的两个计数 + 长度断言）。
-const BE_TOOLS = ["team_link_recover", "team_link_list_sessions", "team_link_status", "team_link_export", "team_link_send", "team_link_watch", "team_link_roster", "team_link_team_read", "team_link_team_append", "team_link_rotate", "team_link_block"];
+const BE_TOOLS = ["team_agency_recover", "team_agency_list_sessions", "team_agency_status", "team_agency_export", "team_agency_send", "team_agency_watch", "team_agency_roster", "team_agency_team_read", "team_agency_team_append", "team_agency_rotate", "team_agency_block"];
 const u2BeEnv = setup({ sessions: [], useSettings: true, selfCwd: BE_WS });
 const u2Rows = BE_TOOLS.map((toolName) => {
 	const tool = u2BeEnv.tool(toolName);
@@ -12214,7 +12229,7 @@ check("批 E · U6 ⑤ **变异自证**（红相口径②）：把消毒缝换�
 	(() => {
 		const before = __testing.stripImplIsDefault();
 		const renderOf = (value) => {
-			const roster = u2BeEnv.tool("team_link_roster");
+			const roster = u2BeEnv.tool("team_agency_roster");
 			if (roster === undefined || typeof roster.output?.render !== "function") return "【render 面缺席】";
 			return String((roster.output.render({}, value) ?? [])[0]?.text ?? "");
 		};
@@ -12237,8 +12252,8 @@ check("批 E · U6 ⑤ **变异自证**（红相口径②）：把消毒缝换�
 check("批 E · U7 前置锚：跑完上面那次变异注入，消毒缝**已还原**成真实现（后续判据不许在一片坏掉的消毒上跑出假绿）",
 	__testing.stripImplIsDefault() === true);
 
-const u2ExecOut = await u2BeEnv.tool("team_link_roster").execute({ action: "get", team: FRAME_POISON2 }, execFor(u2BeEnv.senderAgent));
-check("批 E · U2 ② 端到端覆盖 `team_link_roster`（真 execute 路径：带毒 team 参数进拒绝文案 ⇒ 返回值干净，且两处占位符各带编号）",
+const u2ExecOut = await u2BeEnv.tool("team_agency_roster").execute({ action: "get", team: FRAME_POISON2 }, execFor(u2BeEnv.senderAgent));
+check("批 E · U2 ② 端到端覆盖 `team_agency_roster`（真 execute 路径：带毒 team 参数进拒绝文案 ⇒ 返回值干净，且两处占位符各带编号）",
 	frameClean(u2ExecOut) && String(u2ExecOut).includes(framePh(1, 2)) && String(u2ExecOut).includes(framePh(2, 2)));
 
 // --- U3 投递正文（FR-3） -------------------------------------------------------------
@@ -12248,7 +12263,7 @@ const u3BeEnv = setup({ sessions: [{ header: { id: "session-target", createdAt: 
 //   交给 `execute` 与 `presentationMeta` —— 另造一个 `{}` 只会得到空卡片（U13 的既有夹具
 //   就是这么写的，见 `receipt()`）。
 const u3Args = { targetSessionId: "session-target", message: FRAME_POISON2 };
-await u3BeEnv.tool("team_link_send").execute(u3Args, execFor(u3BeEnv.senderAgent));
+await u3BeEnv.tool("team_agency_send").execute(u3Args, execFor(u3BeEnv.senderAgent));
 const u3Delivered = at(u3BeEnv.targetCalls.followedup, 0, undefined);
 const u3Banner = u3Delivered === undefined ? "" : String(u3Delivered.content?.[0]?.text ?? "");
 check("批 E · U3 ① 投递 banner（写进**目标会话日志**的那一份）零命中，且两处都换成占位符（带编号 —— 处数由文本自证）",
@@ -12257,7 +12272,7 @@ check("批 E · U3 ② banner **保留了正文的其余字节**（消毒只动�
 	u3Banner.includes(FRAME_PROBE_A) && u3Banner.includes(FRAME_PROBE_B) && u3Banner.includes("📨 [跨会话消息"));
 check("批 E · U3 ③ 同一发的**结构化卡片**（`presentationMeta`，随 tool/result 入库、也是模型可见面）零命中，且两处占位符各带编号",
 	(() => {
-		const card = u3BeEnv.tool("team_link_send").output.presentationMeta(u3Args, "回执文本") ?? {};
+		const card = u3BeEnv.tool("team_agency_send").output.presentationMeta(u3Args, "回执文本") ?? {};
 		const blob = JSON.stringify(card);
 		return blob.length > 2 && frameClean(blob) && blob.includes(framePh(1, 2)) && blob.includes(framePh(2, 2));
 	})());
@@ -12322,10 +12337,10 @@ check("批 E · U4 ② `watchdogLines` 的返回**形状不变**（仍是 string
 	Array.isArray(u4WatchLines) && u4WatchLines.length === 1 && typeof u4WatchLines[0] === "string");
 
 // --- U1 黑板**盘上**零 token（FR-5）＋ U5 的「干净一行逐字不变」控制 -------------------
-const u1BeEnv = setup({ sessions: [], useSettings: true, selfCwd: BE_WS, settingsSeed: { "team-link": { teams: [teamRow({ name: BE_TEAM, workspace: BE_WS })] } } });
+const u1BeEnv = setup({ sessions: [], useSettings: true, selfCwd: BE_WS, settingsSeed: { "team-agency": { teams: [teamRow({ name: BE_TEAM, workspace: BE_WS })] } } });
 const u1Paths = { decisions: path.join(BE_WS, "team", BE_TEAM, "decisions.md"), tasks: path.join(BE_WS, "team", BE_TEAM, "tasks.md"), discipline: path.join(BE_WS, "team", BE_TEAM, "discipline.md") };
 const u1Exec = () => execFor(u1BeEnv.senderAgent);
-const u1Append = (args) => u1BeEnv.tool("team_link_team_append").execute(args, u1Exec());
+const u1Append = (args) => u1BeEnv.tool("team_agency_team_append").execute(args, u1Exec());
 const u1ControlLine = "控制行：ASCII 竖线 a|b 与单枚 " + FRAME_BAR + " 都原样";
 // ★ U5⑥ 的两条读数常量（**同源**：干净正文由 `framePh` 拼出，不手打占位符）—— 见下面 U5⑥ 的更正说明。
 const u1DecisionRaw = `带毒的裁决 ${frameTok("DSML", "</")} 收尾`;
@@ -12333,7 +12348,7 @@ const u1DecisionCleanText = `带毒的裁决 ${framePh(1, 1)} 收尾`;
 const u1DecisionEcho = await u1Append({ team: BE_TEAM, file: "decisions", line: u1DecisionRaw });
 const u1ControlOut = await u1Append({ team: BE_TEAM, file: "decisions", line: u1ControlLine });
 const u1PlanOut = await u1Append({ team: BE_TEAM, file: "tasks", kind: "plan", line: `带毒的派活 ${frameTok("parameter")}` });
-const u1Read = await u1BeEnv.tool("team_link_team_read").execute({ team: BE_TEAM }, u1Exec());
+const u1Read = await u1BeEnv.tool("team_agency_team_read").execute({ team: BE_TEAM }, u1Exec());
 const u1DisciplineHash = (() => {
 	// ★ 分歧修复轮（审计 ⑤）：探针按**实现的真实行形**取。实现是**两行**（`lib/index.js:6039`/`:6040`）：
 	//   段头 `--- discipline.md（整文件替换，带 baseHash 乐观锁）---`（有 discipline.md、**无** `baseHash=`），
@@ -12362,7 +12377,7 @@ check("批 E · U1 ④ 三条写面都照常成功（消毒不改既有校验语
 		&& String(u1DisciplineOut).includes("已替换 discipline.md"));
 check("批 E · U5 ⑤ 「无替换 ⇒ 逐字不变」在**写面**上成立：一行干净正文（含 ASCII 竖线 `|` 与单枚全角竖线）落盘后**逐字**就是它自己",
 	u1DecisionsDisk.includes(`| session-self | ${u1ControlLine}\n`));
-// ★ 本轮更正（父侧 2026-10-11 的第 7 条红）：旧断言的**前提不成立** —— `team_link_team_append` 的
+// ★ 本轮更正（父侧 2026-10-11 的第 7 条红）：旧断言的**前提不成立** —— `team_agency_team_append` 的
 //   回执**从不回显正文**（decisions 分支给的是 `已追加 decisions #N（author=…）→ <路径>` ＋ 行格式
 //   说明 ＋ `单行上限 2000 字符（本次 N 字符，§4.1）。`，批 F·甲前为 500），所以「回执里看得见占位符」结构性地不可能
 //   为真（与消毒无关）。本轮把它改成**真能观测、且不是恒真**的两半：
@@ -12463,7 +12478,7 @@ check("批 E · U8 ③ 扫描器本身**不是**恒真：对干净文本报 0（
 	frameHit(u6Clean) === 0);
 
 // ===========================================================================
-// 批 F（`team_link_team_append` 的长文本压力）—— 设计档
+// 批 F（`team_agency_team_append` 的长文本压力）—— 设计档
 // docs/2026-10-11-append-longtext-design.md §5 的 FR-1…FR-4 与 §8 的判据 U1…U5 / U7。
 // ★ **U6 不在本块**：它是**真机复测**（观测窗口 ≥7 天或该工具 ≥20 次调用，目标 ≤2 次），
 //   属父侧，套件结构上覆盖不到 —— 本块不冒充它。
@@ -12481,14 +12496,14 @@ const bfEnv = setup({
 	sessions: [],
 	useSettings: true,
 	selfCwd: BF_WS,
-	settingsSeed: { "team-link": { teams: [teamRow({ name: BF_TEAM, workspace: BF_WS })] } },
+	settingsSeed: { "team-agency": { teams: [teamRow({ name: BF_TEAM, workspace: BF_WS })] } },
 });
 const bfPaths = {
 	decisions: path.join(BF_WS, "team", BF_TEAM, "decisions.md"),
 	tasks: path.join(BF_WS, "team", BF_TEAM, "tasks.md"),
 };
-const bfAppend = (args) => bfEnv.tool("team_link_team_append").execute(args, execFor(bfEnv.senderAgent));
-const bfTeamRead = () => bfEnv.tool("team_link_team_read").execute({ team: BF_TEAM }, execFor(bfEnv.senderAgent));
+const bfAppend = (args) => bfEnv.tool("team_agency_team_append").execute(args, execFor(bfEnv.senderAgent));
+const bfTeamRead = () => bfEnv.tool("team_agency_team_read").execute({ team: BF_TEAM }, execFor(bfEnv.senderAgent));
 const bfDecisionsDisk = () => readFile(bfPaths.decisions, "utf8");
 const bfTasksDisk = () => readFile(bfPaths.tasks, "utf8");
 
@@ -12530,11 +12545,11 @@ check("批 F · U2 ①（★ 前置自证：样本长度确实是 639 码点、�
 		&& String(bfSampleOut).includes("已追加 decisions #3")
 		&& bfSampleDisk.startsWith(bfSampleBefore)
 		&& bfSampleDisk.includes(`| session-self | ${bfForensicSample}\n`));
-check("批 F · U2 ② 读面（`team_link_team_read`）把它**逐字**带回来（含末尾）：样本 == 盘上那一行 == 读面那一行（本批只动上限，**没有**动读面保真度）",
+check("批 F · U2 ② 读面（`team_agency_team_read`）把它**逐字**带回来（含末尾）：样本 == 盘上那一行 == 读面那一行（本批只动上限，**没有**动读面保真度）",
 	bfSampleRead.includes(`| ${bfForensicSample}`) && bfSampleDisk.includes(bfForensicSample) && bfForensicSample.endsWith(bfForensicTail));
 
 // --- U3（FR-2）：模型可见描述面与实现同批改准（不含「500」、含「2000」）----------------
-const bfAppendTool = bfEnv.tool("team_link_team_append");
+const bfAppendTool = bfEnv.tool("team_agency_team_append");
 const bfAppendDesc = String(bfAppendTool?.description ?? "");
 const bfLineParamDesc = String(bfAppendTool?.parameters?.properties?.line?.description ?? "");
 const bfFileParamDesc = String(bfAppendTool?.parameters?.properties?.file?.description ?? "");
@@ -12624,7 +12639,7 @@ const bfTasksOnDisk = await bfTasksDisk();
 const bfDiskRows = bfTasksOnDisk.trim().split("\n");
 const bfLongRowOnDisk = bfDiskRows[bfDiskRows.length - 1] ?? "";
 const bfTeamReadText = String(await bfTeamRead());
-const bfStatusText = String(await bfEnv.tool("team_link_status").execute({ team: BF_TEAM }, execFor(bfEnv.senderAgent)));
+const bfStatusText = String(await bfEnv.tool("team_agency_status").execute({ team: BF_TEAM }, execFor(bfEnv.senderAgent)));
 const bfPanelPayload = await __testing.buildPanelPayload(bfEnv.ctx, __testing.policyFor(bfEnv.ctx), { sessionId: "" });
 const bfPanelTailRows = (bfPanelPayload?.tasksTail?.lines ?? []).filter((line) => line.startsWith("    "));
 const bfShownRow = __testing.forDisplay(bfLongRowOnDisk);
@@ -12638,7 +12653,7 @@ check("批 F · U5 ② 前置自证（★ 负相，不空转）：探针行真�
 check("批 F · U5 ③ 【盘上一字不动】那条长行在 `tasks.md` 上**逐字节**就是写入内容（含行尾那一整段），盘上**没有**省略标记 —— 截断不在写入路径上（写入路径上截断 ⇒ 本条红）",
 	String(bfLongPlanOut).includes("已追加 tasks #2") && bfTasksOnDisk.includes("| " + bfLongRow + "\n")
 		&& bfTasksOnDisk.includes(bfRowTail) && !bfTasksOnDisk.includes("…（已截断"));
-check("批 F · U5 ④ 【读面一字不动】`team_link_team_read` 把全文**逐字**带回来（含行尾那一整段）：读面保真度不受显示截断影响",
+check("批 F · U5 ④ 【读面一字不动】`team_agency_team_read` 把全文**逐字**带回来（含行尾那一整段）：读面保真度不受显示截断影响",
 	bfTeamReadText.includes(bfLongRowOnDisk) && bfTeamReadText.includes(bfRowTail));
 check("批 F · U5 ⑤ 【显示面①：状态卡第 ⑥ 段】原文换成截断形态（四空格缩进 + `forDisplay(原文行)`，结尾是点名出处的省略标记），且**行尾那一整段不出现在状态卡里**",
 	bfStatusText.includes("--- 台账尾") && bfStatusText.split("\n").some((line) => line === "    " + bfShownRow)
@@ -12684,12 +12699,12 @@ rmSync(TEAM_TMP, { recursive: true, force: true });
 /** ★ D3（分歧修复轮）：本块的时钟面 —— **锚真墙钟**（理由见上）。 */
 const RG_NOW = Date.now();
 /** 命名空间里落过的 `watchdogs` 补丁数 —— 「续期到底写没写」只能靠写次数读出来（U3 的写频判据）。 */
-const rgWatchdogWrites = (env) => env.settings.namespaces.get("team-link").updates.filter((patch) => Object.prototype.hasOwnProperty.call(patch, "watchdogs")).length;
+const rgWatchdogWrites = (env) => env.settings.namespaces.get("team-agency").updates.filter((patch) => Object.prototype.hasOwnProperty.call(patch, "watchdogs")).length;
 /**
  * 把注册行种进命名空间（**必须在 attach 后置链落定之后再调用**，见块头 D3/推论）。
  * 直接改命名空间的 `data` = 「盘上本来就有这些行」那种现实，不经过任何工具入口。
  */
-const rgPlant = (env, rows) => { env.settings.namespaces.get("team-link").data.watchdogs = rows; };
+const rgPlant = (env, rows) => { env.settings.namespaces.get("team-agency").data.watchdogs = rows; };
 /** 本批的夹具名册行（规范形状，与 b5Team 同源；默认协调者 = 调用会话、一名队员）。 */
 const rgTeam = (name, roles = undefined, workspace = B5_WS) =>
 	b5Team(name, workspace, roles ?? [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "session-peer")]);
@@ -12917,7 +12932,7 @@ const rgDriftEnv = watchdogEnv({
 await waitForChain(rgDriftEnv, 1);
 const rgDriftBefore = rgAutoRow(rgDriftEnv, "rg-drift");
 // 成员漂移：往名册里加一名新成员（**直接改命名空间** = 用户在设置 UI 里改 teams 那条路）。
-rgDriftEnv.settings.namespaces.get("team-link").data.teams[0].roles.push(structuredClone(wb2Role("worker-b", "session-peer-2")));
+rgDriftEnv.settings.namespaces.get("team-agency").data.teams[0].roles.push(structuredClone(wb2Role("worker-b", "session-peer-2")));
 await rgDriftEnv.watchdog.patrol({ now: RG_NOW });
 const rgDriftAfter = rgAutoRow(rgDriftEnv, "rg-drift");
 check("批 G · U9 `targets` 按名册重导出（红相＝续期保留旧 `targets`（＝今天的隐性缺口）⇒ 本条红）: 名册有效 + 窗口内 + **成员漂移**夹具 ⇒ 续期后 `targets` **含新成员**；★ 负相自证：续期**之前**那一行的 `targets` 只有旧成员（新成员确实是巡逻之后才进来的）",
@@ -12936,13 +12951,13 @@ const rgFailOpenEnv = watchdogEnv({
 await waitForChain(rgFailOpenEnv, 1);
 const rgFailOpenBefore = rgAutoRow(rgFailOpenEnv, "rg-fail-open");
 // 打桩：store 拒写（真机那类 settings 服务抖动）。**只打这一处**，patrol 自身照走真实现。
-// ★ 修复轮：旧写法 `rgFailOpenEnv.settings.namespaces.get("team-link").update = async () => { throw … }`
+// ★ 修复轮：旧写法 `rgFailOpenEnv.settings.namespaces.get("team-agency").update = async () => { throw … }`
 //   打在**死代码**上 —— namespace state 没有 `update` 字段，插件调的是 `settings.register()` 返回的
 //   **scope** 上的 `update`（见本文件 `makeSettings` 的 scope 工厂）。⇒ 异常从未抛出、续期真的写盘成功，
 //   本条判据**假绿**（自称守住 fail-open，实际没走到那条路径；删掉 try/catch 它照样绿）。
 //   现在打的是桩里的**活查开关** `state.updateRefusal`（夹具注入 Error）⇒ 插件真到达的那一句 `update`
 //   会当场抛出，`lib/index.js` 里 `renewAutoRowIfStillValid` 的 try/catch 才**真的**被触发。
-const rgFailOpenNs = rgFailOpenEnv.settings.namespaces.get("team-link");
+const rgFailOpenNs = rgFailOpenEnv.settings.namespaces.get("team-agency");
 // ★ 下面那条**鉴别性读数**的基准：巡逻前那一刻盘上的 `watchdogs` 补丁数 —— 紧接的前置自证断言它是 0
 //   （「开关打开前没人写过」），这里把它绑成一个名字，让最后那半句读起来是「巡逻带来的增量」。
 const rgFailOpenWritesBefore = rgWatchdogWrites(rgFailOpenEnv);
@@ -12981,7 +12996,7 @@ const rgTraceList = String(await rgTraceEnv.watch.execute({ action: "list" }, ex
 const rgTraceStatusLines = await wb4StatusLines(rgTraceEnv);
 const rgTraceSection = wb4SectionOf(rgTraceStatusLines, "--- 看门狗（policy.watchdogs；").join("\n");
 const rgTraceStamp = stampOf(RG_NOW);
-check("批 G · U7 留痕可核（红相＝不把 `renewedAt` 加进 `watchdogList` 的**归一化白名单** ⇒ 字段每次读写循环都被静默丢掉、渲染里看不到 ⇒ 本条红）: 续期之后 —— `team_link_watch action=list` 与状态卡第 ③ 段**两处**渲染里都出现「上次续期 " + rgTraceStamp + "」（两处共用同一份字节）",
+check("批 G · U7 留痕可核（红相＝不把 `renewedAt` 加进 `watchdogList` 的**归一化白名单** ⇒ 字段每次读写循环都被静默丢掉、渲染里看不到 ⇒ 本条红）: 续期之后 —— `team_agency_watch action=list` 与状态卡第 ③ 段**两处**渲染里都出现「上次续期 " + rgTraceStamp + "」（两处共用同一份字节）",
 	rgTraceList.includes("上次续期 " + rgTraceStamp) && rgTraceSection.includes("上次续期 " + rgTraceStamp));
 check("批 G · U7 归一化不丢字段（★ 直接读归一化之后的视图，不靠渲染间接推断）: `policy.get().watchdogs` 里那一行**既有** `renewedAt`（=== RG_NOW）也有 `createdAt`（夹具原值）—— 读写一个来回之后两者都还在",
 	(() => {
@@ -13024,6 +13039,7 @@ check("批 G · U7 未续期的行如实渲染「上次续期（从未续期）�
 const rgColdTeam = "rg-cold";
 const rgColdCreatedAt = 1_700_000_000_000;
 const rgColdEnv = watchdogEnv({
+	autoWatchdog: true,
 	teams: [rgTeam(rgColdTeam, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "session-peer"), wb2Role("worker-b", "session-peer-2")])],
 	watchdogs: [{ id: "wd-rg-cold", team: rgColdTeam, watcherSession: "session-self", targets: ["session-peer"], silentMinutes: 10, intervalMinutes: 10, expiresAt: RG_NOW - 3600_000, createdAt: rgColdCreatedAt, origin: "auto" }],
 });
@@ -13078,6 +13094,7 @@ check("批 G · U5 ② 两趟 `/team_session`（走那条**无 existing 守卫**
 //      周期 ensure 被自己的去抖挡住 ⇒「重铸」这个读数根本推不动（绿得毫无意义）；
 //   ③ 全程用**同一注入时钟面** `RG_NOW`（它本身锚墙钟，见块头）—— 不再混用 `Date.now()` 与 `WD_NOW`。
 const rgRespawnEnv = watchdogEnv({
+	autoWatchdog: true,
 	targets: { "session-peer": { events: oneShotSurface(RG_NOW - 120_000) } },
 	teams: [rgTeam("rg-respawn")],
 	watchdogs: [rgRow("wd-rg-respawn", "rg-respawn", { remainingMs: 60 * 60_000 })],
@@ -13110,6 +13127,7 @@ check("批 G · U6 FR-R3 复活（红相＝撤掉巡逻尾部的周期 ensure �
 //   新行**同轮**铸出」，并把两半都钉住（旧 id 消失 ＋ 它的定时器清掉；新行在场 ＋ 它的定时器挂上）。
 const RG_NEW_COORD = "rg-new-coordinator";
 const rgHandoverEnv = watchdogEnv({
+	autoWatchdog: true,
 	targets: { "session-peer": { events: oneShotSurface(RG_NOW - 120_000) }, [RG_NEW_COORD]: { events: oneShotSurface(RG_NOW - 120_000) } },
 	teams: [rgTeam("rg-handover")],
 	watchdogs: [rgRow("wd-rg-old-coord", "rg-handover", { remainingMs: 60 * 60_000, watcherSession: "session-self" })],
@@ -13117,7 +13135,7 @@ const rgHandoverEnv = watchdogEnv({
 await waitForChain(rgHandoverEnv, 1);
 // 换届：名册的 coordinator 换成新会话（**直接改命名空间** = 一次换人落定之后的现实）；同时把旧行改成已过期
 // —— 名册门失效 ⇒ 它照旧被 TTL 收掉（**不**被续成永生僵尸）。
-rgHandoverEnv.settings.namespaces.get("team-link").data.teams[0].roles = [structuredClone(wb2Role("coordinator", RG_NEW_COORD)), structuredClone(wb2Role("worker-a", "session-peer"))];
+rgHandoverEnv.settings.namespaces.get("team-agency").data.teams[0].roles = [structuredClone(wb2Role("coordinator", RG_NEW_COORD)), structuredClone(wb2Role("worker-a", "session-peer"))];
 const rgHandoverOldRow = b5Watchdogs(rgHandoverEnv).find((entry) => entry.id === "wd-rg-old-coord");
 rgHandoverOldRow.expiresAt = RG_NOW - 1000;
 await rgHandoverEnv.watchdog.patrol({ now: RG_NOW });
@@ -13138,7 +13156,7 @@ check("批 G · U5/U10 第四面 不做外层预扫（快照陷阱）: 一次**�
 	rgLiveAfter !== null && b5Watchdogs(rgLiveEnv).some((entry) => entry.id === rgLiveAfter.id && entry.expiresAt === RG_NOW + 12 * 3600_000));
 
 // ---------------------------------------------------------------------------
-// 批 H（删团队）：`team_link_roster action=delete` —— 判据 U1…U11（＋ NF-H5）
+// 批 H（删团队）：`team_agency_roster action=delete` —— 判据 U1…U11（＋ NF-H5）
 // 标识符统一 `Dh` 中缀（批 E 的教训：顶格声明重名 = 整档解析失败）。
 // 设计档：docs/2026-10-12-team-delete-design.md §5 FR-H1…H4 · §6 · §8
 // ---------------------------------------------------------------------------
@@ -13165,7 +13183,7 @@ function h8DhRow({ name = h8DhTeam, writer = "coordinator", current = "session-s
 	return { name, createdAt: h8DhNow, workspace, policy: { writer }, roles: [__testing.roleRecord({ role: "coordinator", current, history: entries })] };
 }
 
-const h8DhRosterOf = (env) => env.tool("team_link_roster");
+const h8DhRosterOf = (env) => env.tool("team_agency_roster");
 /** Y7 纪律：本块的每一次被断言的工具调用都收成一个**字符串读数** —— 工具若抛错（参数校验 /
  * 夹具脚本耗尽 / 意外的 TypeError），红相要报 FAIL，**不许把整轮打崩**（那样连 `assertion total`
  * 都打印不出来，红相就说不清自己的规模）。`rejects` 是本文件既有的 Y7-safe 调用器。 */
@@ -13382,11 +13400,11 @@ check("批 H · U9 ★ US-H2 被钉死 · 已退役（vacant）那半边 —— 
 
 // --- U10: 写盘抛错 ⇒ 行仍在、如实报错 ------------------------------------------
 const h8DhThrowEnv = setup({ sessions: [], useSettings: true, settingsUpdateThrows: true, askScript: ["确认删除"], selfCwd: h8DhWs });
-const h8DhThrowNs = h8DhThrowEnv.settings.namespaces.get("team-link");
+const h8DhThrowNs = h8DhThrowEnv.settings.namespaces.get("team-agency");
 h8DhThrowNs.data.teams = __testing.normalizeTeams([h8DhRow()]);
 await tick();
 await tick();
-const h8DhThrowOut = await h8DhOut(h8DhThrowEnv.tool("team_link_roster"), { action: "delete", team: h8DhTeam }, execFor(h8DhThrowEnv.senderAgent));
+const h8DhThrowOut = await h8DhOut(h8DhThrowEnv.tool("team_agency_roster"), { action: "delete", team: h8DhTeam }, execFor(h8DhThrowEnv.senderAgent));
 check("批 H · U10 写盘抛错 ⇒ 行仍在、如实报错（红相＝吞掉异常、报「已删除」而名册没变 ⇒ 红）: 返回文本**如实说失败**且**零成功措辞**，名册行仍在（同一个现任）",
 	h8DhThrowOut.startsWith("删除失败：") && h8DhThrowOut.includes("写入设置失败") && h8DhThrowOut.includes("名册行仍在") && !h8DhThrowOut.includes("已删除")
 		&& h8DhThrowNs.data.teams.length === 1 && h8DhThrowNs.data.teams[0].roles[0].current === "session-self");
@@ -13496,7 +13514,7 @@ const biExtraAgents = () => [{ id: BI_PEER, status: "idle" }, { id: BI_THIRD, st
  */
 function biBlockEnv({ askScript = [], pairs = [], trustedSenders = [], rememberTargets = [], blocks = [], blockedSenders = [], receiveMode = undefined, useSettings = true, policySeed = undefined } = {}) {
 	const env = setup({ useSettings, askScript, selfCwd: TEAM_WS, extraAgents: biExtraAgents(), policySeed });
-	const ns = env.settings === undefined ? undefined : env.settings.namespaces.get("team-link");
+	const ns = env.settings === undefined ? undefined : env.settings.namespaces.get("team-agency");
 	if (ns !== undefined) {
 		if (pairs.length > 0) ns.data.pairs = structuredClone(pairs);
 		if (trustedSenders.length > 0) ns.data.trustedSenders = [...trustedSenders];
@@ -13508,8 +13526,8 @@ function biBlockEnv({ askScript = [], pairs = [], trustedSenders = [], rememberT
 	return {
 		...env,
 		ns,
-		send: env.tool("team_link_send"),
-		blockTool: env.tool("team_link_block"),
+		send: env.tool("team_agency_send"),
+		blockTool: env.tool("team_agency_block"),
 		store: () => __testing.policyFor(env.ctx),
 		view: () => __testing.policyFor(env.ctx).get(),
 		blocks: () => (ns?.data.blocks ?? []),
@@ -13533,10 +13551,10 @@ check("批 I · U1 ② 写入面（红相＝schema 未声明该键 ⇒ 命名空
 
 // U1 ③ —— 归一化面：一份**没有** `blocks` 键的旧 policy.json（file backend，§9「重启/升级」那一行）。
 const biU1FileEnv = biBlockEnv({ useSettings: false, policySeed: policyDoc({ receiveMode: "ask", teams: [] }) });
-const biU1FilePlace = (await biU1FileEnv.tool("team_link_roster").execute({ action: "get" }, execFor(biU1FileEnv.senderAgent))).split("\n")[0];
+const biU1FilePlace = (await biU1FileEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(biU1FileEnv.senderAgent))).split("\n")[0];
 check("批 I · U1 ③ 归一化面（红相＝归一化不补这个键 ⇒ 读出来是 `undefined`，`isBlocked` 当场抛 ⇒ 本条红）: 缺 `blocks` 键的旧档 ⇒ 归一化视图给出 `[]`（不是 `undefined`）；且落点首行仍是三态里的「存储：文件 <绝对路径>」（U19 的落点半句在本批后仍绿）",
 	Array.isArray(biU1FileEnv.view().blocks) && biU1FileEnv.view().blocks.length === 0
-		&& biU1FilePlace === `存储：文件 ${path.join(biU1FileEnv.policyHome, "team-link", "policy.json")}`);
+		&& biU1FilePlace === `存储：文件 ${path.join(biU1FileEnv.policyHome, "team-agency", "policy.json")}`);
 
 // --- U2 / U13: 写入配对化 + 必记 `by` ---------------------------------------------
 const biWrite = biBlockEnv({ askScript: ["发送", "拒绝并屏蔽该会话"] });
@@ -13550,9 +13568,9 @@ check("批 I · U2 写入配对化（红相＝仍往 `blockedSenders` 里塞 `se
 		&& JSON.stringify(biWrite.legacy()) === biWriteLegacyBefore && biWrite.legacy().length === 0);
 check("批 I · U13 写入必记 `by`（红相＝不写 `by` / 写成发送方 ⇒ 本条红，且 U14 会跟着红）: 那一条的 `by` 就是**点屏蔽的那一方**（当事接收方 B），不是发送方 A、也不是空",
 	biWriteEntry.by === BI_PEER && biWriteEntry.by !== BI_SELF && biWriteEntry.by !== "");
-check("批 I · U8 文案（对话框那一处；红相＝只说「已屏蔽」、不说出口 ⇒ 本条红）: 拒绝文案点名**谁挡的**（目标会话 B）与**怎么解**（`team_link_block action=unblock` ＋ 这一对的两个 id ＋「只有发起屏蔽的一方可以解除」）",
+check("批 I · U8 文案（对话框那一处；红相＝只说「已屏蔽」、不说出口 ⇒ 本条红）: 拒绝文案点名**谁挡的**（目标会话 B）与**怎么解**（`team_agency_block action=unblock` ＋ 这一对的两个 id ＋「只有发起屏蔽的一方可以解除」）",
 	biWriteOut.includes("拒绝并屏蔽") && biWriteOut.includes(BI_PEER)
-		&& biWriteOut.includes("team_link_block action=unblock")
+		&& biWriteOut.includes("team_agency_block action=unblock")
 		&& biWriteOut.includes(`a=${biCanon(BI_PEER, BI_SELF).a}`) && biWriteOut.includes(`b=${biCanon(BI_PEER, BI_SELF).b}`)
 		&& biWriteOut.includes("只有发起屏蔽的一方可以解除"));
 
@@ -13574,9 +13592,9 @@ check("批 I · U4 只挡那一对（★ 红相＝检查仍是全局判断 / 仍
 		&& biScopeCB.includes("已投递") && biScopeBC.includes("已投递")
 		&& !biScopeCB.includes("屏蔽") && !biScopeBC.includes("屏蔽")
 		&& biScope.calls(BI_PEER).followedup.length === 1 && biScope.calls(BI_THIRD).followedup.length === 1);
-check("批 I · U8 文案（收件检查那一处的**配对**分支；红相＝只说「已屏蔽」、不点名发起方也不给出口 ⇒ 本条红）: 点名**谁挡的**（发起方 B ＝条目的 `by`）与**怎么解**（`team_link_block action=unblock` ＋ 这一对的两个 id）",
+check("批 I · U8 文案（收件检查那一处的**配对**分支；红相＝只说「已屏蔽」、不点名发起方也不给出口 ⇒ 本条红）: 点名**谁挡的**（发起方 B ＝条目的 `by`）与**怎么解**（`team_agency_block action=unblock` ＋ 这一对的两个 id）",
 	biScopeAgain.includes(`由 ${BI_PEER} 发起`) && biScopeAgain.includes("只有发起屏蔽的一方")
-		&& biScopeAgain.includes("team_link_block action=unblock")
+		&& biScopeAgain.includes("team_agency_block action=unblock")
 		&& biScopeAgain.includes(`a=${biCanon(BI_PEER, BI_SELF).a}`) && biScopeAgain.includes(`b=${biCanon(BI_PEER, BI_SELF).b}`));
 
 // --- U5: 旧格式仍挡（NF-I3：不静默放开）＋ 标注「范围偏大」 ------------------------
@@ -13585,7 +13603,7 @@ const biLegacyOut = await biLegacy.send.execute({ targetSessionId: BI_PEER, mess
 const biLegacyThird = await biLegacy.send.execute({ targetSessionId: BI_PEER, message: "第三方不受牵连" }, biLegacy.execAs(BI_THIRD));
 check("批 I · U5 旧格式仍挡 + 文案标注（红相＝迁移时清空旧名单 ⇒ 保护失效；文案不标注「旧格式 / 范围偏大」⇒ 本条红）: 旧格式那一支**仍拒收**，文案说明它是**旧格式**且**范围偏大**，并给出可执行的清除指引；同一条旧记录**不挡别的发送方**（旧名单按发送方判，不是「谁都别发」）",
 	biLegacyOut.includes("已屏蔽来自当前会话的消息") && biLegacyOut.includes("旧格式") && biLegacyOut.includes("范围偏大")
-		&& biLegacyOut.includes(`team_link_block action=clear-legacy sender=${BI_SELF}`)
+		&& biLegacyOut.includes(`team_agency_block action=clear-legacy sender=${BI_SELF}`)
 		&& biLegacyOut.includes("被该条目挡住的发送方本人不能清自己的条目")
 		&& biLegacyThird.includes("已投递"));
 
@@ -13655,7 +13673,7 @@ const biLcSince = biLc.ns.updates.length;
 const biLcSelf = await biLc.blockTool.execute({ action: "clear-legacy", sender: BI_SELF }, execFor(biLc.senderAgent));
 check("批 I · U18① 受益方不能自己动手（红相＝不校验 `selfId` ⇒ 被挡的发送方自己就把条目清了 ⇒ 本条红）: A（正是那条旧记录挡住的发送方）调用 clear-legacy ⇒ **拒绝 + 零写入**，文案点名「受益方不能自己动手」并指路由**别的**会话清",
 	biLcSelf.includes("清除失败") && biLcSelf.includes("受益方不能自己动手")
-		&& biLcSelf.includes(`team_link_block action=clear-legacy sender=${BI_SELF}`)
+		&& biLcSelf.includes(`team_agency_block action=clear-legacy sender=${BI_SELF}`)
 		&& biLc.ns.updates.length === biLcSince
 		&& sameJson(biLc.legacy(), ["session-blocked-one", BI_SELF, "session-blocked-two"]));
 const biLcAbsent = await biLc.blockTool.execute({ action: "clear-legacy", sender: "session-not-listed" }, biLc.execAs(BI_THIRD));
@@ -13676,9 +13694,9 @@ check("批 I · U15 `action=list` 分组呈现（红相＝两类混排 / 旧格�
 		// `biCanon(BI_PEER, BI_THIRD)`）；此前这里钉死的是 `a=BI_SELF b=BI_THIRD`（`session-self ↔ session-worker-c`），
 		// 而那一对在本夹具里**只是 `pairs`（信任配对）、不是屏蔽条目** ⇒ 判据超出规格（§5 FR-I4 只要求「分组呈现」、
 		// §8 U15 只要求「分成两组 + 旧格式标注 + 解除指引」、§9 只要求「分开展示」，全档没有一行钉死指引里的 id 对）。
-		&& biListOut.includes(`team_link_block action=unblock a=${biCanon(BI_PEER, BI_THIRD).a} b=${biCanon(BI_PEER, BI_THIRD).b}`)
-		&& biListOut.includes(`team_link_block action=clear-legacy sender=${BI_SELF}`)
-		&& biListOut.includes("team_link_block action=clear-legacy sender=session-blocked-two"));
+		&& biListOut.includes(`team_agency_block action=unblock a=${biCanon(BI_PEER, BI_THIRD).a} b=${biCanon(BI_PEER, BI_THIRD).b}`)
+		&& biListOut.includes(`team_agency_block action=clear-legacy sender=${BI_SELF}`)
+		&& biListOut.includes("team_agency_block action=clear-legacy sender=session-blocked-two"));
 const biListEmpty = await biU1Env.blockTool.execute({ action: "list" }, execFor(biU1Env.senderAgent));
 check("批 I · U15 负相（空集也分组、也如实说「无」，不谎报条数）: 一条屏蔽都没有时 `list` 仍出两个组头、两处「（无）」，条数报 0/0",
 	biListEmpty.includes("配对屏蔽 0 条 / 旧格式屏蔽 0 条") && biListEmpty.includes("【配对屏蔽】") && biListEmpty.includes("范围偏大（旧格式）")
@@ -13729,7 +13747,7 @@ check("批 I · U20 `by ∉ {a,b}` 的条目被归一化丢弃（红相＝归一
 const biW = biBlockEnv({ askScript: ["发送", "拒绝并屏蔽该会话"], blockedSenders: ["session-blocked-one"] });
 await tick();
 await tick();
-const biWFile = path.join(biW.policyHome, "team-link", "policy.json");
+const biWFile = path.join(biW.policyHome, "team-agency", "policy.json");
 const biWFileBefore = existsSync(biWFile) ? await readFile(biWFile, "utf8") : null;
 const biWSince = biW.ns.updates.length;
 await biW.send.execute({ targetSessionId: BI_PEER, message: "写路径①：blockSender" }, execFor(biW.senderAgent));
@@ -13739,7 +13757,7 @@ const biWUnblockPatches = biW.ns.updates.slice(biWSince + biWBlockPatches.length
 await biW.blockTool.execute({ action: "clear-legacy", sender: "session-blocked-one" }, biW.execAs(BI_THIRD));
 const biWClearPatches = biW.ns.updates.slice(biWSince + biWBlockPatches.length + biWUnblockPatches.length);
 const biWFileAfter = existsSync(biWFile) ? await readFile(biWFile, "utf8") : null;
-check("批 I · U19 落点不变量（红相＝双写 / 绕开 `policy.update` 直接写文件 / 顺手带上第二个键 ⇒ 本条红）: 三个写路径（`blockSender` / `unblockPair` / `clearLegacy`）**各恰一笔** `policy.update`、补丁**只含那一个键**（`blocks` · `blocks` · `blockedSenders`），且同一窗口内对落点文件（`<policyHome>/team-link/policy.json`）**没有一个字节的直接文件写** —— 本夹具是 settings 在位环境，那一份文件**两态都不存在**，故此半句在本夹具里判的是「本次动作**没有新建**它」（文件若为 settings 在位所新建 ⇒ 两态里至少一个不是 `null` ⇒ 本条红；真正的文件后端落点由 U1③ 承接 —— 那一档下 `policy.update` **本身就会合法写**这份文件，故它的判据是落点首行三态，**不做**字节比对）",
+check("批 I · U19 落点不变量（红相＝双写 / 绕开 `policy.update` 直接写文件 / 顺手带上第二个键 ⇒ 本条红）: 三个写路径（`blockSender` / `unblockPair` / `clearLegacy`）**各恰一笔** `policy.update`、补丁**只含那一个键**（`blocks` · `blocks` · `blockedSenders`），且同一窗口内对落点文件（`<policyHome>/team-agency/policy.json`）**没有一个字节的直接文件写** —— 本夹具是 settings 在位环境，那一份文件**两态都不存在**，故此半句在本夹具里判的是「本次动作**没有新建**它」（文件若为 settings 在位所新建 ⇒ 两态里至少一个不是 `null` ⇒ 本条红；真正的文件后端落点由 U1③ 承接 —— 那一档下 `policy.update` **本身就会合法写**这份文件，故它的判据是落点首行三态，**不做**字节比对）",
 	biWBlockPatches.length === 1 && Object.keys(biWBlockPatches[0]).join(",") === "blocks"
 		&& biWUnblockPatches.length === 1 && Object.keys(biWUnblockPatches[0]).join(",") === "blocks"
 		&& biWClearPatches.length === 1 && Object.keys(biWClearPatches[0]).join(",") === "blockedSenders"
@@ -13757,13 +13775,13 @@ const biReadmeSource = await readFile(fileURLToPath(new URL("./README.md", impor
 const biChangelogSource = await readFile(fileURLToPath(new URL("./CHANGELOG.md", import.meta.url)), "utf8");
 const biBacklogSource = await readFile(fileURLToPath(new URL("./docs/backlog.md", import.meta.url)), "utf8");
 // ★ 批 T 的同改：本锁钉的「架构图计数行」由 11 抬到 **12**（批 T 新增第 12 个工具
-//   `team_link_team_archive`，FR-T2）—— 判据本体（「计数行 == 实际工具数」）一字未变，只是跟着
+//   `team_agency_team_archive`，FR-T2）—— 判据本体（「计数行 == 实际工具数」）一字未变，只是跟着
 //   工具数一起走（NF-T7：计数与列表同改；原文的 11 是历史锚）。
-check("批 I · U9 文档同步（红相＝漏任何一处 ⇒ 本条红）: 新工具在册（工具 description 点名三个动作与两条权限口径 · README 能力清单含 `team_link_block` ＋ 架构图计数行同批改成 **12**（★ 批 I 原文是 11：批 T 新增 `team_link_team_archive` 之后本锁的数字同改，判据本体未变）· CHANGELOG 有本批条目 · backlog 的 **B-2 标 ✅** 且 **B-3 仍在册**（重立即红））",
+check("批 I · U9 文档同步（红相＝漏任何一处 ⇒ 本条红）: 新工具在册（工具 description 点名三个动作与两条权限口径 · README 能力清单含 `team_agency_block` ＋ 架构图计数行同批改成 **12**（★ 批 I 原文是 11：批 T 新增 `team_agency_team_archive` 之后本锁的数字同改，判据本体未变）· CHANGELOG 有本批条目 · backlog 的 **B-2 标 ✅** 且 **B-3 仍在册**（重立即红））",
 	biU1Env.blockTool.description.includes("list") && biU1Env.blockTool.description.includes("unblock") && biU1Env.blockTool.description.includes("clear-legacy")
 		&& biU1Env.blockTool.description.includes("只有发起屏蔽的那一方") && biU1Env.blockTool.description.includes("本人")
-		&& biReadmeSource.includes("team_link_block") && biReadmeSource.includes("12 个工具 + 2 条 / 命令")
-		&& biChangelogSource.includes("team_link_block") && biChangelogSource.includes("批 I")
+		&& biReadmeSource.includes("team_agency_block") && biReadmeSource.includes("12 个工具 + 2 条 / 命令")
+		&& biChangelogSource.includes("team_agency_block") && biChangelogSource.includes("批 I")
 		&& /\*\*B-2\*\*[^\n]*✅/u.test(biBacklogSource) && (biBacklogSource.match(/\*\*B-3\*\*/gu) ?? []).length === 1 && biBacklogSource.includes("投递目标过期"));
 
 // --- U10: 不回归（门序 / 屏蔽优先于配对；两道门的提问形状逐字未动） -----------------
@@ -13792,7 +13810,7 @@ const FK_T4 = FK_T1 + 1800000;
  * 判据自己当然也不该把它整串写进测试。 */
 const fkBannedDir = ["death", "forensics"].join("-");
 
-const fkRootOfHome = (home) => path.join(home, "team-link", FK_FORENSICS);
+const fkRootOfHome = (home) => path.join(home, "team-agency", FK_FORENSICS);
 const fkHomeDir = (name) => path.join(TEST_ROOT, "policy", `fk-${name}`);
 
 /**
@@ -13819,13 +13837,13 @@ function fkEnv({
 	const nsSeed = { ...seed, ...(watchdogs === undefined ? {} : { watchdogs }) };
 	const env = setup({
 		sessions, selfCwd, useSettings, policySeed, policyHomeDir: home,
-		...(Object.keys(nsSeed).length === 0 ? {} : { settingsSeed: { "team-link": nsSeed } }),
+		...(Object.keys(nsSeed).length === 0 ? {} : { settingsSeed: { "team-agency": nsSeed } }),
 	});
 	return {
 		...env,
 		fkHome: home,
 		fkRoot: fkRootOfHome(home),
-		ns: env.settings?.namespaces?.get("team-link"),
+		ns: env.settings?.namespaces?.get("team-agency"),
 		ctl: () => __testing.forensicsFor(env.ctx),
 		watchdog: () => __testing.watchdogFor(env.ctx),
 	};
@@ -13943,7 +13961,7 @@ async function fkWaitArmed(env, expected, tries = 500) {
 }
 /** 状态卡的 forensics 动作（工具缺席 / 参数被拒 ⇒ 返回可断言的哨兵串，不把整跑打崩 —— Y7 纪律）。 */
 async function fkForensicsCall(env, args = { action: "forensics" }) {
-	const tool = env.tool("team_link_status");
+	const tool = env.tool("team_agency_status");
 	if (tool === undefined) return "【状态卡工具未注册】";
 	try { return String(await tool.execute(args, execFor(env.senderAgent))); }
 	catch (error) { return `【参数被拒：${String(error?.message ?? error)}】`; }
@@ -13976,7 +13994,7 @@ const fkU1 = fkEnv({ name: "u1" });
 const fkU1Ctl = fkU1.ctl();
 const fkU1Ready = await fkWaitBeat(fkU1);
 const fkU1Doc = fkU1Ready ? await fkDoc(fkU1) : null;
-check("批 K · U1 首拍在场（红相＝去掉「建本次 bootId 目录」或「写首拍」任一步 ⇒ 本条红）: activation 之后 `<DSH_HOME>/team-link/forensics/<本次 bootId>/heartbeat.json` 存在、`JSON.parse` 通过、`bootId`/`pid` 与本次一致（**目录名恰等于 bootId**）、`schema=1` 且首拍 `seq=1`；三个公开路径（root / dir / heartbeatFile）全在**自家根**之下，且根本身就在 `<policyHome>/team-link/` 里（与 policy.json 同级，D1）",
+check("批 K · U1 首拍在场（红相＝去掉「建本次 bootId 目录」或「写首拍」任一步 ⇒ 本条红）: activation 之后 `<DSH_HOME>/team-agency/forensics/<本次 bootId>/heartbeat.json` 存在、`JSON.parse` 通过、`bootId`/`pid` 与本次一致（**目录名恰等于 bootId**）、`schema=1` 且首拍 `seq=1`；三个公开路径（root / dir / heartbeatFile）全在**自家根**之下，且根本身就在 `<policyHome>/team-agency/` 里（与 policy.json 同级，D1）",
 	fkU1Ready && fkU1Doc !== null
 		&& fkU1Doc.bootId === fkU1Ctl.bootId && fkU1Doc.pid === process.pid && fkU1Doc.schema === 1 && fkU1Doc.seq === 1
 		&& path.basename(path.dirname(fkU1Ctl.heartbeatFile)) === fkU1Ctl.bootId
@@ -13984,7 +14002,7 @@ check("批 K · U1 首拍在场（红相＝去掉「建本次 bootId 目录」�
 		&& fkU1Ctl.heartbeatFile === path.join(fkU1.fkRoot, fkU1Ctl.bootId, FK_HEARTBEAT)
 		&& fkU1Ctl.heartbeatFile.startsWith(fkU1.fkRoot + path.sep)
 		&& typeof fkU1Doc.startedAt === "string" && Number.isFinite(Date.parse(fkU1Doc.startedAt))
-		&& fkU1.fkRoot === path.join(fkU1.policyHome, "team-link", FK_FORENSICS));
+		&& fkU1.fkRoot === path.join(fkU1.policyHome, "team-agency", FK_FORENSICS));
 
 // --- U2: 周期心跳（FR-K2；US-K1）------------------------------------------
 const fkU2 = fkEnv({ name: "u2", watchdogs: [] });
@@ -14060,7 +14078,7 @@ check("批 K · U5 保留上限（红相①＝不清理 ⇒ 目录数 13；红�
 // --- U6: 只读合同（不写、不缓存、不新增持久状态；US-K3）--------------------
 const fkU6 = fkEnv({ name: "u6", seed: { teams: [teamRow({ name: "fk-team", workspace: TEAM_WS })] } });
 await fkWaitBeat(fkU6);
-const fkU6Ns = fkU6.settings.namespaces.get("team-link");
+const fkU6Ns = fkU6.settings.namespaces.get("team-agency");
 const fkU6TreeBefore = await fkTree(fkU6.policyHome);
 const fkU6SettingsBefore = JSON.stringify(fkU6Ns.data);
 const fkU6SeqBefore = fkU6.ctl().inspect().seq;
@@ -14076,13 +14094,13 @@ const fkU7Default = await fkForensicsCall(fkU6, {});
 const fkU7Headers = ["--- 团队与角色（", "--- 换届 pending（", "--- 看门狗（", "--- 会话面（", "--- 活性（", "--- 台账尾（", "--- 形态（", "--- 资源/预算（"];
 const fkU7Order = fkU7Headers.map((header) => fkU7Default.indexOf(header));
 check("批 K · U7 输出面①（红相＝把崩溃现场那几行插进**默认**输出 / 动了既有段 ⇒ 本条红）: **不带** `action` 时输出与改前同形 —— 首行仍是落点行、八个段头**按序**在场，且**零**崩溃现场痕迹（「崩溃现场」/「死亡窗口」/`forensics` 都不出现）",
-	fkU7Default.split("\n")[0] === "存储：设置服务（team-link 命名空间）"
+	fkU7Default.split("\n")[0] === "存储：设置服务（team-agency 命名空间）"
 		&& fkU7Order.every((index, position) => index >= 0 && (position === 0 || index > fkU7Order[position - 1]))
 		&& !fkU7Default.includes("崩溃现场") && !fkU7Default.includes("死亡窗口") && !fkU7Default.includes("forensics"));
 const fkU7BadAction = await fkForensicsCall(fkU6, { action: "nope" });
 check("批 K · U7 输出面①b（参数误用**不静默生效**；红相＝闭集外的 action 静默退回默认卡 ⇒ 本条红）: `action` 给了闭集外的值 ⇒ 如实拒绝、首行仍是落点行、并点名唯一支持的那一个值（不是静默忽略、也不是静默出默认卡）",
 	fkU7BadAction.includes("状态卡读取失败") && fkU7BadAction.includes("forensics")
-		&& fkU7BadAction.split("\n")[0] === "存储：设置服务（team-link 命名空间）"
+		&& fkU7BadAction.split("\n")[0] === "存储：设置服务（team-agency 命名空间）"
 		&& !fkU7BadAction.includes("--- 团队与角色（"));
 check("批 K · U7 输出面②（红相①＝不带窗口 / 不带四类读数 ⇒ 本条红；红相②＝把「在飞作业」那一格加进来 ⇒ 本条红）: 带 `action=forensics` 时**含**死亡窗口与**四类读数**（内存 / 磁盘 / 会话 / 看门狗）与保留份数，且**不含**「在飞作业」这一格（本批读不到宿主的作业服务 —— 诚实边界，不用猜测的 0 冒充）",
 	fkU4Out.includes("死亡窗口") && fkU4Out.includes("内存：") && fkU4Out.includes("磁盘：") && fkU4Out.includes("会话：") && fkU4Out.includes("看门狗=")
@@ -14091,9 +14109,9 @@ check("批 K · U7 输出面②（红相①＝不带窗口 / 不带四类读数 
 
 // --- U8: 失败方向（fail-open；NF-K4）-------------------------------------
 const fkU8Home = fkHomeDir("u8");
-mkdirSync(path.join(fkU8Home, "team-link"), { recursive: true });
+mkdirSync(path.join(fkU8Home, "team-agency"), { recursive: true });
 // 把**现场根本身**占成一个普通文件 ⇒ 建目录、写心跳、清理三处全部失败（最狠的那一档不可写）。
-writeFileSync(path.join(fkU8Home, "team-link", FK_FORENSICS), "占位：这个路径本该是目录\n", "utf8");
+writeFileSync(path.join(fkU8Home, "team-agency", FK_FORENSICS), "占位：这个路径本该是目录\n", "utf8");
 const fkU8 = setup({ sessions: [], selfCwd: TEAM_WS, policyHomeDir: fkU8Home });
 await tick();
 await tick();
@@ -14105,7 +14123,7 @@ check("批 K · U8 失败方向（红相①＝让异常冒泡出巡逻 ⇒ 本�
 	fkU8Threw === null && fkU8HeartbeatWarns().length === 1 && fkU8Out.includes("团队状态卡")
 		&& fkU8Out.includes("--- 团队与角色（") && fkU8Out.split("\n")[0].includes("存储："));
 check("批 K · U8 失败方向（负相自证）: 同一档夹具里**确实**失败过（心跳一个都没落盘、拍号停在 0）—— 否则上面那条会在「其实根本没尝试写」上假绿",
-	!existsSync(path.join(fkU8Home, "team-link", FK_FORENSICS, FK_HEARTBEAT)) && __testing.forensicsFor(fkU8.ctx).inspect().seq === 0);
+	!existsSync(path.join(fkU8Home, "team-agency", FK_FORENSICS, FK_HEARTBEAT)) && __testing.forensicsFor(fkU8.ctx).inspect().seq === 0);
 
 // --- U9: 零新依赖 / 零 schema（NF-K1；仍是十一键）---------------------------
 // ★ `fkLibSource` 保留原样：U13 的负向锁还要用它做「宿主那个目录名零命中」的源码检索。
@@ -14114,9 +14132,9 @@ const fkLibSource = await readFile(fileURLToPath(new URL("./lib/index.js", impor
 // 汇总出的宿主说明符」（**去重 ＋ 排序成集合**；本单还没拆分 ⇒ 两者等价）。
 const fkImportSpecs = hostHalfSpecifiers();
 const fkU9 = fkEnv({ name: "u9", useSettings: false, watchdogs: [] });
-await fkU9.tool("team_link_roster").execute({ action: "upsert-team", team: "fk-team" }, execFor(fkU9.senderAgent));
+await fkU9.tool("team_agency_roster").execute({ action: "upsert-team", team: "fk-team" }, execFor(fkU9.senderAgent));
 await fkWaitBeat(fkU9);                           // 首拍是异步原子写 ⇒ 读它之前先等 I/O 落定（见 fkWaitBeat）
-const fkU9PolicyDoc = JSON.parse(await readFile(path.join(fkU9.policyHome, "team-link", "policy.json"), "utf8"));
+const fkU9PolicyDoc = JSON.parse(await readFile(path.join(fkU9.policyHome, "team-agency", "policy.json"), "utf8"));
 check("批 K · U9 零新依赖 + 零 schema（红相＝新增一条 import 行、或往 policy.json 的 schema/键集里加一格 ⇒ 本条红）: 宿主半边文件集（`hostHalfFiles()`；批 R 口径：只数**宿主**说明符、内部相对导入不计入、**去重 ＋ 排序成集合**）汇总出的宿主说明符仍**恰为白名单那 8 个**、说明符逐字是白名单那一份（本批用到的 `statfs` / `rm` 只加在既有 `node:fs/promises` 那一行的**解构列表**里 ⇒ 条数与说明符都没变）；且 `policy.json` 仍是**十一键**（心跳写在**它自己的目录**里，一个字节都没进策略档；★ 批 34 / FR-7 的 `antiDrift` 是第十一个键，同样的道理 —— 台账门的开关只落 `policy.json`，不新增任何黑板书)`",
 	hostSpecifierSetMatches(fkImportSpecs, HOST_IMPORTS)
 		&& sameJson(Object.keys(fkU9PolicyDoc.policy).sort(), U19_POLICY_KEYS)
@@ -14185,7 +14203,7 @@ await fkU13.ctl().writeHeartbeat(FK_T2);
 await fkWaitSeq(fkU13, 3);                        // 巡逻那一拍 + 上面这一拍 ⇒ 3（读盘前先追平，见 fkWaitSeq）
 const fkU13After = await fkTree(fkU13.policyHome);
 const fkU13Changed = fkTreeDiff(fkU13Before, fkU13After);
-check("批 K · U13 写面只在自家根下（红相①＝把写目标 / 删除面挪到别处（宿主的目录、工作区、policy.json 旁边）⇒ 变更路径里出现非 forensics 的路径 ⇒ 本条红；红相②＝代码里出现宿主那个目录名 ⇒ 本条红）: 一次「首拍 + 巡逻 + 清理 + 再写一拍」之后，**新增或改动的路径全部**落在 `<DSH_HOME>/team-link/forensics/` 之下（且**确实**动过 —— 非空集，否则本条是空真）；`lib/index.js` 对宿主的那个目录名**零命中**；清理面同样只在自家根下（没有越过根去删任何东西）",
+check("批 K · U13 写面只在自家根下（红相①＝把写目标 / 删除面挪到别处（宿主的目录、工作区、policy.json 旁边）⇒ 变更路径里出现非 forensics 的路径 ⇒ 本条红；红相②＝代码里出现宿主那个目录名 ⇒ 本条红）: 一次「首拍 + 巡逻 + 清理 + 再写一拍」之后，**新增或改动的路径全部**落在 `<DSH_HOME>/team-agency/forensics/` 之下（且**确实**动过 —— 非空集，否则本条是空真）；`lib/index.js` 对宿主的那个目录名**零命中**；清理面同样只在自家根下（没有越过根去删任何东西）",
 	fkU13Changed.length > 0 && fkU13Changed.every((full) => full.startsWith(fkU13.fkRoot + path.sep))
 		&& fkU13Changed.includes(path.join(fkU13.fkRoot, fkU13.ctl().bootId, FK_HEARTBEAT))
 		&& !fkLibSource.includes(fkBannedDir)
@@ -14257,12 +14275,12 @@ check("批 K · U14 兜底双向②「中途归零必须重挂」（红相①＝
 // 口径取「**空串视为省略**」（交付评审的推荐支）：`""` 在很多壳里就等于「没填」，按误用拒绝会打击
 // 一个没有任何歧义的输入；而**闭集外**的真值（`"nope"`）照旧不静默生效。这条判据同时咬住两侧：
 // 参数描述里必须有那句口径（从**注册过的工具**上读，不抄一份进测试），而代码必须真的走那一支。
-const fkU15Desc = String(fkU6.tool("team_link_status")?.parameters?.properties?.action?.description ?? "");
+const fkU15Desc = String(fkU6.tool("team_agency_status")?.parameters?.properties?.action?.description ?? "");
 const fkU15Empty = await fkForensicsCall(fkU6, { action: "" });
 const fkU15EmptyHeaders = fkU7Headers.map((header) => fkU15Empty.indexOf(header));
-check("批 K · U15 空串 action 的口径＝「空串视为省略」且与参数描述**逐字一致**（红相①＝把参数描述里那句口径删掉 / 换了措辞 ⇒ 本条红；红相②＝代码把 `\"\"` 拿去走拒绝支（描述与实现打架）⇒ 本条红；红相③＝闭集外的 `\"nope\"` 静默退回默认卡 ⇒ 本条红）: 工具 `team_link_status` 的 `action` **参数描述**逐字含「空串视为省略」；`\"\"` ⇒ 与省略**同形**（首行仍是落点行、八个段头按序在场、**零**崩溃现场痕迹、**没有**任何拒绝行）；闭集外的 `\"nope\"` ⇒ 仍如实拒绝（与 U7①b 同一支）",
+check("批 K · U15 空串 action 的口径＝「空串视为省略」且与参数描述**逐字一致**（红相①＝把参数描述里那句口径删掉 / 换了措辞 ⇒ 本条红；红相②＝代码把 `\"\"` 拿去走拒绝支（描述与实现打架）⇒ 本条红；红相③＝闭集外的 `\"nope\"` 静默退回默认卡 ⇒ 本条红）: 工具 `team_agency_status` 的 `action` **参数描述**逐字含「空串视为省略」；`\"\"` ⇒ 与省略**同形**（首行仍是落点行、八个段头按序在场、**零**崩溃现场痕迹、**没有**任何拒绝行）；闭集外的 `\"nope\"` ⇒ 仍如实拒绝（与 U7①b 同一支）",
 	fkU15Desc.includes("空串视为省略")
-		&& fkU15Empty.split("\n")[0] === "存储：设置服务（team-link 命名空间）"
+		&& fkU15Empty.split("\n")[0] === "存储：设置服务（team-agency 命名空间）"
 		&& !fkU15Empty.includes("状态卡读取失败") && !fkU15Empty.includes("崩溃现场")
 		&& fkU15EmptyHeaders.every((index, position) => index >= 0 && (position === 0 || index > fkU15EmptyHeaders[position - 1]))
 		&& fkU7BadAction.includes("状态卡读取失败") && !fkU7BadAction.includes("--- 团队与角色（"));
@@ -14333,7 +14351,7 @@ check("批 L · Aw2 固定名不在场（反向锁，**全文件**作用域；�
 const AW3_HOME = path.join(TEST_ROOT, "policy", "aw3");
 mkdirSync(AW3_HOME, { recursive: true });
 const aw3Env = setup({ sessions: [], selfCwd: TEAM_WS, policyHomeDir: AW3_HOME });
-const aw3File = path.join(AW3_HOME, "team-link", "policy.json");
+const aw3File = path.join(AW3_HOME, "team-agency", "policy.json");
 const aw3Dir = path.dirname(aw3File);
 const aw3Store = __testing.policyFor(aw3Env.ctx);
 await aw3Store.update({ teams: [teamRow({ name: "aw3-a" })] });
@@ -14357,7 +14375,7 @@ const aw3RaceName = aw3RaceDoc === null ? "（读不出来）" : String(at(aw3Ra
 const aw3Leftovers = readdirSync(aw3Dir).filter((name) => name.includes(".tmp"));
 // ③ 等价新进程读回：同一个 home 上另起一个 store（它走既有的载入路径读那份文件）。
 const aw3FreshEnv = setup({ sessions: [], selfCwd: TEAM_WS, policyHomeDir: AW3_HOME });
-const aw3FreshLines = (await aw3FreshEnv.tool("team_link_roster").execute({ action: "get" }, execFor(aw3FreshEnv.senderAgent))).split("\n");
+const aw3FreshLines = (await aw3FreshEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(aw3FreshEnv.senderAgent))).split("\n");
 let aw3FreshDoc = null;
 try { aw3FreshDoc = JSON.parse(await readFile(aw3File, "utf8")); } catch { aw3FreshDoc = null; }
 // 红相那一跑要看得出**它到底读到了什么**（同批 K 的 `[FK-U14-DIAG2]` 规）。
@@ -14375,9 +14393,9 @@ check("批 L · Aw3 重复写不撕裂（红相①＝把实现回退成「两个
 
 // --- Aw4: rename 失败 ⇒ 有界重试（经 `renameThroughSeam` 注入；FR-L2）------------
 const aw4Env = setup({ sessions: [], selfCwd: TEAM_WS });
-const aw4File = path.join(aw4Env.policyHome, "team-link", "policy.json");
+const aw4File = path.join(aw4Env.policyHome, "team-agency", "policy.json");
 const aw4Store = __testing.policyFor(aw4Env.ctx);
-await aw4Env.tool("team_link_roster").execute({ action: "upsert-team", team: "aw4-before" }, execFor(aw4Env.senderAgent));
+await aw4Env.tool("team_agency_roster").execute({ action: "upsert-team", team: "aw4-before" }, execFor(aw4Env.senderAgent));
 let aw4SeamCalls = 0;
 let aw4Injected = 0;
 // ★ 2026-12-13 真机修复（magic 机读数逼出来）：接缝**按目标文件收窄**。
@@ -14415,10 +14433,10 @@ check("批 L · Aw4 rename 失败有重试且**修好即落盘**（红相①＝�
 
 // --- Aw5: 重试耗尽后的失败方向（FR-L2 D5 / FR-L3；NF-L4 / US-L3）---------------
 const aw5Env = setup({ sessions: [], selfCwd: TEAM_WS });
-const aw5File = path.join(aw5Env.policyHome, "team-link", "policy.json");
+const aw5File = path.join(aw5Env.policyHome, "team-agency", "policy.json");
 const aw5Dir = path.dirname(aw5File);
 const aw5Store = __testing.policyFor(aw5Env.ctx);
-const aw5Roster = aw5Env.tool("team_link_roster");
+const aw5Roster = aw5Env.tool("team_agency_roster");
 await aw5Store.update({ teams: [teamRow({ name: "aw5-before" })] });
 const aw5BeforeBytes = await readFile(aw5File, "utf8");
 const aw5WarnFloor = aw5Env.log.lines.warn.length;
@@ -14531,7 +14549,7 @@ const cjRow = ({ id = "wd-cj-0001", team = "cj-team", watcherSession = "session-
 /** 本档的取数器：只有它认 `[idle-unassigned]` 开场（`[workbench]` / `[watchdog]` 各自另有取数器）。 */
 const cjAlertsOf = (env) => env.senderCalls.followedup.filter((message) => message.content[0].text.startsWith(__testing.WATCHDOG_IDLE_ALERT_LABEL));
 /** 就地换掉盘上那一行的 `targets` = 「有人开始跑 / 跑的人又闲下来」这条状态迁移的夹具缝。 */
-const cjRetarget = (env, targets) => { env.settings.namespaces.get("team-link").data.watchdogs = b5Watchdogs(env).map((entry) => ({ ...entry, targets })); };
+const cjRetarget = (env, targets) => { env.settings.namespaces.get("team-agency").data.watchdogs = b5Watchdogs(env).map((entry) => ({ ...entry, targets })); };
 
 // --- U1：触发条件（正相 ＋ 两个反相）＋ ★ 角色门 --------------------------------
 const cjFireEnv = watchdogEnv({
@@ -14578,11 +14596,11 @@ const cjForeignEnv = watchdogEnv({
 });
 await waitForChain(cjForeignEnv, 1);
 await cjForeignEnv.watchdog.patrol({ now: CJ_NOW });
-check("批 J · U1 「有活没派」触发条件 ＋ ★ 角色门（红相①＝条件写成「只要空闲非空就投」⇒ 反相①红；红相②＝条件写成永不投 ⇒ 正相红；红相③＝去掉 `isIncumbentCoordinator` 那道门 ⇒ 非现任协调者那一条红）: ① 空闲非空 ∧ 运行中为空 ⇒ **恰投一条**，文案由插件常量拼成、只插值状态字段，点名团队与两名空闲成员并给出**事实源指路**（黑板 `tasks.md` / `team_link_team_read` / 「不要读它的会话历史」）；② 反相①（有人正在跑，空闲成员仍在场）⇒ **零投递**，而同一次巡逻的摘要**照投**（负相自证：不是巡逻早退）；③ 反相②（无空闲成员：唯一成员 armed 在飞）⇒ **零投递**，而同一次巡逻因另一名失联成员照投摘要；④ ★ 观察者**不是**现任协调者 ⇒ **零投递**（角色门），摘要仍照投 —— 四态同一条判据里各自可红",
+check("批 J · U1 「有活没派」触发条件 ＋ ★ 角色门（红相①＝条件写成「只要空闲非空就投」⇒ 反相①红；红相②＝条件写成永不投 ⇒ 正相红；红相③＝去掉 `isIncumbentCoordinator` 那道门 ⇒ 非现任协调者那一条红）: ① 空闲非空 ∧ 运行中为空 ⇒ **恰投一条**，文案由插件常量拼成、只插值状态字段，点名团队与两名空闲成员并给出**事实源指路**（黑板 `tasks.md` / `team_agency_team_read` / 「不要读它的会话历史」）；② 反相①（有人正在跑，空闲成员仍在场）⇒ **零投递**，而同一次巡逻的摘要**照投**（负相自证：不是巡逻早退）；③ 反相②（无空闲成员：唯一成员 armed 在飞）⇒ **零投递**，而同一次巡逻因另一名失联成员照投摘要；④ ★ 观察者**不是**现任协调者 ⇒ **零投递**（角色门），摘要仍照投 —— 四态同一条判据里各自可红",
 	cjFireAlerts.length === 1
 		&& cjFireText.startsWith(__testing.WATCHDOG_IDLE_ALERT_LABEL) && cjFireText.includes("团队 cj-fire：有活没派")
 		&& cjFireText.includes("没有成员在被派活") && cjFireText.includes("session-peer") && cjFireText.includes("session-peer-2")
-		&& cjFireText.includes("tasks.md") && cjFireText.includes("team_link_team_read") && cjFireText.includes("不要读它的会话历史")
+		&& cjFireText.includes("tasks.md") && cjFireText.includes("team_agency_team_read") && cjFireText.includes("不要读它的会话历史")
 		&& cjAlertsOf(cjRunningEnv).length === 0 && digestOf(cjRunningEnv).length === 1
 		&& cjAlertsOf(cjArmedEnv).length === 0 && digestOf(cjArmedEnv).length === 1
 		&& cjAlertsOf(cjForeignEnv).length === 0 && digestOf(cjForeignEnv).length === 1);
@@ -14745,13 +14763,13 @@ const cjU5Digest = __testing.renderWatchdogDigest(
 	{ running: [], justFinished: [], idleAwait: [{ target: "session-peer", signal: { silenceMs: 180_000, lastAssistantAt: 1, lastInboundAt: null }, previous: undefined }], alarm: [] },
 	CJ_NOW,
 );
-check("批 J · U5 事实源指路在场（红相①＝去掉宪章第 3 条尾部那半句 ⇒ 宪章那半边红；红相②＝去掉摘要脚注那半句 ⇒ 脚注那半边红；两处各自可红，且两处必须**同批**在场）: ① 宪章文本含三段必经字样「黑板」/「tasks」/「不要读…会话历史」，并点名 `team_link_team_read`，且宪章**仍在行数预算内**（读真常量 `CHARTER_MAX_LINES`）；② 同一时刻渲染出的摘要**脚注**含同一句指路（同样的三段字样）",
+check("批 J · U5 事实源指路在场（红相①＝去掉宪章第 3 条尾部那半句 ⇒ 宪章那半边红；红相②＝去掉摘要脚注那半句 ⇒ 脚注那半边红；两处各自可红，且两处必须**同批**在场）: ① 宪章文本含三段必经字样「黑板」/「tasks」/「不要读…会话历史」，并点名 `team_agency_team_read`，且宪章**仍在行数预算内**（读真常量 `CHARTER_MAX_LINES`）；② 同一时刻渲染出的摘要**脚注**含同一句指路（同样的三段字样）",
 	cjU5Charter.includes("黑板") && cjU5Charter.includes("tasks") && cjU5Charter.includes("不要读它的会话历史")
-		&& cjU5Charter.includes("team_link_team_read")
+		&& cjU5Charter.includes("team_agency_team_read")
 		&& cjU5Charter.split("\n").length <= __testing.CHARTER_MAX_LINES
 		&& cjU5Digest.includes("要看某位成员在干什么") && cjU5Digest.includes("黑板")
 		&& cjU5Digest.includes("tasks.md") && cjU5Digest.includes("不要读它的会话历史")
-		&& cjU5Digest.includes("team_link_team_read"));
+		&& cjU5Digest.includes("team_agency_team_read"));
 
 // --- U7：不回归（失联三态不扩 ＋ 摘要四组正文逐字 ＋ 行数预算）------------------------
 // 归属：设计档 §8 U7 · §10-2（「摘要的四组正文逐字不变；脚注是另一段，新句仍在既有行数预算内」）；
@@ -14788,24 +14806,24 @@ check("批 J · U7 不回归（红相①＝顺手把「空闲待派」塞进 `TI
 // import 面复用批 L Aw7 的同一份真读数（`hostHalfSpecifiers()` 现读 —— 批 R FR-R2 起口径是
 // 「宿主半边文件集汇总出的宿主说明符」，**去重 ＋ 排序成集合**、不重复解析一次）；键集读**注册出去的
 // 命名空间 base**（与 U19 schema 同一个权威读数 `U19_POLICY_KEYS`，不手抄一份）。
-check("批 J · U8 零新依赖 / 零 schema（红相①＝新增第 9 条 import（或换掉任一说明符）⇒ 本条红；红相②＝往策略命名空间加一格键 ⇒ 本条红）: ① 宿主半边文件集（`hostHalfFiles()`；批 R 口径：只数**宿主**说明符、内部相对导入不计入、**去重 ＋ 排序成集合**）汇总出的宿主说明符仍**恰为白名单那 8 个**且说明符逐字是白名单那一份；② 注册出去的 `team-link` 命名空间仍**恰十一键**（★ 批 34 / FR-7 的 `antiDrift` 是第十一个）—— 本批的两条新告警只用进程内 Map（`idleAlerted` / `pressureAlerted`），`policy.json` 一个字段都没加",
+check("批 J · U8 零新依赖 / 零 schema（红相①＝新增第 9 条 import（或换掉任一说明符）⇒ 本条红；红相②＝往策略命名空间加一格键 ⇒ 本条红）: ① 宿主半边文件集（`hostHalfFiles()`；批 R 口径：只数**宿主**说明符、内部相对导入不计入、**去重 ＋ 排序成集合**）汇总出的宿主说明符仍**恰为白名单那 8 个**且说明符逐字是白名单那一份；② 注册出去的 `team-agency` 命名空间仍**恰十一键**（★ 批 34 / FR-7 的 `antiDrift` 是第十一个）—— 本批的两条新告警只用进程内 Map（`idleAlerted` / `pressureAlerted`），`policy.json` 一个字段都没加",
 	hostSpecifierSetMatches(awImportSpecs, HOST_IMPORTS)
-		&& sameJson(Object.keys(cjFireEnv.settings.namespaces.get("team-link").base).sort(), U19_POLICY_KEYS));
+		&& sameJson(Object.keys(cjFireEnv.settings.namespaces.get("team-agency").base).sort(), U19_POLICY_KEYS));
 
 // --- U9：FR-J4 文档面同批改准（工具 description ↔ README 摘要段 逐字一致）-------------
 // 归属：设计档 §5 FR-J4 · §8 U9（★ 第二轮评审 🔵#6 要求给 FR-J4 一条判据）。
-// 取数：`team_link_watch` 的 description 取自**注册出去的那一份**（`env.tool(...)`，模型读的正是它）；
+// 取数：`team_agency_watch` 的 description 取自**注册出去的那一份**（`env.tool(...)`，模型读的正是它）；
 //   README 取本文件既有的全文读数 `readmeSource`（:10665 现读）。
 // 判法是**两句各自抽取后互比**（`===`），不是各查一次「包含」——「两处逐字一致」才可核；长度下限
 //   自证抽到的是整句而不是半截。
-const cjU9Desc = String(cjFireEnv.tool("team_link_watch")?.description ?? "");
+const cjU9Desc = String(cjFireEnv.tool("team_agency_watch")?.description ?? "");
 const cjU9SentenceOf = (text) => {
 	const match = /要看某位成员在干什么[^\n]*?不要读它的会话历史\*\*。/u.exec(text);
 	return match === null ? "" : match[0];
 };
 const cjU9DescSentence = cjU9SentenceOf(cjU9Desc);
 const cjU9ReadmeSentence = cjU9SentenceOf(readmeSource);
-check("批 J · U9 FR-J4 文档面同批改准（红相①＝只改工具 description、README 那一份留着旧文 ⇒ 两句不等 ⇒ 本条红；红相②＝两处都漏改 ⇒ 抽取为空 ⇒ 本条红）: `team_link_watch` 的 description 与 `README.md` 的摘要段含**同一句**事实源指路，且**逐字一致**（两边各自按同一模式抽出整句后 `===` 互比），两边都不是空串 / 半句（长度下限自证）",
+check("批 J · U9 FR-J4 文档面同批改准（红相①＝只改工具 description、README 那一份留着旧文 ⇒ 两句不等 ⇒ 本条红；红相②＝两处都漏改 ⇒ 抽取为空 ⇒ 本条红）: `team_agency_watch` 的 description 与 `README.md` 的摘要段含**同一句**事实源指路，且**逐字一致**（两边各自按同一模式抽出整句后 `===` 互比），两边都不是空串 / 半句（长度下限自证）",
 	cjU9DescSentence.length >= 30 && cjU9DescSentence === cjU9ReadmeSentence);
 
 // --- U6：反走私负向判据（★ 收尾单补齐 —— 此前如实登记为「已知覆盖缺口」）-------------------
@@ -15019,8 +15037,8 @@ check(`批 P · Pi2② 读不到的降级支路（红相＝① 读取器把读�
 	&& piFallbackEnv.agentDefaultModel.calls.length === 1);
 
 // --- Pi5：零新增政策状态 / 零新依赖 ---------------------------------------------
-check(`批 P · Pi5① 零新增政策状态（红相＝往 \`policy.json\` 加一格字段 ⇒ 本条红）: 本批之后，\`team-link\` 命名空间的 base 键集仍与权威读数 \`U19_POLICY_KEYS\` 的**十一键**逐字一致（继承是创建那一刻的派生读数，不落盘 —— D5/NF-P2）`,
-	piEnv.settings !== undefined && sameJson(Object.keys(piEnv.settings.namespaces.get("team-link").base).sort(), U19_POLICY_KEYS));
+check(`批 P · Pi5① 零新增政策状态（红相＝往 \`policy.json\` 加一格字段 ⇒ 本条红）: 本批之后，\`team-agency\` 命名空间的 base 键集仍与权威读数 \`U19_POLICY_KEYS\` 的**十一键**逐字一致（继承是创建那一刻的派生读数，不落盘 —— D5/NF-P2）`,
+	piEnv.settings !== undefined && sameJson(Object.keys(piEnv.settings.namespaces.get("team-agency").base).sort(), U19_POLICY_KEYS));
 // 批 R（FR-R2）口径改写：从「八条 import **整行**逐字」改成「宿主半边文件集汇总出的
 // **宿主说明符**恰为白名单那 8 个（去重 ＋ 排序成集合）」—— 拆分后每个域档可以只导入自己
 // 用到的那几个绑定名，整行逐字比对必然假红；而闸门守的是**宿主依赖面**，不是绑定名清单。
@@ -15146,7 +15164,7 @@ check(`批 P · Pi4 不阻断（红相＝改成 fail-closed 拒绝创建（把 \
 // 这一条走的是**真 reappoint 链**（对话框 → 铸 id → create → 交接文档 → prepare），而不是
 // 直接驱动读取器：Pi1② 已经直接驱动过读取器，这里要证的是「这条链上没有谁把它掐成 null」。
 const PI9_WS = path.join(HANDOFF_WS, "pi9");
-const PI9_DEAD = "team-link-night-shift-worker-b-9f9f9f9f";
+const PI9_DEAD = "team-agency-night-shift-worker-b-9f9f9f9f";
 const pi9Reads = [];
 const pi9Env = rotateEnv({
 	askScript: [[__testing.SELF_SUCCESSOR_LABEL]],
@@ -15164,7 +15182,7 @@ pi9Env.setHiddenAgent(PI9_DEAD, true);
 // 探针 3 的那条读面：夹具**声明盘上那份 header 里存着前任的 preset**（活代理不在场，值仍在盘上）。
 // 这是「夹具声明它服务的形状」，不是给插件开后门：读取器走的就是 `sessionQuery.readSession`。
 pi9Env.query.readSession = async (id) => { pi9Reads.push(id); return { session: { id, cwd: PI9_WS, agentPreset: PI_INCUMBENT_PRESET }, events: [] }; };
-const pi9Out = String(await pi9Env.tool("team_link_recover").execute({ action: "reappoint", team: "night-shift", role: "worker-b" }, execFor(pi9Env.agentFor("session-self"))));
+const pi9Out = String(await pi9Env.tool("team_agency_recover").execute({ action: "reappoint", team: "night-shift", role: "worker-b" }, execFor(pi9Env.agentFor("session-self"))));
 const pi9Dialog = dialogTextOf(pi9Env.uq.requests[0]?.questions);
 const pi9Doc = await __testing.latestHandoffDocument(pi9Env.team(), "worker-b");
 const pi9DocText = pi9Doc.path === null ? "" : await readFile(pi9Doc.path, "utf8");
@@ -15394,7 +15412,11 @@ const rrLibReads = readdirSync(fileURLToPath(new URL("./lib/", import.meta.url))
 	.sort()
 	.map((file) => {
 		const buffer = readFileSync(fileURLToPath(new URL(`./${file}`, import.meta.url)));
-		return { file, bytes: buffer.length, text: buffer.toString("utf8") };
+		const text = buffer.toString("utf8");
+		// Canonical LF byte count: the store limit is checked against the
+		// distributed/package file bytes, not the Windows working-tree EOL.
+		// This keeps Rr1/Rr7 deterministic on LF tarballs and CRLF checkouts.
+		return { file, bytes: Buffer.byteLength(text.replace(/\r\n/gu, "\n"), "utf8"), text };
 	});
 const rrLibBytes = rrLibReads.map(({ file, bytes }) => [file, bytes]);
 const rrLibLargest = rrLibBytes.reduce((largest, row) => (row[1] > largest[1] ? row : largest), ["-", -1]);
@@ -15627,8 +15649,8 @@ check("批 Q · Qr5 收尾只删自己（红相＝清空整个集合 ⇒ 别人�
 
 // --- Qr6：零新增顶层键 / 零新依赖 -------------------------------------------
 check("批 Q · Qr6 零新增顶层键 / 零新依赖（红相＝往 policy.json 加一个顶层键、或加一条宿主 import ⇒ 本条红）: policy.json 顶层键仍**恰十一键（键集不变）**（复用权威读数 U19_POLICY_KEYS 的真读数 —— 本批改动只发生在**团队行内部**），宿主半边文件集汇总出的宿主说明符仍**恰 8 条**"
-	+ (sameJson(Object.keys(qr3Env.settings.namespaces.get("team-link").base).sort(), U19_POLICY_KEYS) ? "" : "（实测：顶层 " + show(Object.keys(qr3Env.settings.namespaces.get("team-link").base).sort()) + "）"),
-	sameJson(Object.keys(qr3Env.settings.namespaces.get("team-link").base).sort(), U19_POLICY_KEYS)
+	+ (sameJson(Object.keys(qr3Env.settings.namespaces.get("team-agency").base).sort(), U19_POLICY_KEYS) ? "" : "（实测：顶层 " + show(Object.keys(qr3Env.settings.namespaces.get("team-agency").base).sort()) + "）"),
+	sameJson(Object.keys(qr3Env.settings.namespaces.get("team-agency").base).sort(), U19_POLICY_KEYS)
 		&& hostSpecifierSetMatches(hostHalfSpecifiers(), HOST_IMPORTS));
 
 // --- Qr7：不回归 ------------------------------------------------------------
@@ -15727,9 +15749,9 @@ check("批 Q · Qr13（t-11 债②，覆盖缺口）: 旧槽缺 `at` ⇒ 折叠�
 
 // Qr14（债③）：roster get 的详情读面对旧槽折叠**可见**（不是只有 claim 回执看得见）。
 const qr14Env = rotateEnv({ askScript: [], pairs: [], extraAgents: qAgents, teams: [qRow([qRole("coordinator", ROT_SELF, null), qRole("worker-a", "session-worker-a")], { rotationBackup: qr12Slot })] });
-const qr14Out = String(await qr14Env.tool("team_link_roster").execute({ action: "get", team: "q-team" }, qr14Env.exec(ROT_SELF)));
+const qr14Out = String(await qr14Env.tool("team_agency_roster").execute({ action: "get", team: "q-team" }, qr14Env.exec(ROT_SELF)));
 const qr14Ok = qr14Out.includes("换届撤销快照（留存/撤销依据 1 条") && /rid legacy:/.test(qr14Out);
-check("批 Q · Qr14（t-11 债③，覆盖缺口）: `team_link_roster action=get` 的详情列出旧槽折叠条目（`换届撤销快照…1 条` + 该条以 `legacy:` 为键可见 —— 0 个 pending 时键是 `legacy:<at ISO>`，1 个 pending 时是 `legacy:<角色>`）—— 读面而不是只有回执"
+check("批 Q · Qr14（t-11 债③，覆盖缺口）: `team_agency_roster action=get` 的详情列出旧槽折叠条目（`换届撤销快照…1 条` + 该条以 `legacy:` 为键可见 —— 0 个 pending 时键是 `legacy:<at ISO>`，1 个 pending 时是 `legacy:<角色>`）—— 读面而不是只有回执"
 	+ (qr14Ok ? "" : "（实测：" + show(qr14Out.slice(0, 240)) + "）"),
 	qr14Ok);
 
@@ -15971,7 +15993,7 @@ const sr8Team = sr8Env.team();
 check("批 S · Sr8 批次在飞期间再发单角色 prepare ⇒ 具名拒绝 ＋ 指路；再发 prepare-batch 亦具名拒绝并列出批次进度（红相＝允许并发 ⇒ 本条红；修复前红：没有批量动词）: ① 单角色 prepare 被拒且点名 batchId 与三个指路出口，worker-a 的 pending **逐字未变** ② 二次 prepare-batch 被拒且列出「本批次当前进度」（逐角色三态）"
 	+ (sr8BatchOut.includes("2/2 角色已准备") ? "" : "（实测：" + show(sr8BatchOut.slice(0, 200)) + "）"),
 	typeof sr8BatchId === "string" && sr8BatchId.startsWith("bat-")
-		&& sr8Single.includes("整队换届批次") && sr8Single.includes(sr8BatchId) && sr8Single.includes("team_link_recover")
+		&& sr8Single.includes("整队换届批次") && sr8Single.includes(sr8BatchId) && sr8Single.includes("team_agency_recover")
 		&& sr8Team.roles.find((entry) => entry.role === "worker-a").pending.session === S_NEXT
 		&& sr8Again.includes("已经有一个批次在飞") && sr8Again.includes("本批次当前进度") && sr8Again.includes("已认领 0/2"));
 
@@ -15979,8 +16001,8 @@ check("批 S · Sr8 批次在飞期间再发单角色 prepare ⇒ 具名拒绝 �
 const sr9Family = assertionRecords.filter((record) => !record.label.startsWith("批 S · Sr") && /(M4|U9|U10|U11|U20|U26|U27|U36|U37|Pi3|Pi4|Pi7|Pi8|Pi9|Qr)/.test(record.label));
 const sr9Red = sr9Family.filter((record) => !record.ok).map((record) => record.label);
 check("批 S · Sr9 零新增顶层键（十一键）／零新依赖（8 条）／既有 M4 族全绿（红相＝加顶层键 / 改 claim ⇒ 本条红；**回归锁：修复前绿**，如实标注）: policy.json 顶层键仍逐字等于权威读数 U19_POLICY_KEYS 的十一键；宿主半边文件集汇总出的宿主说明符仍恰 8 条；既有 rotate / claim / 恢复 / 交接族（M4·U9–U11·U20·U26·U27·U36·U37·Pi3/Pi4/Pi7/Pi8/Pi9·Qr）现读 " + sr9Family.length + " 条**全部绿**（红项 " + show(sr9Red) + "）"
-	+ (sameJson(Object.keys(sr1Env.settings.namespaces.get("team-link").base).sort(), U19_POLICY_KEYS) ? "" : "（实测：顶层 " + show(Object.keys(sr1Env.settings.namespaces.get("team-link").base).sort()) + "）"),
-	sameJson(Object.keys(sr1Env.settings.namespaces.get("team-link").base).sort(), U19_POLICY_KEYS)
+	+ (sameJson(Object.keys(sr1Env.settings.namespaces.get("team-agency").base).sort(), U19_POLICY_KEYS) ? "" : "（实测：顶层 " + show(Object.keys(sr1Env.settings.namespaces.get("team-agency").base).sort()) + "）"),
+	sameJson(Object.keys(sr1Env.settings.namespaces.get("team-agency").base).sort(), U19_POLICY_KEYS)
 		&& hostSpecifierSetMatches(hostHalfSpecifiers(), HOST_IMPORTS)
 		&& sr9Family.length >= 40 && sr9Red.length === 0);
 
@@ -16154,9 +16176,9 @@ const tNewEnv = (wsName, askScript = [], options = {}) => {
 	const env = teamEnv({ teams: [teamRow({ name: T_TEAM, workspace })], askScript, ...options });
 	return { workspace, dir, env };
 };
-const tArchive = (env, args, agent = env.senderAgent) => env.tool("team_link_team_archive").execute(args, execFor(agent));
-const tRead = (env) => env.tool("team_link_team_read").execute({ team: T_TEAM }, execFor(env.senderAgent));
-const tAppend = (env, args, agent = env.senderAgent) => env.tool("team_link_team_append").execute(args, execFor(agent));
+const tArchive = (env, args, agent = env.senderAgent) => env.tool("team_agency_team_archive").execute(args, execFor(agent));
+const tRead = (env) => env.tool("team_agency_team_read").execute({ team: T_TEAM }, execFor(env.senderAgent));
+const tAppend = (env, args, agent = env.senderAgent) => env.tool("team_agency_team_append").execute(args, execFor(agent));
 
 // --- Tr1：阈值只提示（不自动搬）＋ 读面零写盘 ---------------------------------
 const t1 = tNewEnv("t1-ws");
@@ -16165,9 +16187,9 @@ for (let index = 1; index <= 501; index += 1) t1Rows.push(tDecisionRow(index, "�
 writeFileSync(path.join(t1.dir, "decisions.md"), tText(t1Rows), "utf8");
 const t1Before = readFileSync(path.join(t1.dir, "decisions.md"), "utf8");
 const t1Out = await tRead(t1.env);
-check("批 T · Tr1 行数超阈值（500）⇒ 读面出现**提示行**，且**零写盘、零搬运**（红相＝到阈值就自动归档 ⇒ 本条红；修复前红：读面没有这条提示、也没有归档动词）: decisions.md 501 行 ⇒ 读面点名「501 行 > 阈值 500」并指路 team_link_team_archive，同时**明说「只提示、绝不自动搬」**；读完之后 decisions.md 逐字节未变、团队目录里**没有 archive/**（一个归档文件都没产生）"
+check("批 T · Tr1 行数超阈值（500）⇒ 读面出现**提示行**，且**零写盘、零搬运**（红相＝到阈值就自动归档 ⇒ 本条红；修复前红：读面没有这条提示、也没有归档动词）: decisions.md 501 行 ⇒ 读面点名「501 行 > 阈值 500」并指路 team_agency_team_archive，同时**明说「只提示、绝不自动搬」**；读完之后 decisions.md 逐字节未变、团队目录里**没有 archive/**（一个归档文件都没产生）"
 	+ (t1Out.includes("阈值 500") ? "" : "（实测：" + show(t1Out.slice(0, 240)) + "）"),
-	t1Out.includes("501 行 > 阈值 500") && t1Out.includes("team_link_team_archive") && t1Out.includes("只提示、绝不自动搬")
+	t1Out.includes("501 行 > 阈值 500") && t1Out.includes("team_agency_team_archive") && t1Out.includes("只提示、绝不自动搬")
 		&& readFileSync(path.join(t1.dir, "decisions.md"), "utf8") === t1Before
 		&& !existsSync(path.join(t1.dir, "archive"))
 		&& sameJson(tList(t1.dir), ["decisions.md"]));
@@ -16247,7 +16269,7 @@ check("批 T · Tr5 归档头含：时间 / 执行者 / 搬走行数 / 行范围
 		&& t5Header.includes("- 世代：g1（各角色 history 条数最大值；**只进本头，不落 policy**）")
 		&& t5Header.some((line) => line.startsWith("- 世代快照：coordinator=g1"))
 		&& t5Header.includes("- 团队：" + T_TEAM)
-		&& sameJson(Object.keys(t2.env.settings.namespaces.get("team-link").base).sort(), U19_POLICY_KEYS)
+		&& sameJson(Object.keys(t2.env.settings.namespaces.get("team-agency").base).sort(), U19_POLICY_KEYS)
 		&& !("generation" in teamStore(t2.env)[0])
 		&& hostSpecifierSetMatches(hostHalfSpecifiers(), HOST_IMPORTS));
 
@@ -16265,7 +16287,7 @@ check("批 T · Tr6 对账：归档行数 ＋ 活文件保留行数 = 归档前�
 // --- Tr7：回归锁 —— 批 T 块之前的既有判据全绿（修复前绿，如实标负相） -----------------
 const t7Family = assertionRecords.filter((record) => !record.label.startsWith("批 T ·"));
 const t7Red = t7Family.filter((record) => !record.ok).map((record) => record.label);
-check("批 T · Tr7 既有 append / read / set-mode / block 判据族**全绿**（红相＝顺手改既有读写语义 ⇒ 本条红；**回归锁：修复前绿**，如实标注负相）: 批 T 块之前的 " + t7Family.length + " 条既有判据现读**全部绿**（红项 " + show(t7Red) + "）—— 归档是**新动词**，team_link_team_append / team_link_team_read / set-mode / block 的既有行为与判据族一条都没动；读数同时给出「本批之前的总数仍 = 1762（0.6.2 适配净 −2 ＋ 2026-12-08 真机纠正净 +2，见 RR_DELTA_062 / RR_DELTA_1208）」这一半"
+check("批 T · Tr7 既有 append / read / set-mode / block 判据族**全绿**（红相＝顺手改既有读写语义 ⇒ 本条红；**回归锁：修复前绿**，如实标注负相）: 批 T 块之前的 " + t7Family.length + " 条既有判据现读**全部绿**（红项 " + show(t7Red) + "）—— 归档是**新动词**，team_agency_team_append / team_agency_team_read / set-mode / block 的既有行为与判据族一条都没动；读数同时给出「本批之前的总数仍 = 1762（0.6.2 适配净 −2 ＋ 2026-12-08 真机纠正净 +2，见 RR_DELTA_062 / RR_DELTA_1208）」这一半"
 	+ (t7Red.length === 0 ? "" : "（实测：红项 " + show(t7Red) + "）"),
 	t7Family.length === 1762 && t7Red.length === 0);
 
@@ -16311,7 +16333,7 @@ writeFileSync(path.join(t9.dir, "decisions.md"), tText(t9Rows), "utf8");
 const t9Out = await tArchive(t9.env, { team: T_TEAM, file: "decisions", keepTail: 2 });
 const t9Doc = readFileSync(path.join(t9.dir, "archive", "decisions-g1-L1-L2.md"), "utf8");
 const t9Live = readFileSync(path.join(t9.dir, "decisions.md"), "utf8");
-const t9SetMode = await t9.env.tool("team_link_roster").execute({ action: "set-mode", team: T_TEAM, mode: "sessions" }, execFor(t9.env.senderAgent));
+const t9SetMode = await t9.env.tool("team_agency_roster").execute({ action: "set-mode", team: T_TEAM, mode: "sessions" }, execFor(t9.env.senderAgent));
 check("批 T · Tr9 ★（设计评审 🔴#1）**形态史行钉住**：切点 = min(位置切点 keepTail, 最新形态史行位置) ⇒ 活跃文件**仍含最新形态史行**，随后 set-mode 的幂等检查仍能读到它（不产生重复形态史行）（红相＝把形态史行切走 ⇒ 幂等检查失灵、重复追加形态史行 ⇒ 本条红；修复前红：没有归档动词）: 8 行里第 3 行是「形态 → sessions」、keepTail=2（位置切点 6）⇒ 切点被钉到 2：归档正文只有前 2 行、**形态史行仍逐字在活跃文件**、回执点名「由最新形态史行 … 留在活跃文件」；紧接着 set-mode sessions ⇒ 「已是该档」+「已有**这一档的形态史行」且 decisions.md **逐字节未变**（零写入）"
 	+ (t9Live.includes(t9Rows[2]) ? "" : "（实测：" + show({ live: t9Live.slice(0, 200), setMode: t9SetMode.slice(0, 240) }) + "）"),
 	sameJson(tBodyOf(t9Doc), t9Rows.slice(0, 2))
@@ -16391,7 +16413,7 @@ check("批 T · Tr13 ★（设计评审 🟡#6）**归档索引常驻读面**：
 // --- U1: update 就地调整（不必清掉重登记） --------------------------------
 const uCtlEnv = watchdogEnv({ targets: { "session-silent": { events: oneShotSurface(1) } } });
 await uCtlEnv.watch.execute({ action: "register", targets: ["session-silent"] }, execFor(uCtlEnv.senderAgent));
-const uCtlRow = () => uCtlEnv.settings.namespaces.get("team-link").data.watchdogs[0];
+const uCtlRow = () => uCtlEnv.settings.namespaces.get("team-agency").data.watchdogs[0];
 const uCtlId = uCtlRow().id;
 const uCtlBefore = uCtlRow();
 const uCtlUpd = await uCtlEnv.watch.execute({ action: "update", id: uCtlId, silentMinutes: 30, intervalMinutes: 15, ttlHours: 2 }, execFor(uCtlEnv.senderAgent));
@@ -16413,18 +16435,18 @@ const uOtherEnv = watchdogEnv({ targets: { "session-silent": { events: oneShotSu
 const uOtherOut = await uOtherEnv.watch.execute({ action: "update", id: "wd-other", intervalMinutes: 7 }, execFor(uOtherEnv.senderAgent));
 check("批 U · U1 只能调整自己的注册：别人的注册一律拒绝（与 clear 同一条所有权口径）",
 	uOtherOut.includes("更新失败") && uOtherOut.includes("只能调整自己的注册")
-		&& uOtherEnv.settings.namespaces.get("team-link").data.watchdogs[0].intervalMinutes === 5);
+		&& uOtherEnv.settings.namespaces.get("team-agency").data.watchdogs[0].intervalMinutes === 5);
 
 const uAutoRow = { id: "wd-auto-ctl", team: "u-team", watcherSession: "session-self", targets: ["session-silent"], silentMinutes: 10, intervalMinutes: 10, expiresAt: WD_NOW + 12 * 3600000, createdAt: WD_NOW, origin: "auto" };
 const uAutoEnv = watchdogEnv({ targets: { "session-silent": { events: oneShotSurface(1) } }, watchdogs: [uAutoRow] });
 const uAutoOut = await uAutoEnv.watch.execute({ action: "update", id: "wd-auto-ctl", intervalMinutes: 7 }, execFor(uAutoEnv.senderAgent));
 check("批 U · U1 auto 工作台行也能由观察者自己调整巡检间隔（清不掉的注册不再只剩「等过期」一条路）",
-	uAutoOut.includes("已更新看门狗") && uAutoEnv.settings.namespaces.get("team-link").data.watchdogs[0].intervalMinutes === 7);
+	uAutoOut.includes("已更新看门狗") && uAutoEnv.settings.namespaces.get("team-agency").data.watchdogs[0].intervalMinutes === 7);
 
 // --- U2: mute / unmute（auto 行也受控；clear 对 auto 的拒绝保持不变） -------
 const uMuteEnv = watchdogEnv({ targets: { "session-silent": { events: oneShotSurface(1) } } });
 await uMuteEnv.watch.execute({ action: "register", targets: ["session-silent"] }, execFor(uMuteEnv.senderAgent));
-const uMuteId = uMuteEnv.settings.namespaces.get("team-link").data.watchdogs[0].id;
+const uMuteId = uMuteEnv.settings.namespaces.get("team-agency").data.watchdogs[0].id;
 const uMuteOut = await uMuteEnv.watch.execute({ action: "mute", id: uMuteId, hours: 1 }, execFor(uMuteEnv.senderAgent));
 await uMuteEnv.watchdog.patrol({ now: WD_NOW });
 check("批 U · U2 静音期间零投递：followup 与 inject 都是 0（提醒不再把会话拉起来）"
@@ -16435,13 +16457,13 @@ check("批 U · U2 读面不窄于行为：list 如实显示「已静音至 …�
 await uMuteEnv.watch.execute({ action: "unmute", id: uMuteId }, execFor(uMuteEnv.senderAgent));
 await uMuteEnv.watchdog.patrol({ now: WD_NOW });
 check("批 U · U2 unmute 立刻恢复投递（注册与阈值一字未动）",
-	uMuteEnv.senderCalls.followedup.length === 1 && uMuteEnv.settings.namespaces.get("team-link").data.watchdogs[0].mutedUntil === undefined);
+	uMuteEnv.senderCalls.followedup.length === 1 && uMuteEnv.settings.namespaces.get("team-agency").data.watchdogs[0].mutedUntil === undefined);
 
 const uAutoMuteEnv = watchdogEnv({ targets: { "session-silent": { events: oneShotSurface(1) } }, watchdogs: [uAutoRow] });
 const uAutoMuteOut = await uAutoMuteEnv.watch.execute({ action: "mute", id: "wd-auto-ctl", hours: 2 }, execFor(uAutoMuteEnv.senderAgent));
 const uAutoClearOut = await uAutoMuteEnv.watch.execute({ action: "clear", id: "wd-auto-ctl" }, execFor(uAutoMuteEnv.senderAgent));
 check("批 U · U2 auto 注册：观察者本人可用 mute 暂停投递，但 clear 仍拒绝（工作台资产口径不变）",
-	uAutoMuteOut.includes("已静音看门狗") && uAutoMuteEnv.settings.namespaces.get("team-link").data.watchdogs[0].mutedUntil > 0
+	uAutoMuteOut.includes("已静音看门狗") && uAutoMuteEnv.settings.namespaces.get("team-agency").data.watchdogs[0].mutedUntil > 0
 		&& uAutoClearOut.includes("清除失败") && uAutoClearOut.includes("该注册未清除"));
 
 // --- U3: wake:false ⇒ inject（只投递不唤醒） ------------------------------
@@ -16474,7 +16496,7 @@ check("批 U · U5 对照：上一拍 tick **有** assistant 回复 ⇒ 照旧 f
 // 批 V（2026-11-04 真机热修）· 确认框的布局合同：question 一行话、正文进滚动区
 // ---------------------------------------------------------------------------
 // 起因（真机）：协调者把 worker 的「自述上下文耗尽」当成换届理由，让 worker 发起
-// `team_link_rotate action=prepare successor:"auto"`；确认框弹出来时**看不到「创建并交班 / 取消」**
+// `team_agency_rotate action=prepare successor:"auto"`；确认框弹出来时**看不到「创建并交班 / 取消」**
 // —— 15 行披露被写进了 `question`，而壳把它渲进**不能滚、没有高度钳制**的 header，卡片
 // `max-height:min(60vh,520px);overflow:hidden` 把动作底栏裁掉了（与 2026-09-21 `/team_session`
 // 的 8 次够不着同一形态）。
@@ -16530,8 +16552,8 @@ check("批 V · V2 claim 确认框（红相＝多行/超长的 question ⇒ 本�
 		&& dvClaimQuestion.includes("交接到") && dvClaimText.includes("未勾选的通道将随退役清理"));
 // V6/V7：模型可见面 —— 「换届不是重启手段 / 只有用户明确要求时才发起 / 自述百分比不可采信」。
 // 读的是**注册出来的那具工具**的 description（模型真正读到的那一面），不是源码字符串。
-const dvRotateDescription = typeof autoEnv?.tool === "function" ? String(autoEnv.tool("team_link_rotate")?.description ?? "") : "";
-check("批 V · V6 发起前自检（红相＝description 里没有这三条 ⇒ 模型拿不到「先问用户 / 自述百分比不可采信 / 换届不是重启手段」⇒ 本条红）: `team_link_rotate` 的 description 明写①必须先得到用户的明确同意（不在场不发起） ②自述百分比一律不可采信（宿主按压力自动压缩、不存在预算耗尽） ③换届不是重启手段",
+const dvRotateDescription = typeof autoEnv?.tool === "function" ? String(autoEnv.tool("team_agency_rotate")?.description ?? "") : "";
+check("批 V · V6 发起前自检（红相＝description 里没有这三条 ⇒ 模型拿不到「先问用户 / 自述百分比不可采信 / 换届不是重启手段」⇒ 本条红）: `team_agency_rotate` 的 description 明写①必须先得到用户的明确同意（不在场不发起） ②自述百分比一律不可采信（宿主按压力自动压缩、不存在预算耗尽） ③换届不是重启手段",
 	dvRotateDescription.includes("必须先得到用户的明确同意") && dvRotateDescription.includes("用户不在场时发起") && dvRotateDescription.includes("成员自述的百分比一律不可采信")
 		&& dvRotateDescription.includes("换届不是重启手段") && dvRotateDescription.includes("结构上不存在「预算耗尽」"));
 const dvCharter = __testing.renderCharterLines("dv-team", "session-self");
@@ -16544,8 +16566,8 @@ check("批 V · V8 轮换标记（红相＝只给现成命令、不写判断权�
 	b7Section.some((line) => line.startsWith("→ 轮换（只标记、不自动") && line.includes("判断权在用户") && line.includes("先问用户") && line.includes("上下文压力不是换届理由")));
 // V9/V10：读数本身要给出结论 —— 「上下文占用不是停工理由」，且按团队形态区分（用户 2026-11-04 裁定）。
 const dvResourceLine = String(wb2SelfLine ?? "");
-check("批 V · V9 资源行自带结论（红相＝只有数字、没有「这不是停工理由」的结论 ⇒ 本条红）: 每回合的资源行仍是**单行**、以 [team-link 会话资源] 开头、四项读数在场，**且**明写「独立会话（宿主自动压缩；占用高不是停工理由）」——模型不必再从百分比自行推断「该不该干活」",
-	dvResourceLine.startsWith("[team-link 会话资源]") && !dvResourceLine.includes("\n")
+check("批 V · V9 资源行自带结论（红相＝只有数字、没有「这不是停工理由」的结论 ⇒ 本条红）: 每回合的资源行仍是**单行**、以 [team-agency 会话资源] 开头、四项读数在场，**且**明写「独立会话（宿主自动压缩；占用高不是停工理由）」——模型不必再从百分比自行推断「该不该干活」",
+	dvResourceLine.startsWith("[team-agency 会话资源]") && !dvResourceLine.includes("\n")
 		&& dvResourceLine.includes("窗口 1.00M") && dvResourceLine.includes("压力 250.0K（25.0%）")
 		&& dvResourceLine.includes("独立会话（宿主自动压缩；占用高不是停工理由）"));
 const dvBudgetHeader = String(at(__testing.budgetSectionLines(b7Env.ctx, ["b7-1"]), 0, ""));
@@ -16596,8 +16618,8 @@ check(`批 W · W2 非现任 watcher 零投递（红相＝名册门只挡续期�
 		&& w2OkEnv.senderCalls.followedup.length > 0);
 
 // --- W3：状态卡预算 30s → 120s ----------------------------------------------
-const w3StatusTool = w2OkEnv.tool("team_link_status");
-check(`批 W · W3 状态卡预算（红相＝仍是 30000 ⇒ 忙工作区被宿主掐断、协调者拿不到真读数 ⇒ 本条红）: 注册出来的 team_link_status 的 timeoutMs 恰为 120000（纯读、零副作用；只提预算，不改八段内容）`,
+const w3StatusTool = w2OkEnv.tool("team_agency_status");
+check(`批 W · W3 状态卡预算（红相＝仍是 30000 ⇒ 忙工作区被宿主掐断、协调者拿不到真读数 ⇒ 本条红）: 注册出来的 team_agency_status 的 timeoutMs 恰为 120000（纯读、零副作用；只提预算，不改八段内容）`,
 	w3StatusTool !== undefined && w3StatusTool.timeoutMs === 120000);
 
 // --- W4：状态卡标题行带耗时读数（仍纯读） -----------------------------------
@@ -16863,13 +16885,13 @@ check("批 AA · AA3 换届后看门狗 targets 重算（红相＝只移交退�
 // 批 2a · Stage 2（设计档 docs/2026-12-13-panel-activities-design.md §5.2 · 用户裁决 D2）：
 // 落点行**第五种**形态 —— 「存储：尚无数据（首次写入会落盘到 <绝对路径>）」，判据
 // `serviceObserved && policyPath.ok && fileReason === null && !fileUsable`（= 本机首启实测形态：
-// 服务在场却注册不出 team-link 命名空间、落点路径已解析成功、文件侧没出过事、文件还没证明可用）。
+// 服务在场却注册不出 team-agency 命名空间、落点路径已解析成功、文件侧没出过事、文件还没证明可用）。
 // `kind` 仍是 memory（不谎报已落盘）；文件态 / 不可写 / 损坏 / 两因并存四条逐字不变（既有 🔵#3
 // 那一条已按设计档 §5.2 改准，其余三条一字未动）。
 // ===========================================================================
 const pm2NewLine = oneNoRegisterLines[0];
 const pm2NewStatus = (await statusCall(oneEnv, {})).split("\n")[0];
-const pm2Target = path.join(oneEnv.policyHome, "team-link", "policy.json");
+const pm2Target = path.join(oneEnv.policyHome, "team-agency", "policy.json");
 check("§5.2 落点第五态（roster ＋ status 两个读面逐字同形）: 服务在场却注册不出本命名空间、路径已解析、文件侧没出过事、文件还没证明可用 ⇒ 「存储：尚无数据（首次写入会落盘到 <绝对路径>）」；文案带**绝对路径**、**不带**「；另：」后缀（本机首启实测形态）、也不自称已落盘（不是「⚠ 仅进程内存」那一句）",
 	pm2NewLine === `存储：尚无数据（首次写入会落盘到 ${pm2Target}）` && pm2NewStatus === pm2NewLine
 		&& path.isAbsolute(pm2Target) && !pm2NewLine.includes("；另：") && !pm2NewLine.includes("重启即失") && !pm2NewLine.includes("⚠"));
@@ -16878,7 +16900,7 @@ check("§5.2 ★ 负相（不冒充）: 新文案**只**出现在那一态 —�
 
 // ===========================================================================
 // 批 2a · Stage 1（设计档 docs/2026-12-13-panel-activities-design.md §6.2 / D5-B）：面板载荷的
-// 「inbox」段 —— 三态夹具（**有未读** / **无未读** / **无会话身份**）＋ 与「team_link_team_read」
+// 「inbox」段 —— 三态夹具（**有未读** / **无未读** / **无会话身份**）＋ 与「team_agency_team_read」
 // 收件视图的**同源对照**（同一份会话面 ⇒ 面板每一行逐字出现在工具那条视图里；两处打架＝缺陷）。
 // ★ 面读预算（设计档 §6.2 的**裁决 B**，用户 2026-12-13 点板）：窗口**保持 12 行**（分页语义与全部
 //   既有分页断言一字不动），收件段如实多读**调用方自己**那一次 ⇒ 本次渲染恰 **13** 次面读
@@ -16910,13 +16932,13 @@ const pnInboxEnv = pnSetup({ eventsBySession: pnInboxEvents(pnInboxSelfEvents) }
 await waitForChain(pnInboxEnv, 1);
 const pnInboxCall = await pnCallOn(pnInboxEnv, "?session=" + pnInboxSelfId);
 const pnInboxSeg = pnSeg(pnInboxCall.json, "inbox");
-const pnInboxReadOut = String(await pnInboxEnv.tool("team_link_team_read").execute({ team: PN_TEAM }, execFor(pnInboxEnv.senderAgent)));
+const pnInboxReadOut = String(await pnInboxEnv.tool("team_agency_team_read").execute({ team: PN_TEAM }, execFor(pnInboxEnv.senderAgent)));
 check("§6.2 / D5-B 收件段（有未读）: 面板载荷多出 inbox 段且 present:true —— 只收**入站**且「带 ref=t-<n> 且尚无后续反应」的那一条（t-7）；团队归属唯一（panel-team，来自该队的 tasks.md）；发送者 / 时间 / 正文都带出来",
 	pnInboxSeg?.present === true && Array.isArray(pnInboxSeg.rows) && pnInboxSeg.rows.length === 1
 		&& pnInboxSeg.rows[0].task === "t-7" && pnInboxSeg.rows[0].team === PN_TEAM
 		&& pnInboxSeg.rows[0].sender === "session-pn-worker" && typeof pnInboxSeg.rows[0].time === "number"
 		&& Array.isArray(pnInboxSeg.lines) && pnInboxSeg.lines.length === 1 && pnInboxSeg.lines[0].startsWith("- t-7 ← "));
-check("§6.2 同源对照（★ 两处读数打架＝缺陷）: 同一份会话面下，收件段给出的每一条行都**逐字**出现在 team_link_team_read 的收件视图里；且「我已经回过」的 t-8 **不**进面板收件段（team_read 那条视图两种都列 —— 面板按 §6.3 收窄到「定向发给我且尚无反应」）",
+check("§6.2 同源对照（★ 两处读数打架＝缺陷）: 同一份会话面下，收件段给出的每一条行都**逐字**出现在 team_agency_team_read 的收件视图里；且「我已经回过」的 t-8 **不**进面板收件段（team_read 那条视图两种都列 —— 面板按 §6.3 收窄到「定向发给我且尚无反应」）",
 	pnInboxSeg !== undefined && pnInboxSeg.lines.length > 0 && pnInboxSeg.lines.every((line) => pnInboxReadOut.includes(line))
 		&& !pnInboxSeg.lines.some((line) => line.includes("t-8")) && pnInboxReadOut.includes("t-8"));
 check("§6.2 / D5-B 载荷只做**加法**: 既有七项（placementLine / form / teams / pending / watchdogs / tasksTail / sessions）的键一个不少，键集只多一项 inbox",
@@ -16997,9 +17019,9 @@ check("§6.2 tasksTail.rows: **每队末 20 条解析行**（盘上 25 行 ⇒ r
 		&& s3Tasks[0].task === "t-6" && s3Tasks[0].seq === 6 && s3Tasks[0].kind === "block" && s3Tasks[0].author === "session-wb"
 		&& s3Tasks[0].time === s3RowsOnDisk[5].split(" | ")[1]
 		&& s3Tasks[19].task === "t-25" && s3Tasks[19].seq === 25 && !s3Tasks.some((row) => row.task === "t-1"));
-const s3Status = String(await s3Env.tool("team_link_status").execute({ team: PN_TEAM }, execFor(s3Env.senderAgent)));
+const s3Status = String(await s3Env.tool("team_agency_status").execute({ team: PN_TEAM }, execFor(s3Env.senderAgent)));
 const s3StatusLines = s3Status.split("\n");
-check("§6.2 ★ 既有 lines **逐字不变**（跨读面同源对照）: teams / pending / watchdogs 三段 lines 里的**每一行**都逐字出现在 team_link_status（状态卡）里 —— 两处读的是同一批渲染器（teamRoleLines / pendingLines / watchdogLines），加结构化行没有改写任何一个字节；且这三段确实说出了本夹具的事实（现任 / 空缺 / 继任者 / 看门狗 id），不是「两边都空所以相等」",
+check("§6.2 ★ 既有 lines **逐字不变**（跨读面同源对照）: teams / pending / watchdogs 三段 lines 里的**每一行**都逐字出现在 team_agency_status（状态卡）里 —— 两处读的是同一批渲染器（teamRoleLines / pendingLines / watchdogLines），加结构化行没有改写任何一个字节；且这三段确实说出了本夹具的事实（现任 / 空缺 / 继任者 / 看门狗 id），不是「两边都空所以相等」",
 	["teams", "pending", "watchdogs"].every((key) => {
 		const lines = s3Json?.[key]?.lines;
 		return Array.isArray(lines) && lines.length > 0 && lines.every((line) => s3StatusLines.includes(line));
@@ -17023,10 +17045,10 @@ const s3EmptyEnv = pnSetup({ policySeed: policyDoc({ teams: [] }) });
 await waitForChain(s3EmptyEnv, 1);
 const s3EmptyJson = (await pnCallOn(s3EmptyEnv, "?session=session-self")).json;
 check("§6.2 空态（无团队）: 四段 lines 仍是各自的「无 …」句（逐字），三组 rows / roles 是**空数组**而不是 undefined —— 加性字段在空态也如实存在（客户端因此不必把「缺字段」与「没有东西」混为一谈）",
-	sameJson(s3EmptyJson?.teams?.lines, ["（无团队：用 team_link_roster action=upsert-team 创建，团队名 [a-z0-9-]+）"])
+	sameJson(s3EmptyJson?.teams?.lines, ["（无团队：用 team_agency_roster action=upsert-team 创建，团队名 [a-z0-9-]+）"])
 		&& sameJson(s3EmptyJson?.pending?.lines, ["（无在飞换届令牌）"])
 		&& sameJson(s3EmptyJson?.watchdogs?.lines, ["（无注册）"])
-		&& sameJson(s3EmptyJson?.tasksTail?.lines, ["（无团队：台账不可读 —— 先用 team_link_roster action=upsert-team 建队）"])
+		&& sameJson(s3EmptyJson?.tasksTail?.lines, ["（无团队：台账不可读 —— 先用 team_agency_roster action=upsert-team 建队）"])
 		&& sameJson(s3EmptyJson?.teams?.roles, []) && sameJson(s3EmptyJson?.pending?.rows, [])
 		&& sameJson(s3EmptyJson?.watchdogs?.rows, []) && sameJson(s3EmptyJson?.tasksTail?.rows, []));
 
@@ -17048,8 +17070,8 @@ check(`批 2a · 评审 🔵#4 收件窗口恒等锁（红相＝只改一侧：P
 // ===========================================================================
 // D7（docs/2026-12-13-d7-member-activity-design.md §四 / §五）· 提醒设置的两个写面
 // ---------------------------------------------------------------------------
-// ① 工具面：`team_link_roster action=alerting`（get 读 / set 写；writer gate 原样）；
-// ② 写路由：`POST /team-link/alerting?session=<id>`（与两条读路由同一道准入；该队任一现任成员可写）。
+// ① 工具面：`team_agency_roster action=alerting`（get 读 / set 写；writer gate 原样）；
+// ② 写路由：`POST /team-agency/alerting?session=<id>`（与两条读路由同一道准入；该队任一现任成员可写）。
 // 两个写面写的是**同一条**规则（`lib/read-surface.js` 的 normalizeAlertingPatch）——
 // 下面用同一批非法值分别打两处，要求**同一份拒绝原因**与**零写入**。
 // ===========================================================================
@@ -17074,7 +17096,7 @@ const alEnv = teamEnv({
 	],
 });
 await waitForChain(alEnv, 1);
-const alRoster = alEnv.tool("team_link_roster");
+const alRoster = alEnv.tool("team_agency_roster");
 const alRow = () => alEnv.ns.data.teams.find((row) => row.name === AL_TEAM);
 /** decisions.md 的当前正文（不存在 ⇒ 空串；与 tool 面同一读法）。 */
 const alDecisionsText = async () => {
@@ -17151,7 +17173,7 @@ const alUnknownTeamOut = String(await alRoster.execute({ action: "alerting", tea
 check("D7 A9 set 的团队不在册 ⇒ 拒绝 + 点名（零写入）",
 	alUnknownTeamOut.includes("不在注册表中") && alUnknownTeamOut.includes("no-such-team"));
 
-// --- B：写路由 POST /team-link/alerting（与两读路由同一道准入） ---------------
+// --- B：写路由 POST /team-agency/alerting（与两读路由同一道准入） ---------------
 const alRoute = alEnv.routes.find((route) => route.path === rsSurface.ALERTING_ROUTE_PATH);
 /** 驱动这条写路由（与既有 `callRoute` 同一条缝 + 一个可读 body 的请求替身）。 */
 async function alCall(options = {}) {
@@ -17159,7 +17181,7 @@ async function alCall(options = {}) {
 	const payload = options.body === undefined || options.body === null ? [] : [Buffer.from(String(options.body), "utf8")];
 	const req = {
 		method: options.method ?? "POST",
-		url: options.url ?? "/team-link/alerting?session=session-self",
+		url: options.url ?? "/team-agency/alerting?session=session-self",
 		headers: options.headers ?? {},
 		async *[Symbol.asyncIterator]() { for (const chunk of payload) yield chunk; },
 	};
@@ -17181,7 +17203,7 @@ check("D7 B0 写路由挂上了，且与两条读路由同形（exact ＋ auth: 
 const alGetMethod = await alCall({ method: "GET" });
 check("D7 B1 只认 POST: GET ⇒ 405 + allow: POST（在任何读写之前）",
 	alGetMethod.status === 405 && String(alGetMethod.headers.allow) === "POST");
-const alNoSession = await alCall({ url: "/team-link/alerting", body: JSON.stringify({ team: AL_TEAM, silentMinutes: 20 }) });
+const alNoSession = await alCall({ url: "/team-agency/alerting", body: JSON.stringify({ team: AL_TEAM, silentMinutes: 20 }) });
 check("D7 B2 缺 ?session= ⇒ 400（写面要知道是谁在改）",
 	alNoSession.status === 400 && alNoSession.json !== null && alNoSession.json.ok === false && String(alNoSession.json.error).includes("session"));
 const alBadJson = await alCall({ body: "{not json" });
@@ -17198,7 +17220,7 @@ check("D7 B6 团队不在册 ⇒ 404（不是 403：这不是权限问题）",
 	alUnknownTeam.status === 404 && alUnknownTeam.json !== null && String(alUnknownTeam.json.error).includes("不在注册表中"));
 const alRouteSettingsBefore = JSON.stringify(alEnv.ns.data.teams);
 const alRouteDecisionsBefore = await alDecisionsText();
-const alOutsider = await alCall({ url: "/team-link/alerting?session=session-outsider", body: JSON.stringify({ team: AL_TEAM, silentMinutes: 20 }) });
+const alOutsider = await alCall({ url: "/team-agency/alerting?session=session-outsider", body: JSON.stringify({ team: AL_TEAM, silentMinutes: 20 }) });
 check("D7 B7 调用方不是该队现任成员 ⇒ 403 + 写明原因；settings 与 decisions.md 零写入",
 	alOutsider.status === 403 && alOutsider.json !== null && String(alOutsider.json.error).includes("不是团队 " + AL_TEAM + " 的现任成员")
 		&& JSON.stringify(alEnv.ns.data.teams) === alRouteSettingsBefore && (await alDecisionsText()) === alRouteDecisionsBefore);
@@ -17207,7 +17229,7 @@ check("D7 B8 路由的非法值与工具面**同一份**拒绝（同一条 norma
 	alRouteBad.status === 400 && alRouteBad.json !== null && String(alRouteBad.json.error).includes("nearRatio")
 		&& String(alRouteBad.json.error).includes("零写入")
 		&& JSON.stringify(alEnv.ns.data.teams) === alRouteSettingsBefore && (await alDecisionsText()) === alRouteDecisionsBefore);
-const alOk = await alCall({ url: "/team-link/alerting?session=session-worker-a", body: JSON.stringify({ team: AL_TEAM, silentMinutes: 25, nearRatio: 0.7, remindEveryMinutes: 5, muted: false, hiddenMembers: [] }) });
+const alOk = await alCall({ url: "/team-agency/alerting?session=session-worker-a", body: JSON.stringify({ team: AL_TEAM, silentMinutes: 25, nearRatio: 0.7, remindEveryMinutes: 5, muted: false, hiddenMembers: [] }) });
 check("D7 B9 现任成员（worker，**不是**协调者）⇒ 200 + { ok:true, team, alerting }（归一化后的值：0.7 原样、25 分钟、5 分钟、不静音、无隐藏）",
 	alOk.status === 200 && alOk.json !== null && alOk.json.ok === true && alOk.json.team === AL_TEAM
 		&& alOk.json.alerting.silentMinutes === 25 && alOk.json.alerting.nearRatio === 0.7
@@ -17224,14 +17246,14 @@ check("D7 B12 与读路由**同一道准入**: 没有 peer 时自己问 connecti
 	alAnon.status === 400 && alAnon.json !== null && alAnon.json.ok === false);
 // connection 缺席的夹具：teamEnv 不转这个旋钮，直接走 setup（其余照 teamEnv 的样子种状态）。
 const alNoConnEnv = setup({ sessions: [], useSettings: true, omitConnection: true });
-alNoConnEnv.settings.namespaces.get("team-link").data.teams = structuredClone([alTeamRow()]);
+alNoConnEnv.settings.namespaces.get("team-agency").data.teams = structuredClone([alTeamRow()]);
 await waitForChain(alNoConnEnv, 1);
 const alNoConnRoute = alNoConnEnv.routes.find((route) => route.path === rsSurface.ALERTING_ROUTE_PATH);
 let alNoConnStatus = 0;
 if (alNoConnRoute !== undefined) {
 	// 用同一套「没有 peer ⇒ 问 connection」的路：该夹具里 connection 缺席 ⇒ 503。
 	const chunks = [Buffer.from(JSON.stringify({ team: AL_TEAM, silentMinutes: 20 }), "utf8")];
-	const req = { method: "POST", url: "/team-link/alerting?session=session-self", headers: {}, async *[Symbol.asyncIterator]() { for (const chunk of chunks) yield chunk; } };
+	const req = { method: "POST", url: "/team-agency/alerting?session=session-self", headers: {}, async *[Symbol.asyncIterator]() { for (const chunk of chunks) yield chunk; } };
 	const res = { statusCode: 0, headers: undefined, body: "", writeHead(code, h) { this.statusCode = code; this.headers = h; return this; }, end() { return this; } };
 	await alNoConnRoute.handler(req, res, undefined);
 	alNoConnStatus = res.statusCode;

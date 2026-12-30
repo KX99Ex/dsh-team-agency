@@ -299,7 +299,7 @@ await check("A4 缺席降级：projections / connection / modelSelection 缺位�
 	assertEqual(readSessionUsage(absentCtx, "session-fixture-2").available, false, "readSessionUsage.available 降级值");
 
 	// ② connection 缺席（两条路由的准入兜底）
-	const request = { method: "GET", headers: {}, url: "/team-link/panel" };
+	const request = { method: "GET", headers: {}, url: "/team-agency/panel" };
 	assertEqual(admissionRejection(undefined, request), 503, "connection 缺席 ⇒ 503");
 	assertEqual(admissionRejection(null, request), 503, "connection 为 null ⇒ 503");
 
@@ -334,14 +334,14 @@ await check("A5 路由：auth/第三参声明不变，peer 优先且 null/undefi
 		sessionQuery: {},
 	};
 	registerReadRoutes(ctx, {});
-	// ★ 2026-12-14 批 D7 之后改准：读路由 2 条（export / panel）＋ 写路由 1 条（POST /team-link/alerting）⇒ 3 条。
+	// ★ 2026-12-14 批 D7 之后改准：读路由 2 条（export / panel）＋ 写路由 1 条（POST /team-agency/alerting）⇒ 3 条。
 	//   「读路由 2 → 3」是**多了一条写路由**，不是读路由的声明面变了；下面把两类分开验。
-	assertEqual(routes.length, 3, "实际注册的路由数（2 条读 + 1 条写：D7 的 /team-link/alerting）");
+	assertEqual(routes.length, 3, "实际注册的路由数（2 条读 + 1 条写：D7 的 /team-agency/alerting）");
 	assert(routes.every((route) => route.kind === "exact" && route.auth === "required" && route.handler.length === 3), "路由声明面不符（三条都该是 exact / auth:required / 三参 handler）");
-	const readRoutes = routes.filter((route) => route.path !== "/team-link/alerting");
-	const writeRoute = routes.find((route) => route.path === "/team-link/alerting");
+	const readRoutes = routes.filter((route) => route.path !== "/team-agency/alerting");
+	const writeRoute = routes.find((route) => route.path === "/team-agency/alerting");
 	assertEqual(readRoutes.length, 2, "两条读路由仍在（export / panel）");
-	assert(writeRoute !== undefined, "写路由 /team-link/alerting 必须注册");
+	assert(writeRoute !== undefined, "写路由 /team-agency/alerting 必须注册");
 	async function statusWith(route, peer, method) {
 		let status;
 		await route.handler({ method: method ?? "POST", url: route.path }, { writeHead(code) { status = code; }, end() {} }, peer);
@@ -362,8 +362,8 @@ await check("A5 路由：auth/第三参声明不变，peer 优先且 null/undefi
 // A9 — 台账可见性（批 2 / 批 3 已入账且带可执行 check）
 // ---------------------------------------------------------------------------
 function findLedger() {
-	if (typeof process.env.TEAM_LINK_TASKS_LEDGER === "string" && process.env.TEAM_LINK_TASKS_LEDGER !== "") {
-		return process.env.TEAM_LINK_TASKS_LEDGER;
+	if (typeof process.env.TEAM_AGENCY_TASKS_LEDGER === "string" && process.env.TEAM_AGENCY_TASKS_LEDGER !== "") {
+		return process.env.TEAM_AGENCY_TASKS_LEDGER;
 	}
 	let current = ROOT;
 	for (let hop = 0; hop < 5; hop += 1) {

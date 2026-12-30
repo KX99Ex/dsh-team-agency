@@ -1,4 +1,4 @@
-// Unit smoke test for the dsh-team-link browser half: loads the client
+// Unit smoke test for the dsh-team-agency browser half: loads the client
 // bundle against a stubbed module loader/React and drives the relay-card gate.
 //
 // The gate is the risky part. A DSH 0.1.5 cross-session relay is published as
@@ -170,7 +170,7 @@ const windowStub = {
 
 // The bundle is a plain script that only talks to the loader at load time.
 new Function("window", "document", SOURCE)(windowStub, documentStub);
-check("client bundle registers its module definition", definition !== null && definition.id === "dsh-team-link");
+check("client bundle registers its module definition", definition !== null && definition.id === "dsh-team-agency");
 check("client bundle exposes a factory", definition !== null && typeof definition.factory === "function");
 
 let primitivesAvailable = true;
@@ -196,15 +196,15 @@ const registrations = [];
  * not here would show up as the key name itself). */
 const localeDicts = new Map();
 /** Every Definition this plugin hands to the uiConversation registry, keyed by its
- * `kind` — the registry's own discriminator (§10.1.3 D registers `team-link-send`;
- * §10.2.8.3 通道 1 registers `team-link-team-session`). The capture is
+ * `kind` — the registry's own discriminator (§10.1.3 D registers `team-agency-send`;
+ * §10.2.8.3 通道 1 registers `team-agency-team-session`). The capture is
  * KIND-PARTITIONED on purpose: one flat "last registration wins" slot made U15's
  * assertions drive whichever definition registered LAST, and that stopped being the
  * send card the moment the §10.2.8.3 通道 1 definition landed — U15 was then judging
  * the wrong definition (its `tool/call` / `tool/result` assertions) while still
  * passing everything that happens to hold for both. */
 const registeredDefinitionsByKind = new Map();
-/** The §10.1.3 D definition (kind `team-link-send`) — the one U15 drives, picked out
+/** The §10.1.3 D definition (kind `team-agency-send`) — the one U15 drives, picked out
  * of the map BY KIND instead of by registration order. */
 let registeredDefinition = null;
 /** register() calls, per kind and in total, so an apply() that must NOT register
@@ -220,7 +220,7 @@ const uiConversationStub = {
 			const kind = definition !== null && definition !== undefined && typeof definition.kind === "string" ? definition.kind : "";
 			definitionRegistrationsByKind.set(kind, (definitionRegistrationsByKind.get(kind) ?? 0) + 1);
 			registeredDefinitionsByKind.set(kind, definition);
-			if (kind === "team-link-send") registeredDefinition = definition;
+			if (kind === "team-agency-send") registeredDefinition = definition;
 			return () => {};
 		},
 	},
@@ -304,13 +304,13 @@ const spanText = (span) => span.children.join("");
 const textOf = (blocks) => [{ type: "text", text: blocks.join("\n\n") }];
 
 const BANNER = "📨 [跨会话消息 · 来自会话 ";
-const FOOTER = "（如需回复，可让本会话调用 team_link_send 工具发回）";
+const FOOTER = "（如需回复，可让本会话调用 team_agency_send 工具发回）";
 const relayBody = (sessionId, when, payload) => [BANNER + sessionId + (when === undefined ? "" : ` · ${when}`) + "]", "", payload, "", FOOTER].join("\n");
 
 // 1. pre-0.1.5 history: the retired kind, with its `sentAt` provenance.
 const legacyWhen = "2026-01-02T03:04:05.000Z";
 const legacy = render({
-	source: { kind: "team-link", plugin: "dsh-team-link", fromSession: "session-a", senderSessionId: "session-a", form: "relay", sentAt: legacyWhen },
+	source: { kind: "team-agency", plugin: "dsh-team-agency", fromSession: "session-a", senderSessionId: "session-a", form: "relay", sentAt: legacyWhen },
 	content: textOf([relayBody("session-a", undefined, "老日志正文")]),
 }, "slp-11111111-1111-1111-1111-111111111111");
 check("legacy kind still renders as a card", isCard(legacy));
@@ -428,13 +428,13 @@ check("short id still passes through unchanged", spanText(headSpan(shortIdCard, 
 // already carry a lone surrogate. The DOM would repair it via USVString
 // conversion; this harness has no DOM, so the repair is asserted where it is
 // visible — the rendered body text itself.
-const poisonedLegacy = render({ source: { kind: "team-link", fromSession: "session-p", sentAt: legacyWhen }, content: textOf([relayBody("session-p", undefined, "断开的\uD83D 负载")]) }, "slp-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+const poisonedLegacy = render({ source: { kind: "team-agency", fromSession: "session-p", sentAt: legacyWhen }, content: textOf([relayBody("session-p", undefined, "断开的\uD83D 负载")]) }, "slp-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 check("a lone surrogate in a legacy row body is repaired", !LONE.test(bodyTextOf(poisonedLegacy)));
 check("the repaired legacy body keeps its text", bodyTextOf(poisonedLegacy).includes("断开的") && bodyTextOf(poisonedLegacy).includes("负载"));
 // A SHORT (unshortened, <= 26 code units) id is returned verbatim by the
 // shortener, so the repair has to sit on the rendered value, not only on the cut.
 const rawHalfId = "session-\uD83Dq";
-const poisonedRawId = render({ source: { kind: "team-link", fromSession: rawHalfId, sentAt: legacyWhen }, content: textOf([relayBody(rawHalfId, undefined, "短 id 带半截")]) }, "slp-cccccccc-cccc-cccc-cccc-cccccccccccc");
+const poisonedRawId = render({ source: { kind: "team-agency", fromSession: rawHalfId, sentAt: legacyWhen }, content: textOf([relayBody(rawHalfId, undefined, "短 id 带半截")]) }, "slp-cccccccc-cccc-cccc-cccc-cccccccccccc");
 check("a short poisoned sender id is repaired", rawHalfId.length <= 26 && !LONE.test(spanText(headSpan(poisonedRawId, "dshsl-relay-sender"))));
 // The delegation fallback renders OTHER plugins' context text — still this file's
 // output, so it goes through the same repair.
@@ -500,38 +500,38 @@ const toolViewSlot = registrations.find((entry) => entry.options.name === "tool.
 // top-level node). They are looked up together because §10.1.5's information split
 // is a property OF THE PAIR — every assertion below has to be able to see both.
 const relayNodeSlot = registrations.find((entry) => entry.options.name === "conversation.chat.node" && entry.options.key === "context");
-const topSlot = registrations.find((entry) => entry.options.name === "conversation.chat.node" && entry.options.key === "team-link-send");
+const topSlot = registrations.find((entry) => entry.options.name === "conversation.chat.node" && entry.options.key === "team-agency-send");
 check("U14: the plugin claims the keyed tool view slot for its own wire tool name", toolViewSlot !== undefined);
 // The dispatch is a plain keyed lookup against the wire tool name, and a typo
 // falls back to the generic tool row with NO error anywhere — so the literal is
 // the thing worth pinning, together with the near-misses it must not be.
-check("U14: the slot key is the wire tool name VERBATIM (a typo would silently fall back to the generic row)", toolViewSlot.options.key === "team_link_send");
-check("U14: ... and no near-miss claims that tool row (the tool view slot holds exactly one key)", ["team-link-send", "team_link_send ", "Team_link_send", "team_link_send2"].every((near) => registrations.filter((entry) => entry.options.name === "tool.call.toolview").every((entry) => entry.options.key !== near)) && registrations.filter((entry) => entry.options.name === "tool.call.toolview").length === 1);
+check("U14: the slot key is the wire tool name VERBATIM (a typo would silently fall back to the generic row)", toolViewSlot.options.key === "team_agency_send");
+check("U14: ... and no near-miss claims that tool row (the tool view slot holds exactly one key)", ["team-agency-send", "team_agency_send ", "Team_agency_send", "team_agency_send2"].every((near) => registrations.filter((entry) => entry.options.name === "tool.call.toolview").every((entry) => entry.options.key !== near)) && registrations.filter((entry) => entry.options.name === "tool.call.toolview").length === 1);
 
 const sendBlock = (meta, text = "已投递到 session-worker-a（已配对通道，免确认自动投递）：目标空闲，已唤醒目标会话并作为新回合处理。") => ({
 	kind: "tool-result",
 	seq: 42,
 	time: 1_700_000_000_000,
 	callId: "call-1",
-	call: { name: "team_link_send", argsRaw: "{\"message\":\"x\"}" },
+	call: { name: "team_agency_send", argsRaw: "{\"message\":\"x\"}" },
 	callTime: 1_699_999_999_000,
 	content: [{ type: "text", text }],
 	isError: false,
 	meta,
 	subCalls: [],
 });
-const runningBlock = () => ({ callId: "call-1", name: "team_link_send", argsRaw: "{\"message\":\"x\"}", turn: 1, step: 1, time: 1_700_000_000_000, subCalls: [] });
+const runningBlock = () => ({ callId: "call-1", name: "team_agency_send", argsRaw: "{\"message\":\"x\"}", turn: 1, step: 1, time: 1_700_000_000_000, subCalls: [] });
 /** The real copy of the zh dictionary (a missing key falls back to the key name,
  * so an assertion naming the copy pins the key too). */
 const tZh = (key) => (localeDicts.get("zh") !== undefined && Object.prototype.hasOwnProperty.call(localeDicts.get("zh"), key) ? localeDicts.get("zh")[key] : key);
-const renderSendRow = (block, toolName = "team_link_send") => flatten(toolViewSlot.component({ callId: "call-1", toolName, block, t: tZh }));
+const renderSendRow = (block, toolName = "team_agency_send") => flatten(toolViewSlot.component({ callId: "call-1", toolName, block, t: tZh }));
 /** D's face of one receipt: the assembler hands the chat-node renderer a node
  * whose `data.card` is the receipt (U15's `buildViewNode` builds exactly that). */
 const renderTopCard = (card) => flatten(topSlot.component({ node: { data: { card } }, t: tZh }));
 
 /** A §10.1.2 receipt as the host half mints it (the client never trusts more). */
 const SEND_CARD = {
-	kind: "team-link-send",
+	kind: "team-agency-send",
 	v: 1,
 	at: new Date(2026, 8, 19, 12, 0, 0).valueOf(),
 	senderSessionId: "session-self",
@@ -553,7 +553,7 @@ check("U14: a settled call carrying a receipt renders as the send card, not a pl
 // NOTHING of D's blocks (no title/time head, no body, no summary, no foot).
 check("U14: A is the receiver's card with the outbound accent and the row face flag", treeByClass(cardRow, "dshsl-relay dshsl-send") !== null && treeByClass(cardRow, "dshsl-relay dshsl-send").props["data-slp-send"] === "row");
 check("U14: A carries NO title/time head, NO body, NO summary and NO foot (those are D's — one block, one face)", treeByClass(cardRow, "dshsl-relay-head") === null && treeByClass(cardRow, "dshsl-relay-body") === null && treeByClass(cardRow, "dshsl-send-summary") === null && treeByClass(cardRow, "dshsl-relay-foot") === null && treeByClass(cardRow, "dshsl-send-env") === null);
-check("U14: A's minimal label is the tool name plus the target count, and nothing else", treeText(treeByClass(cardRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 3 个目标");
+check("U14: A's minimal label is the tool name plus the target count, and nothing else", treeText(treeByClass(cardRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 3 个目标");
 const detailRows = treeAllByClass(cardRow, "dshsl-send-target");
 // 2026-09-20 §10.1.5 修订（用户决定）: a row renders from the STRUCTURED fields —
 // the target identity, the SHORT phrase of its `outcome`, and the busy badge — and
@@ -591,14 +591,14 @@ check("U15: an empty body falls back to the same（空）marker the receiver's c
 const noEnvelopeRow = renderTopCard({ ...SEND_CARD, meta: undefined });
 check("U15: a receipt without an envelope renders no envelope span at all", treeByClass(noEnvelopeRow, "dshsl-send-env") === null);
 const noTargetsRow = renderSendRow(sendBlock({ ...SEND_CARD, targets: [], summary: { delivered: 0, refused: 0, noAgent: 0, noHolder: 0, deduped: 0 } }));
-check("U14: A with an empty target list still renders its label (count 0) and no rows", treeText(treeByClass(noTargetsRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 0 个目标" && treeAllByClass(noTargetsRow, "dshsl-send-target").length === 0);
-const renamedRow = renderSendRow(sendBlock(SEND_CARD), "team_link_send_v2");
-check("U14: A's label names the tool the slot was dispatched for (props.toolName, not a hard-coded literal)", treeText(treeByClass(renamedRow, "dshsl-send-rowhead")).includes("team_link_send_v2"));
+check("U14: A with an empty target list still renders its label (count 0) and no rows", treeText(treeByClass(noTargetsRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 0 个目标" && treeAllByClass(noTargetsRow, "dshsl-send-target").length === 0);
+const renamedRow = renderSendRow(sendBlock(SEND_CARD), "team_agency_send_v2");
+check("U14: A's label names the tool the slot was dispatched for (props.toolName, not a hard-coded literal)", treeText(treeByClass(renamedRow, "dshsl-send-rowhead")).includes("team_agency_send_v2"));
 
 // --- the fallback: no receipt — the model-visible text, never a half card ----
 const runningRow = renderSendRow(runningBlock());
 check("U14: an in-flight call has no receipt yet and renders the plain row", isSendPlain(runningRow) && !isSendCard(runningRow));
-check("U14: the plain row names the call and says it is still running", treeText(runningRow).includes("工具调用") && treeText(runningRow).includes("team_link_send") && treeText(runningRow).includes("调用中…"));
+check("U14: the plain row names the call and says it is still running", treeText(runningRow).includes("工具调用") && treeText(runningRow).includes("team_agency_send") && treeText(runningRow).includes("调用中…"));
 // One consequence of the §10.1.5 text rebuild (below) is visible right here: a
 // fixture whose text IS one of the two shapes our host half mints no longer
 // reaches the plain face at all — it is rebuilt into A's minimal card. That is
@@ -631,7 +631,7 @@ const malformed = [
 ];
 check(`U14: none of the ${malformed.length} unreadable receipt shapes becomes a card`, malformed.every(([, meta]) => isSendPlain(renderSendRow(sendBlock(meta, FALLBACK_TEXT))) ));
 check("U14: ... and each of them still shows the model-visible text instead", malformed.every(([, meta]) => treeText(renderSendRow(sendBlock(meta, FALLBACK_TEXT))).includes("回退正文")));
-const hostile = { kind: "team-link-send", get v() { throw new Error("hostile getter"); } };
+const hostile = { kind: "team-agency-send", get v() { throw new Error("hostile getter"); } };
 check("U14: a receipt with a throwing getter degrades to the plain row instead of taking the transcript down", isSendPlain(renderSendRow(sendBlock(hostile, FALLBACK_TEXT))));
 check("U14: the reader is total — it never throws for any of these shapes", malformed.every(([, meta]) => {
 	try {
@@ -648,7 +648,7 @@ check("U14: the reader is total — it never throws for any of these shapes", ma
 //
 // Why it is needed (measured, not inferred): `presentationMeta` is projected only
 // for a TOP-LEVEL dispatch — `exec.parent === undefined`
-// (`dsh-tools/lib/types/index.js:1191`) — so a `team_link_send` issued from inside
+// (`dsh-tools/lib/types/index.js:1191`) — so a `team_agency_send` issued from inside
 // a `run_code` program never gets a `tool/result.meta`. The bridge logs
 // `tool/ptc-dispatch` with exactly
 // `{rootCallId, parentCallId, subCallId, name, arguments, isError, content}`
@@ -692,7 +692,7 @@ const rebuiltRowAt = (tree, index) => rebuiltRowsOf(tree)[index] ?? { identity: 
 
 const rebuiltDelivered = renderRebuiltRow(REBUILT_DELIVERED_TEXT);
 check("DEFECT-5: a settled call with no receipt whose text IS our delivered sentence renders a CARD, not the grey fallback row", isSendCard(rebuiltDelivered) && !isSendPlain(rebuiltDelivered));
-check("DEFECT-5: ... its minimal label still names the tool and the true target count", treeText(treeByClass(rebuiltDelivered, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 1 个目标");
+check("DEFECT-5: ... its minimal label still names the tool and the true target count", treeText(treeByClass(rebuiltDelivered, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 1 个目标");
 check("DEFECT-5: ... and its one row is the target identity plus the outcome's short phrase", JSON.stringify(rebuiltRowsOf(rebuiltDelivered)) === JSON.stringify([{ identity: "session-worker-a", outcome: "已送达", token: "delivered" }]));
 // The channel note is between the label and the separator, so the id has to be
 // read past it; a titled label puts the title (user text, possibly containing the
@@ -713,7 +713,7 @@ check("② 往返（客户端侧）: a long id rebuilds to the SAME short displa
 
 const rebuiltFanout = renderRebuiltRow(REBUILT_FANOUT_TEXT);
 check("DEFECT-5: a fan-out report with no receipt renders a CARD with one row per target", isSendCard(rebuiltFanout) && !isSendPlain(rebuiltFanout));
-check("DEFECT-5: ... its label states the report's own target count", treeText(treeByClass(rebuiltFanout, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 2 个目标");
+check("DEFECT-5: ... its label states the report's own target count", treeText(treeByClass(rebuiltFanout, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 2 个目标");
 check("DEFECT-5: ... and each row carries the identity the report labelled, with its outcome's phrase and token", JSON.stringify(rebuiltRowsOf(rebuiltFanout)) === JSON.stringify([
 	{ identity: "session-worker-a（via team:night-shift/*）", outcome: "已送达", token: "delivered" },
 	{ identity: "session-worker-b（via team:night-shift/*）", outcome: "未送达——接收方拒绝", token: "refused" },
@@ -736,7 +736,7 @@ const rebuiltMultiLine = renderRebuiltRow([
 	"广播 fan-out：1 个目标",
 	"- session-nope → no-agent：❌ 未投递：目标会话 session-nope 没有活动代理（未在本壳中打开或已退出）。仅支持投递到存活会话。",
 	"当前工作区无其他存活会话。",
-	"提示：请对照上列 id 核对目标 id（常见错误：转录错位）；也可先调 team_link_list_sessions 查询。",
+	"提示：请对照上列 id 核对目标 id（常见错误：转录错位）；也可先调 team_agency_list_sessions 查询。",
 	"汇总：0 投递 / 0 拒绝 / 1 无活动代理。",
 ].join("\n"));
 check("DEFECT-5: a multi-line row detail is one row, not three (the report's own indented list does not become target rows)", JSON.stringify(rebuiltRowsOf(rebuiltMultiLine)) === JSON.stringify([{ identity: "session-nope", outcome: "未送达——目标会话没有活动代理", token: "no-agent" }]));
@@ -807,7 +807,7 @@ check("① 有 meta 时永远走结构化路径: a readable receipt decides the 
 	{ identity: "session-worker-a（via team:night-shift/*）", outcome: "已送达", token: "delivered" },
 	{ identity: "session-worker-b（via team:night-shift/*）", outcome: "未送达——接收方拒绝", token: "refused" },
 	{ identity: "team:night-shift/reviewer", outcome: "未送达——该角色当前空缺", token: "no-holder" },
-]) && treeText(treeByClass(decoyRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 3 个目标");
+]) && treeText(treeByClass(decoyRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 3 个目标");
 // The other direction of the same rule: an UNREADABLE receipt is exactly the
 // 「meta 不可读」 case §10.1.5 hands to the rebuild.
 check("① 有 meta 时永远走结构化路径: an UNREADABLE receipt falls through to the rebuild instead of to the plain row", isSendCard(renderSendRow(sendBlock({ kind: "fs-search", v: 1 }, REBUILT_DELIVERED_TEXT))) && isSendCard(renderSendRow(sendBlock({ ...SEND_CARD, v: 2 }, REBUILT_DELIVERED_TEXT))));
@@ -828,7 +828,7 @@ const overCapRow = renderSendRow(sendBlock(overCapCard));
 check("评审 #2: a receipt with MORE targets than the row cap still renders as a card — the send is not thrown away for being large", isSendCard(overCapRow));
 check("评审 #2: ... but A draws a BOUNDED number of rows, not one per target", treeAllByClass(overCapRow, "dshsl-send-target").length === 24 && overCapTargets.length === 30);
 check("评审 #2: ... and the truncation is stated on the card, explicitly", treeText(treeByClass(overCapRow, "dshsl-send-rows-trunc")) === "（已截断——仅显示前 24 行）");
-check("评审 #2: ... while the label still states the TRUE target count (the bound hides rows, not the total)", treeText(treeByClass(overCapRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 30 个目标");
+check("评审 #2: ... while the label still states the TRUE target count (the bound hides rows, not the total)", treeText(treeByClass(overCapRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 30 个目标");
 const overCapTop = renderTopCard(overCapCard);
 check("评审 #2: ... and D renders the same receipt with no truncation note (the note belongs to A, the row-owning face)", overCapTop !== null && treeByClass(overCapTop, "dshsl-relay dshsl-send").props["data-slp-send"] === "top" && treeByClass(overCapTop, "dshsl-send-rows-trunc") === null && treeText(treeByClass(overCapTop, "dshsl-send-summary")).includes("30 投递"));
 const atCapRow = renderSendRow(sendBlock({ ...SEND_CARD, targets: Array.from({ length: 24 }, (_, i) => ({ sessionId: `session-worker-${i}`, outcome: "delivered", detail: "已投递" })), summary: { delivered: 24, refused: 0, noAgent: 0, noHolder: 0, deduped: 0 } }));
@@ -855,25 +855,25 @@ check("U14 跨轮: a HOST-cut receipt (24 rows + the `targetsTruncated` mark) st
 // leave this green — `host-half.test.mjs` runs the red phase for that direction.
 check("① 有 meta 时永远走结构化路径: every meta-bearing fixture still renders a card beside a decoy text (the rebuild is never consulted for a readable receipt)", [SEND_CARD, overCapCard, hostCutCard, { ...SEND_CARD, message: { text: "", truncated: false, chars: 0 } }].every((card) => isSendCard(renderSendRow(sendBlock(card, decoyText)))));
 check("U14 跨轮: ... A states the truncation explicitly, at the mark's shown count", treeText(treeByClass(hostCutRow, "dshsl-send-rows-trunc")) === "（已截断——仅显示前 24 行）");
-check("U14 跨轮: ... and the label states the TRUE total (30) from the mark, not the 24 rows the host had already drawn", treeText(treeByClass(hostCutRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 30 个目标");
+check("U14 跨轮: ... and the label states the TRUE total (30) from the mark, not the 24 rows the host had already drawn", treeText(treeByClass(hostCutRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 30 个目标");
 check("U14 跨轮: ... with exactly the 24 rows the host kept being what is drawn", treeAllByClass(hostCutRow, "dshsl-send-target").length === 24);
-check("U14 跨轮: both ways a receipt can be over the row bound are visible on A — the host's own mark and the render-time cap for a receipt this file did not mint", treeText(treeByClass(hostCutRow, "dshsl-send-rows-trunc")) !== "" && treeText(treeByClass(overCapRow, "dshsl-send-rows-trunc")) === "（已截断——仅显示前 24 行）" && treeText(treeByClass(overCapRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 30 个目标");
+check("U14 跨轮: both ways a receipt can be over the row bound are visible on A — the host's own mark and the render-time cap for a receipt this file did not mint", treeText(treeByClass(hostCutRow, "dshsl-send-rows-trunc")) !== "" && treeText(treeByClass(overCapRow, "dshsl-send-rows-trunc")) === "（已截断——仅显示前 24 行）" && treeText(treeByClass(overCapRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 30 个目标");
 // The mark is core-opaque like the rest of `meta`, and it is a display
 // statement only: a shape this build cannot read is DROPPED (the card still
 // renders and the label falls back to the rows it actually has) — it must never
 // be able to put a non-number into the label or invent a note.
 const unreadableMarkRow = renderSendRow(sendBlock({ ...SEND_CARD, targets: hostCutTargets, targetsTruncated: { shown: "24", total: 30 }, summary: { delivered: 30, refused: 0, noAgent: 0, noHolder: 0, deduped: 0 } }));
-check("U14 跨轮: an unreadable mark is dropped, not trusted (the label falls back to the rows it has, and no note is invented)", isSendCard(unreadableMarkRow) && treeText(treeByClass(unreadableMarkRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 24 个目标" && treeByClass(unreadableMarkRow, "dshsl-send-rows-trunc") === null);
+check("U14 跨轮: an unreadable mark is dropped, not trusted (the label falls back to the rows it has, and no note is invented)", isSendCard(unreadableMarkRow) && treeText(treeByClass(unreadableMarkRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 24 个目标" && treeByClass(unreadableMarkRow, "dshsl-send-rows-trunc") === null);
 // The number in 「仅显示前 N 行」 is the number of rows ACTUALLY drawn, never a
 // count the mark merely asserts: here a hand-edited `shown` says 5 while the
 // card draws 24, so 24 is what the sentence may state.
 const lyingMarkRow = renderSendRow(sendBlock({ ...SEND_CARD, targets: overCapTargets, targetsTruncated: { shown: 5, total: 30 }, summary: { delivered: 30, refused: 0, noAgent: 0, noHolder: 0, deduped: 0 } }));
-check("U14 跨轮: ... the note counts the rows drawn, never a number the mark merely asserts", treeText(treeByClass(lyingMarkRow, "dshsl-send-rows-trunc")) === "（已截断——仅显示前 24 行）" && treeText(treeByClass(lyingMarkRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 30 个目标");
+check("U14 跨轮: ... the note counts the rows drawn, never a number the mark merely asserts", treeText(treeByClass(lyingMarkRow, "dshsl-send-rows-trunc")) === "（已截断——仅显示前 24 行）" && treeText(treeByClass(lyingMarkRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 30 个目标");
 // 对照: the visible text of a card with NO mark and ≤ 24 rows is byte-for-byte
 // what it was before this round — no note, and the label is its own row count
 // (the two shapes the 评审 #2 block above already pins, restated here as the
 // control for the mark path).
-check("U14 跨轮 对照: a 3-target card and a no-mark 24-row card carry NO truncation note and label their own row count", treeByClass(cardRow, "dshsl-send-rows-trunc") === null && treeText(treeByClass(cardRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 3 个目标" && treeByClass(atCapRow, "dshsl-send-rows-trunc") === null && treeText(treeByClass(atCapRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_link_send · 24 个目标");
+check("U14 跨轮 对照: a 3-target card and a no-mark 24-row card carry NO truncation note and label their own row count", treeByClass(cardRow, "dshsl-send-rows-trunc") === null && treeText(treeByClass(cardRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 3 个目标" && treeByClass(atCapRow, "dshsl-send-rows-trunc") === null && treeText(treeByClass(atCapRow, "dshsl-send-rowhead")) === "✦ 工具调用 · team_agency_send · 24 个目标");
 
 // ---------------------------------------------------------------------------
 // U15 (§10.1.3 D): this plugin's own Conversation Definition and the top-level
@@ -883,23 +883,23 @@ check("U14 跨轮 对照: a 3-target card and a no-mark 24-row card carry NO tru
 // (`relayNodeSlot` / `topSlot` are looked up above, beside the tool row: §10.1.5
 // is a property of the PAIR of faces, so both are needed by the A assertions too.)
 check("U15: the top-level node renderer is registered under its own kind, beside the receiver's context card", topSlot !== undefined && relayNodeSlot !== undefined && topSlot.options.key !== relayNodeSlot.options.key);
-check("U15: ... at the §10.1.3 priority, in this plugin's locale namespace", topSlot.options.priority === -90 && topSlot.options.locale === "dsh-team-link");
+check("U15: ... at the §10.1.3 priority, in this plugin's locale namespace", topSlot.options.priority === -90 && topSlot.options.locale === "team-agency");
 check("U15: the THREE chat-node rows coexist on the same keyed slot (a second entry at the SAME key would throw; these three keys are all different — the receiver card, §10.1.3 D's summary and §10.2.8.3 通道 1's command row)", registrations.filter((entry) => entry.options.name === "conversation.chat.node").length === 3 && new Set(registrations.filter((entry) => entry.options.name === "conversation.chat.node").map((entry) => entry.options.key)).size === 3);
-check("U15: the definition reaches the uiConversation registry, and its kind is the card's discriminator (def / slot / data cannot drift apart)", registeredDefinition !== null && registeredDefinition.kind === "team-link-send" && registeredDefinition.kind === topSlot.options.key);
+check("U15: the definition reaches the uiConversation registry, and its kind is the card's discriminator (def / slot / data cannot drift apart)", registeredDefinition !== null && registeredDefinition.kind === "team-agency-send" && registeredDefinition.kind === topSlot.options.key);
 check("U15: the definition declares the chat view target together with a buildViewNode (the registry requires the pair)", registeredDefinition.target === "chat" && typeof registeredDefinition.buildViewNode === "function");
 check("U15: the definition owns no Location-data publication and no new event source — it is a reader of the existing log", registeredDefinition.buildLocationData === undefined);
 
 const callEvent = (name, callId, seq = 10, time = 1_700_000_000_000) => ({ type: "tool/call", seq, time, data: { turn: 1, step: 1, callId, name, arguments: "{\"message\":\"x\"}" } });
-const resultEvent = (callId, meta, seq = 11, time = 1_700_000_001_000, name = "team_link_send") => ({
+const resultEvent = (callId, meta, seq = 11, time = 1_700_000_001_000, name = "team_agency_send") => ({
 	type: "tool/result",
 	seq,
 	time,
 	data: { turn: 1, step: 1, message: { source: { callId, name, role: "tool" }, content: [{ type: "text", text: "已投递" }] }, meta },
 });
 
-check("U15: a tool/call for THIS tool is claimed as a start, keyed by the call id", JSON.stringify(registeredDefinition.match(callEvent("team_link_send", "call-9"))) === JSON.stringify({ id: "call-9", role: "start" }));
-check("U15: a tool/call for any other tool is NOT claimed (the kind never fires on foreign calls)", ["send_message", "team_link_list_sessions", "bash"].every((name) => registeredDefinition.match(callEvent(name, "call-9")) === null));
-check("U15: no other event type is claimed — the definition reads existing events, it does not invent one", ["user/message", "assistant/message", "turn/start", "turn/end", "command/run", "team-link-send"].every((type) => registeredDefinition.match({ type, seq: 1, time: 1, data: {} }) === null));
+check("U15: a tool/call for THIS tool is claimed as a start, keyed by the call id", JSON.stringify(registeredDefinition.match(callEvent("team_agency_send", "call-9"))) === JSON.stringify({ id: "call-9", role: "start" }));
+check("U15: a tool/call for any other tool is NOT claimed (the kind never fires on foreign calls)", ["send_message", "team_agency_list_sessions", "bash"].every((name) => registeredDefinition.match(callEvent(name, "call-9")) === null));
+check("U15: no other event type is claimed — the definition reads existing events, it does not invent one", ["user/message", "assistant/message", "turn/start", "turn/end", "command/run", "team-agency-send"].every((type) => registeredDefinition.match({ type, seq: 1, time: 1, data: {} }) === null));
 check("U15: a tool/result carrying our receipt is claimed as the update for that call", JSON.stringify(registeredDefinition.match(resultEvent("call-9", SEND_CARD))) === JSON.stringify({ id: "call-9", role: "update" }));
 check("U15: a tool/result with no receipt is NOT claimed (no engine Context for every tool call in the session)", registeredDefinition.match(resultEvent("call-9", undefined)) === null && registeredDefinition.match(resultEvent("call-9", { kind: "fs-search" })) === null);
 check("U15: a malformed event never throws the match (the reader is total)", [null, undefined, 7, {}, { type: "tool/call" }, { type: "tool/result" }].every((event) => {
@@ -914,7 +914,7 @@ check("U15: a malformed event never throws the match (the reader is total)", [nu
  * `update` for each later match, with the Context grown as it goes (the start
  * event is always `matches[0]`, per the registry's own invariant). */
 function driveDefinition(events) {
-	let context = { key: "team-link-send\u0000call-1", kind: "team-link-send", id: "call-1", matches: [], start: undefined, state: undefined };
+	let context = { key: "team-agency-send\u0000call-1", kind: "team-agency-send", id: "call-1", matches: [], start: undefined, state: undefined };
 	for (const event of events) {
 		const match = registeredDefinition.match(event);
 		if (match === null) continue;
@@ -927,9 +927,9 @@ function driveDefinition(events) {
 	return { context, node: registeredDefinition.buildViewNode(context) };
 }
 
-const fullRun = driveDefinition([callEvent("team_link_send", "call-1"), resultEvent("call-1", SEND_CARD)]);
+const fullRun = driveDefinition([callEvent("team_agency_send", "call-1"), resultEvent("call-1", SEND_CARD)]);
 const fullRunFace = flatten(topSlot.component({ node: fullRun.node, t: tZh }));
-check("U15: a settled send produces a top-level node", fullRun.node !== null && fullRun.node.kind === "team-link-send");
+check("U15: a settled send produces a top-level node", fullRun.node !== null && fullRun.node.kind === "team-agency-send");
 check("U15: the node is a full chat view node — key/kind/id/target/anchorSeq/location/visibility/data", fullRun.node.key === fullRun.context.key && fullRun.node.id === "call-1" && fullRun.node.target === "chat" && fullRun.node.anchorSeq === 10 && fullRun.node.visibility === "visible" && fullRun.node.location !== undefined && fullRun.node.data !== undefined);
 check("U15: the node renders the SUMMARY face — counts, title/time and body, and NOT one per-target row (those stay in the tool row)", treeByClass(fullRunFace, "dshsl-send-summary") !== null && treeAllByClass(fullRunFace, "dshsl-send-target").length === 0 && !treeText(fullRunFace).includes("未投递：目标会话用户未确认接收。") && !treeText(fullRunFace).includes("session-worker-b") && !treeText(fullRunFace).includes("team:night-shift/*"));
 check("U15: ... and the summary counts, the body and the time are on it", treeText(fullRunFace).includes("汇总：1 投递 / 1 拒绝 / 0 无活动代理 / 1 空缺目标") && treeText(fullRunFace).includes("裁决：走 A 方案") && treeText(fullRunFace).includes(new Date(SEND_CARD.at).toLocaleString()));
@@ -994,19 +994,19 @@ check("§12.5 跨半边锁（客户端侧）: the phrase keys the map declares a
 const unknownOutcomeRow = renderSendRow(sendBlock({ ...SEND_CARD, targets: [{ sessionId: "session-worker-a", outcome: "blocked", detail: "这是报告句，不该上卡" }], summary: { delivered: 0, refused: 0, noAgent: 0, noHolder: 0, deduped: 0 } }));
 check("§12.5: a token OUTSIDE the map (a newer host) renders as the token itself — the card never swallows it and never invents a phrase", treeText(treeByClass(unknownOutcomeRow, "dshsl-send-outcome")) === "blocked" && !treeText(unknownOutcomeRow).includes("这是报告句，不该上卡"));
 
-const runningRun = driveDefinition([callEvent("team_link_send", "call-1")]);
+const runningRun = driveDefinition([callEvent("team_agency_send", "call-1")]);
 check("U15: an in-flight send produces NO node yet (there is no receipt to draw)", runningRun.node === null);
-const noCardRun = driveDefinition([callEvent("team_link_send", "call-1"), resultEvent("call-1", undefined)]);
+const noCardRun = driveDefinition([callEvent("team_agency_send", "call-1"), resultEvent("call-1", undefined)]);
 check("U15: a call whose result carries no receipt produces no node (and no half card)", noCardRun.node === null);
 // DEFECT-5, the same boundary from the rebuild's side: D is driven by the
 // receipt's discriminator through this definition, so a card REBUILT from text
 // can never acquire a top-level face. A result the rebuild happily turns into A's
 // card on the row is still not claimed here.
-check("③ 不伪造: a receipt-less result is still NOT claimed by D's definition (a rebuilt card has no top-level face)", registeredDefinition.match(resultEvent("call-1", undefined)) === null && driveDefinition([callEvent("team_link_send", "call-1"), resultEvent("call-1", undefined)]).node === null);
+check("③ 不伪造: a receipt-less result is still NOT claimed by D's definition (a rebuilt card has no top-level face)", registeredDefinition.match(resultEvent("call-1", undefined)) === null && driveDefinition([callEvent("team_agency_send", "call-1"), resultEvent("call-1", undefined)]).node === null);
 
 // --- window truncation: only the tool/result is in the loaded history -------
 const truncated = driveDefinition([resultEvent("call-1", SEND_CARD, 42)]);
-check("U15: with the tool/call outside the window the fallback still produces the node", truncated.node !== null && truncated.node.kind === "team-link-send" && truncated.context.start === undefined);
+check("U15: with the tool/call outside the window the fallback still produces the node", truncated.node !== null && truncated.node.kind === "team-agency-send" && truncated.context.start === undefined);
 check("U15: ... anchored on the result event that is actually loaded", truncated.node !== null && truncated.node.anchorSeq === 42 && truncated.node.location !== undefined);
 // The wire shape carries no tool name on a result (`ToolMessageSource` is exactly
 // `{kind, callId}`), so with the call head out of window the receipt's own
@@ -1017,7 +1017,7 @@ check("U15: a lone result WITHOUT our receipt stays unrendered — no node is in
 check("U15: a node built from a Context the assembler never gave a state does not throw", driveDefinition([{ type: "tool/result", seq: 1, time: 1, data: null }]).node === null);
 
 // --- degrade, never throw (client failure must not take the session down) ---
-check("U15: a node with an unreadable payload renders NOTHING instead of throwing", [null, {}, { data: null }, { data: {} }, { data: { card: { kind: "team-link-send" } } }].every((node) => {
+check("U15: a node with an unreadable payload renders NOTHING instead of throwing", [null, {}, { data: null }, { data: {} }, { data: { card: { kind: "team-agency-send" } } }].every((node) => {
 	try {
 		return topSlot.component({ node, t: tZh }) === null;
 	} catch {
@@ -1055,11 +1055,11 @@ const tsMatch = (event) => (typeof teamSessionDefinition?.match === "function" ?
 const commandRun = (commandId, name, seq = 20, args = "n=2 team=t") => ({ type: "command/run", seq, time: 1_700_000_002_000, data: { commandId, name, args } });
 const commandDone = (commandId, kind, text, seq = 21) => ({ type: "command/done", seq, time: 1_700_000_003_000, data: { commandId, kind, text } });
 
-check("U32 通道 1 注册: definition 真的经**动态 uiConversation 注入**注册了，而且挂在它**自己的 kind** 上（与壳自带的 kind=command 行、与 §10.1.3 D 的 send 节点都不撞：注册表只拒同 kind）", teamSessionKind === "team-link-team-session" && teamSessionDefinition !== undefined && teamSessionDefinition.kind === teamSessionKind && teamSessionDefinition.target === "chat" && typeof teamSessionDefinition.buildViewNode === "function" && (definitionRegistrationsByKind.get(teamSessionKind) ?? 0) >= 1);
+check("U32 通道 1 注册: definition 真的经**动态 uiConversation 注入**注册了，而且挂在它**自己的 kind** 上（与壳自带的 kind=command 行、与 §10.1.3 D 的 send 节点都不撞：注册表只拒同 kind）", teamSessionKind === "team-agency-team-session" && teamSessionDefinition !== undefined && teamSessionDefinition.kind === teamSessionKind && teamSessionDefinition.target === "chat" && typeof teamSessionDefinition.buildViewNode === "function" && (definitionRegistrationsByKind.get(teamSessionKind) ?? 0) >= 1);
 check("U32 通道 1 注册: 它的渲染面成对注册在同一个键控槽上（node kind 永不缺渲染器），且不与 send 节点 / 接收方 context 卡共享 key", typeof relayNodeSlot?.component === "function" && typeof topSlot?.component === "function" && (() => { const slot = registrations.find((entry) => entry.options.name === "conversation.chat.node" && entry.options.key === teamSessionKind); return slot !== undefined && typeof slot.component === "function"; })());
 check("U32 通道 1 归属: command/run **按 data.name 过滤** —— 只有 name=team_session 才认领（壳里其它命令的 run 一律不认）", JSON.stringify(tsMatch(commandRun("cmd-ts", "team_session"))) === JSON.stringify({ id: "cmd-ts", role: "start" }) && ["team_rotate", "permission", "export", undefined].every((name) => tsMatch(commandRun("cmd-other", name)) === null));
 check("U32 通道 1 归属: command/done **按见过的 commandId** 认领 —— done 事件本身不带 name（dsh-commands 只写 commandId/kind/text），认每一个 done 会给会话里每条命令都造一个节点", JSON.stringify(tsMatch(commandDone("cmd-ts", "error", "N 必须是整数（会话个数，1..8）。"))) === JSON.stringify({ id: "cmd-ts", role: "update" }) && tsMatch(commandDone("cmd-never-seen", "success", "x")) === null);
-check("U32 通道 1 不认别的类型: 除那两种之外任何事件类型都不被认领（读既有事件，绝不发明事件类型 —— §10.3 红线）", ["user/message", "assistant/message", "turn/start", "turn/end", "tool/call", "tool/result", "session/title", "team-link-send"].every((type) => tsMatch({ type, seq: 1, time: 1, data: {} }) === null));
+check("U32 通道 1 不认别的类型: 除那两种之外任何事件类型都不被认领（读既有事件，绝不发明事件类型 —— §10.3 红线）", ["user/message", "assistant/message", "turn/start", "turn/end", "tool/call", "tool/result", "session/title", "team-agency-send"].every((type) => tsMatch({ type, seq: 1, time: 1, data: {} }) === null));
 check("U32 通道 1 有界重放安全: 记住的 commandId 表有界（64）—— 远超上限之后最早的 id 被忘掉（宁可少画一行，也不无界增长），而最新的仍然认", (() => {
 	for (let index = 0; index < 80; index += 1) tsMatch(commandRun("cmd-flood-" + index, "team_session"));
 	return tsMatch(commandDone("cmd-flood-0", "success", "x")) === null && JSON.stringify(tsMatch(commandDone("cmd-flood-79", "error", "boom"))) === JSON.stringify({ id: "cmd-flood-79", role: "update" });
@@ -1162,7 +1162,7 @@ function applyWith(overrides = {}) {
 const refusing = applyWith({ inject(_specs, callback) { return callback({ uiConversation: { events: { register() { throw new Error("registry refused"); } } } }); } });
 check("U15: a registry that REFUSES the definition does not throw out of apply()", refusing.thrown === null);
 check("U15: ... it costs only the two DEFINITION-backed rows, and each one says so in the browser console (one line per face, §10.1.5's 坏了只是不渲染)", refusing.warnings.length === 2 && refusing.warnings.every((line) => line.includes("uiConversation.events.register")) && refusing.warnings.some((line) => line.includes("top-level message card stays off")) && refusing.warnings.some((line) => line.includes("the /team_session result row stays off")));
-check("U15: ... while every other registration still lands (the header strip, the tool row, all THREE chat rows, the §4.3 sidebar entry)", refusing.fresh.length === 6 && refusing.fresh.filter((entry) => entry.options.name === "conversation.chat.node").length === 3 && refusing.fresh.some((entry) => entry.options.name === "tool.call.toolview" && entry.options.key === "team_link_send"));
+check("U15: ... while every other registration still lands (the header strip, the tool row, all THREE chat rows, the §4.3 sidebar entry)", refusing.fresh.length === 6 && refusing.fresh.filter((entry) => entry.options.name === "conversation.chat.node").length === 3 && refusing.fresh.some((entry) => entry.options.name === "tool.call.toolview" && entry.options.key === "team_agency_send"));
 // --- F3 (差异审计): the missing service costs the TOP-LEVEL CARD only --------
 // Pre-F3 the module-level `inject` array carried `uiConversation`, so a shell
 // without that service never ran `apply()` at all: the header strip, the export
@@ -1179,7 +1179,7 @@ check("F3: ... and a context whose inject callback never fires (the real cordis 
 const injectless = applyWith({ inject: undefined });
 check("U15: a client context that cannot inject at all is still applied to completion", injectless.thrown === null && injectless.warnings.length === 0 && injectless.fresh.length === 6 && injectless.definitionCalls === 0);
 check("F3: the module-level inject array is back to the three services apply() cannot live without — uiConversation is NOT one of them (a hard dependency here would kill the whole client half)", moduleExports.inject.join(",") === "slots,sessions,locale" && moduleExports.inject.indexOf("uiConversation") === -1);
-check("F3: the definition still reaches the registry through the dynamic injection when the service IS there (the §10.1.5 contract is a fallback, not a removal)", moduleExports.inject.indexOf("uiConversation") === -1 && registeredDefinition !== null && registeredDefinition.kind === "team-link-send");
+check("F3: the definition still reaches the registry through the dynamic injection when the service IS there (the §10.1.5 contract is a fallback, not a removal)", moduleExports.inject.indexOf("uiConversation") === -1 && registeredDefinition !== null && registeredDefinition.kind === "team-agency-send");
 
 // --- B3 (差异审计): one refused slot registration costs that row alone -------
 // All FOUR slot registrations share one apply(): before the guard, the first
@@ -1189,20 +1189,20 @@ check("F3: the definition still reaches the registry through the dynamic injecti
 const names = (result) => result.fresh.map((entry) => entry.options.name === "conversation.chat.node" ? `${entry.options.name}:${entry.options.key}` : entry.options.name).sort().join(",");
 const toolRowRefused = applyWith({ refuseRegister: (options) => options.name === "tool.call.toolview" });
 check("B3: a refused tool row does not abort apply()", toolRowRefused.thrown === null);
-check("B3: ... and the three chat rows, the header strip and the §4.3 entry still land (5 of 6, minus the refused one)", names(toolRowRefused) === "conversation.chat.node:context,conversation.chat.node:team-link-send,conversation.chat.node:team-link-team-session,conversation.session.header.actions,sidebar.footer.action" && toolRowRefused.warnings.length === 1 && toolRowRefused.warnings[0].includes("tool.call.toolview") && toolRowRefused.warnings[0].includes("other slots are unaffected"));
-check("B3: ... and the §10.1.3 D definition is unaffected by a slot refusal (the faces degrade independently)", toolRowRefused.definitionCallsOf("team-link-send") === 1);
+check("B3: ... and the three chat rows, the header strip and the §4.3 entry still land (5 of 6, minus the refused one)", names(toolRowRefused) === "conversation.chat.node:context,conversation.chat.node:team-agency-send,conversation.chat.node:team-agency-team-session,conversation.session.header.actions,sidebar.footer.action" && toolRowRefused.warnings.length === 1 && toolRowRefused.warnings[0].includes("tool.call.toolview") && toolRowRefused.warnings[0].includes("other slots are unaffected"));
+check("B3: ... and the §10.1.3 D definition is unaffected by a slot refusal (the faces degrade independently)", toolRowRefused.definitionCallsOf("team-agency-send") === 1);
 const relayRowRefused = applyWith({ refuseRegister: (options) => options.name === "conversation.chat.node" && options.key === "context" });
-check("B3: a refused receiver card costs that row alone — the tool row and both top-level definitions still land", relayRowRefused.thrown === null && names(relayRowRefused) === "conversation.chat.node:team-link-send,conversation.chat.node:team-link-team-session,conversation.session.header.actions,sidebar.footer.action,tool.call.toolview" && relayRowRefused.warnings.length === 1 && relayRowRefused.warnings[0].includes("conversation.chat.node") && relayRowRefused.definitionCallsOf("team-link-send") === 1);
-const topRowRefused = applyWith({ refuseRegister: (options) => options.name === "conversation.chat.node" && options.key === "team-link-send" });
-check("B3: a refused §10.1.3 D row costs that row alone — the other five registrations still land", topRowRefused.thrown === null && names(topRowRefused) === "conversation.chat.node:context,conversation.chat.node:team-link-team-session,conversation.session.header.actions,sidebar.footer.action,tool.call.toolview" && topRowRefused.warnings.length === 1 && topRowRefused.warnings[0].includes("team-link-send"));
+check("B3: a refused receiver card costs that row alone — the tool row and both top-level definitions still land", relayRowRefused.thrown === null && names(relayRowRefused) === "conversation.chat.node:team-agency-send,conversation.chat.node:team-agency-team-session,conversation.session.header.actions,sidebar.footer.action,tool.call.toolview" && relayRowRefused.warnings.length === 1 && relayRowRefused.warnings[0].includes("conversation.chat.node") && relayRowRefused.definitionCallsOf("team-agency-send") === 1);
+const topRowRefused = applyWith({ refuseRegister: (options) => options.name === "conversation.chat.node" && options.key === "team-agency-send" });
+check("B3: a refused §10.1.3 D row costs that row alone — the other five registrations still land", topRowRefused.thrown === null && names(topRowRefused) === "conversation.chat.node:context,conversation.chat.node:team-agency-team-session,conversation.session.header.actions,sidebar.footer.action,tool.call.toolview" && topRowRefused.warnings.length === 1 && topRowRefused.warnings[0].includes("team-agency-send"));
 const injectRefused = applyWith({ refuseInject: (name) => name === "tool.call.toolview" });
-check("B3: a THROWING `slots.inject` is caught too (the tool row is the only casualty)", injectRefused.thrown === null && names(injectRefused) === "conversation.chat.node:context,conversation.chat.node:team-link-send,conversation.chat.node:team-link-team-session,conversation.session.header.actions,sidebar.footer.action" && injectRefused.warnings.length === 1 && injectRefused.warnings[0].includes("slots.inject refused"));
+check("B3: a THROWING `slots.inject` is caught too (the tool row is the only casualty)", injectRefused.thrown === null && names(injectRefused) === "conversation.chat.node:context,conversation.chat.node:team-agency-send,conversation.chat.node:team-agency-team-session,conversation.session.header.actions,sidebar.footer.action" && injectRefused.warnings.length === 1 && injectRefused.warnings[0].includes("slots.inject refused"));
 // The header strip is the FOURTH registration and the first to run: unguarded, a
 // refusal there aborted the tool row, both chat rows and the deep-link opener
 // (round-1 🔵 #3 — the asymmetry B3 exists to remove).
 const headerRefused = applyWith({ refuseRegister: (options) => options.name === "conversation.session.header.actions" });
-check("B3: a refused HEADER strip costs that row alone — every §10.1 / §10.2.8.3 registration still lands", headerRefused.thrown === null && names(headerRefused) === "conversation.chat.node:context,conversation.chat.node:team-link-send,conversation.chat.node:team-link-team-session,sidebar.footer.action,tool.call.toolview" && headerRefused.warnings.length === 1 && headerRefused.warnings[0].includes("conversation.session.header.actions") && headerRefused.warnings[0].includes("other slots are unaffected"));
-check("B3: ... and the §10.1.3 D definition still registers (the strip is not on the definition's path)", headerRefused.definitionCallsOf("team-link-send") === 1);
+check("B3: a refused HEADER strip costs that row alone — every §10.1 / §10.2.8.3 registration still lands", headerRefused.thrown === null && names(headerRefused) === "conversation.chat.node:context,conversation.chat.node:team-agency-send,conversation.chat.node:team-agency-team-session,sidebar.footer.action,tool.call.toolview" && headerRefused.warnings.length === 1 && headerRefused.warnings[0].includes("conversation.session.header.actions") && headerRefused.warnings[0].includes("other slots are unaffected"));
+check("B3: ... and the §10.1.3 D definition still registers (the strip is not on the definition's path)", headerRefused.definitionCallsOf("team-agency-send") === 1);
 
 // --- dictionary parity (the copy both faces render comes from one place) -----
 const zhKeys = Object.keys(localeDicts.get("zh")).sort().join(",");
@@ -1288,9 +1288,9 @@ if (sessionToolsSurfacePresent) {
 	// --- U12: registration, and the refusal to register a fake button -----------
 	check("U12: the「会话工具」entry is registered into the official sidebar.footer.action slot", sessionToolsSlot !== undefined);
 	check("U12: ... exactly once", registrations.filter((entry) => entry.options.name === "sidebar.footer.action").length === 1);
-	check("U12: ... with the design's id and order (0 = AFTER the usage card's -10, in the same flex row to its right — not below it)", sessionToolsSlot.options.id === "team-link-session-tools" && sessionToolsSlot.options.order === 0 && sessionToolsSlot.options.order > -10);
-	check("U12: ... in this plugin's locale namespace (that is where its t comes from)", sessionToolsSlot.options.locale === "dsh-team-link");
-	check("U12: ... and the slot/id/order/limit are the literals the design names (the testing surface IS the registration's own literal)", t9.SESSION_TOOLS_SLOT === "sidebar.footer.action" && t9.SESSION_TOOLS_ID === "team-link-session-tools" && t9.SESSION_TOOLS_ORDER === 0 && t9.SESSION_TOOLS_LIMIT === 50);
+	check("U12: ... with the design's id and order (0 = AFTER the usage card's -10, in the same flex row to its right — not below it)", sessionToolsSlot.options.id === "team-agency-session-tools" && sessionToolsSlot.options.order === 0 && sessionToolsSlot.options.order > -10);
+check("U12: ... in this plugin's locale namespace (that is where its t comes from)", sessionToolsSlot.options.locale === "team-agency");
+	check("U12: ... and the slot/id/order/limit are the literals the design names (the testing surface IS the registration's own literal)", t9.SESSION_TOOLS_SLOT === "sidebar.footer.action" && t9.SESSION_TOOLS_ID === "team-agency-session-tools" && t9.SESSION_TOOLS_ORDER === 0 && t9.SESSION_TOOLS_LIMIT === 50);
 	check("U12: the gap rule names every service §4.3.5 requires — nothing present means all three are reported, everything present means none", JSON.stringify(pure("sessionToolsGaps")(undefined, primitivesStub)) === JSON.stringify(["sessions", "workspaces", "uiWorkspace"]) && JSON.stringify(pure("sessionToolsGaps")(scene(popularList, NO_WORKSPACES), primitivesStub)) === "[]");
 
 	const missingServices = applyWith({
@@ -1299,7 +1299,7 @@ if (sessionToolsSurfacePresent) {
 	});
 	check("U12: with any of the three services missing the entry is NOT registered at all (a fake button is worse than no button)", missingServices.thrown === null && missingServices.fresh.every((entry) => entry.options.name !== "sidebar.footer.action"));
 	check("U12: ... and exactly ONE console line names what is missing (§4.3.6)", missingServices.warnings.length === 1 && missingServices.warnings[0].includes("sidebar.footer.action") && missingServices.warnings[0].includes("missing workspaces, uiWorkspace") && missingServices.warnings[0].includes("NOT registered"));
-	check("U12: ... while every other face of this plugin still registers (N1: one face lost, never the plugin)", names(missingServices) === "conversation.chat.node:context,conversation.chat.node:team-link-send,conversation.chat.node:team-link-team-session,conversation.session.header.actions,tool.call.toolview");
+	check("U12: ... while every other face of this plugin still registers (N1: one face lost, never the plugin)", names(missingServices) === "conversation.chat.node:context,conversation.chat.node:team-agency-send,conversation.chat.node:team-agency-team-session,conversation.session.header.actions,tool.call.toolview");
 
 	const lateServices = applyWith({
 		get() { return undefined; },
@@ -1311,7 +1311,7 @@ if (sessionToolsSurfacePresent) {
 	const noPrimitives = applyWith();
 	primitivesAvailable = true;
 	check("U12: a shell whose seed module carries no Modal does not register the entry either — no dialog, no entry", noPrimitives.fresh.every((entry) => entry.options.name !== "sidebar.footer.action") && noPrimitives.warnings.length === 1 && noPrimitives.warnings[0].includes("ui-primitives(Modal)"));
-	check("U12: ... and loses nothing else", names(noPrimitives) === "conversation.chat.node:context,conversation.chat.node:team-link-send,conversation.chat.node:team-link-team-session,conversation.session.header.actions,tool.call.toolview");
+	check("U12: ... and loses nothing else", names(noPrimitives) === "conversation.chat.node:context,conversation.chat.node:team-agency-send,conversation.chat.node:team-agency-team-session,conversation.session.header.actions,tool.call.toolview");
 	check("U12: this half's module graph is exactly react plus the seed module — no injected package is required from the bundle", [...new Set(required)].sort().join(",") === ["@deepseek-ai/dsh-client-ui-primitives", "react"].join(","));
 
 	// --- §4.3.1: the entry's two faces (wide row vs 56px rail) ------------------
@@ -1467,7 +1467,7 @@ if (sessionToolsSurfacePresent) {
 	const exportDialog = dialogOver(popularList, NO_WORKSPACES);
 	const hrefBefore = windowStub.location.href;
 	treeAllByClass(treeAllByClass(flatten(exportDialog.tree), "dshsl-st-row")[0], "dshsl-st-act")[1].props.onClick();
-	check("§4.3.4: exporting NAVIGATES to the host route, with the parameter encoded and the format pinned", windowStub.location.href === "/team-link/export?session=" + encodeURIComponent("session-a") + "&format=md");
+	check("§4.3.4: exporting NAVIGATES to the host route, with the parameter encoded and the format pinned", windowStub.location.href === "/team-agency/export?session=" + encodeURIComponent("session-a") + "&format=md");
 	windowStub.location.href = hrefBefore;
 
 	const populatedEntry = mount(makeSessionToolsEntry(scene(popularList, NO_WORKSPACES), primitivesStub), { wide: true, t: tZh });
@@ -1634,7 +1634,7 @@ const PN_VERDICT_LINE = "verdict=ok · 代理=idle · goal=无 · 静默 2min";
 const panelPayload = {
 	ok: true,
 	generatedAt: 1758900000000,
-	placementLine: "存储：设置服务（team-link 命名空间）",
+	placementLine: "存储：设置服务（team-agency 命名空间）",
 	form: { present: true, conclusion: "档位结论：当前没有团队处于 agent-team 档（都是多会话档）。结论：agent-team 档应叫「单会话兜底档」，不是「另一种平等的形态」—— 多会话不可用时才切，切过去就等于放弃跨会话的全部能力。", badges: { "session-pn-00": PN_BADGE_SESSIONS } },
 	teams: { present: true, lines: ["- panel-team — workspace=D:/ws · policy.writer=coordinator · 角色 2 个", "    角色 coordinator：现任 session-self（自 2023-11-14 22:13:20） · 版本史末条：session-self 2023-11-14 22:13:20 → 现任"] },
 	pending: { present: true, lines: ["- panel-team/coordinator → 继任者 session-pn-next · token tok-9f8e…c3bb（掩码——完整令牌只在 prepare 的一次性返回里给出） · 创建 2023-11-14 22:13:20 · 到期 2026-09-27 00:00:00 · 绑定 team=panel-team role=coordinator · 已迁移 0 条"] },
@@ -1711,7 +1711,7 @@ if (panelSurfacePresent) {
 	check("W1: 面板是既有「会话工具」入口 dialog 里的一个分区（同一个 Modal，不新造一个）",
 		pnOpened !== null && treeByType(pnReadyTree, "modal") !== null && treeByClass(pnReadyTree, "dshsl-pn") !== null);
 	check("W1: 打开即拉一次 —— 一次渲染 = 一次路由调用（客户端只在打开/手动刷新时取数）",
-		panelFetches.length === 1 && panelFetches[0] === "/team-link/panel?session=session-cur");
+		panelFetches.length === 1 && panelFetches[0] === "/team-agency/panel?session=session-cur");
 	check("W1: 客户端半边没有面板专用定时器（不轮询）—— 整个 bundle 里一次 setInterval 都没有",
 		!SOURCE.includes("setInterval"));
 	check("W1 降级: 入口缺席那一档是既有的 guardedSlot 守卫（面板不给它加第二个服务缺口）",
@@ -1792,10 +1792,10 @@ if (panelSurfacePresent) {
 	treeByClass(pnReadyTree, "dshsl-pn-more").props.onClick();
 	await settle();
 	check("W7: 「读更多」是**只读**翻页 —— 它只再取一次同一个只读路由（带上 offset），不导航、不写剪贴板、不改任何宿主状态",
-		panelFetches.length - pnBeforePage === 1 && panelFetches[panelFetches.length - 1] === "/team-link/panel?session=session-cur&offset=12"
+		panelFetches.length - pnBeforePage === 1 && panelFetches[panelFetches.length - 1] === "/team-agency/panel?session=session-cur&offset=12"
 			&& panelClipboardMark() === pnClipboardBefore && windowStub.location.href === pnHrefBefore);
 	check("W7: 翻页 URL 由纯函数给（session 与 offset 都编码，offset=0 不出现在 URL 里）",
-		panelUrlOf("session-cur", 0) === "/team-link/panel?session=session-cur" && panelUrlOf("session-cur", 12) === "/team-link/panel?session=session-cur&offset=12" && panelUrlOf(undefined, 12) === "/team-link/panel?offset=12");
+		panelUrlOf("session-cur", 0) === "/team-agency/panel?session=session-cur" && panelUrlOf("session-cur", 12) === "/team-agency/panel?session=session-cur&offset=12" && panelUrlOf(undefined, 12) === "/team-agency/panel?offset=12");
 
 	// --- W4（C2）：三态徽标 ＋ 段顶档位结论 ----------------------------------------
 	const w4Rows = [
@@ -1919,7 +1919,7 @@ if (panelSurfacePresent) {
 	 * 档位结论、徽标标签、台账尾、派生行、会话行与段尾各一处 ⇒ 面板的每一个字符串出口都被验到。 */
 	const pnLonePayload = {
 		...panelPayload,
-		placementLine: "存储：设置服务（team-link 命名空间）" + LONE_HIGH,
+		placementLine: "存储：设置服务（team-agency 命名空间）" + LONE_HIGH,
 		form: { ...panelPayload.form, conclusion: "档位结论：" + LONE_LOW + "档" },
 		teams: { present: true, lines: ["- 团队 " + LONE_HIGH + " 行"] },
 		watchdogs: { present: false, lines: [], unavailable: { reason: "看门狗段读取失败：" + LONE_HIGH } },
@@ -1934,7 +1934,7 @@ if (panelSurfacePresent) {
 	const pnLoneText = treeStrings(pnLoneTree).join("|");
 	check("🔵#5 wellFormed: 面板渲染出的**每一段**文本都不含孤立代理项（宿主在落点行 / 段行 / 档位结论 / 徽标标签 / 台账尾 / 派生行 / 会话行 / 段尾八处各给了一个半对代理；缺段句那条降级路径的 reason 里也塞了一个）",
 		LONE_SURROGATE_RE.test(LONE_HIGH) && !LONE_SURROGATE_RE.test(pnLoneText) && pnLoneText.includes("\uFFFD")
-			&& treeText(treeByClass(pnLoneTree, "dshsl-pn-placement")) === "存储：设置服务（team-link 命名空间）\uFFFD");
+			&& treeText(treeByClass(pnLoneTree, "dshsl-pn-placement")) === "存储：设置服务（team-agency 命名空间）\uFFFD");
 	check("🔵#5 对照（不冒充）: 没有孤立代理项的响应逐字原样渲染 —— 上面的修复没有把正常字节也改掉",
 		treeText(treeByClass(pnReadyTree, "dshsl-pn-placement")) === panelPayload.placementLine && !pnLoneText.includes("\uD800") && !pnLoneText.includes("\uDC00"));
 
@@ -2056,9 +2056,9 @@ const actTodos = actEnv.registered[0];
 const actRoster = actEnv.registered[1];
 check("§八 2 服务在场 ⇒ **恰两次** register、零告警",
 	actEnv.registered.length === 2 && actEnv.warnings.length === 0 && actEnv.thrown === null);
-check("§八 2 两段的 id / order / showOnIsland 与 §6.1 表逐字一致（team-link-todos=240、team-link-roster=241，两段都 showOnIsland:false）—— 顺序即「先看要我做啥，再看名册」",
-	actTodos !== undefined && actTodos.id === "team-link-todos" && actTodos.order === 240 && actTodos.showOnIsland === false
-		&& actRoster !== undefined && actRoster.id === "team-link-roster" && actRoster.order === 241 && actRoster.showOnIsland === false
+check("§八 2 两段的 id / order / showOnIsland 与 §6.1 表逐字一致（team-agency-todos=240、team-agency-roster=241，两段都 showOnIsland:false）—— 顺序即「先看要我做啥，再看名册」",
+	actTodos !== undefined && actTodos.id === "team-agency-todos" && actTodos.order === 240 && actTodos.showOnIsland === false
+		&& actRoster !== undefined && actRoster.id === "team-agency-roster" && actRoster.order === 241 && actRoster.showOnIsland === false
 		&& typeof actTodos.observe === "function" && typeof actRoster.observe === "function");
 check("§6.1/§6.4 段标题是**静态**的（宿主契约 `title: () => string` 不带 sessionId，数据到达不会刷新标题）: title() 给出本插件字典里的段名、两次调用同值，且确实是文案不是 key 名",
 	typeof actTodos.title === "function" && actTodos.title() === tZh("activitiesTodos") && actTodos.title() === actTodos.title()
@@ -2150,12 +2150,12 @@ check("§6.3 文案逐字: 「<team> 看门狗 → <target 后 8 位>：已到�
 	actTexts(actTodosItems).indexOf("alpha 看门狗 → 1234abcd：已到期") !== -1
 		&& !actTodosItems.some((item) => item.id.indexOf("wd-live") !== -1 || item.id.indexOf("wd-theirs") !== -1));
 check("§6.2 / §6.3 「分配给我」口径逐条: claim(我) ⇒ running；block(我) ⇒ waiting；只有 plan(我) ⇒ waiting；**done / retract 收尾**的不进（属已结束）；别人主张的不进；dispute 不结束任务（我的 claim 仍在 running）",
-	actTodosItems.filter((item) => item.status === "running").map((item) => item.id).sort().join(",") === "team-link-todos:task:alpha/t-1,team-link-todos:task:alpha/t-7"
-		&& actTodosItems.filter((item) => item.status === "waiting" && item.id.indexOf(":task:") !== -1).map((item) => item.id).sort().join(",") === "team-link-todos:task:alpha/t-2,team-link-todos:task:alpha/t-3"
+	actTodosItems.filter((item) => item.status === "running").map((item) => item.id).sort().join(",") === "team-agency-todos:task:alpha/t-1,team-agency-todos:task:alpha/t-7"
+		&& actTodosItems.filter((item) => item.status === "waiting" && item.id.indexOf(":task:") !== -1).map((item) => item.id).sort().join(",") === "team-agency-todos:task:alpha/t-2,team-agency-todos:task:alpha/t-3"
 		&& !actTodosItems.some((item) => item.id.indexOf("t-4") !== -1 || item.id.indexOf("t-5") !== -1 || item.id.indexOf("t-6") !== -1));
 check("§6.3 台账项文案形状「<team> t-<n> <一句话>」: 一行给出团队、任务号与**最后一条主张**的 kind（★ 如实：D6-A 的契约没有台账正文列，所以「一句话」只能由 kind/时间/作者组成，不从别处抠正文）",
 	(() => {
-		const item = actTodosItems.find((entry) => entry.id === "team-link-todos:task:alpha/t-1");
+		const item = actTodosItems.find((entry) => entry.id === "team-agency-todos:task:alpha/t-1");
 		return item !== undefined && item.text.indexOf("alpha t-1") === 0 && item.text.indexOf("claim") !== -1 && item.text.indexOf("（") !== -1;
 	})());
 check("§八 3 边界①：超过 20 条 ⇒ 只留 20 条 ＋ **末尾一条汇总项**「另有 N 条待办」（不静默丢行）",
@@ -2167,7 +2167,7 @@ check("§八 3 边界①：超过 20 条 ⇒ 只留 20 条 ＋ **末尾一条汇
 		many.tasksTail.rows = [];
 		for (let index = 1; index <= 25; index += 1) many.pending.rows.push({ team: "alpha", role: "role-" + index, current: "session-me", successor: "s-" + index, expiresAt: actNow + 600000 });
 		const items = actItemsOf("todos", many);
-		return items.length === 21 && items[20].text === "另有 5 条待办" && items[20].status === "inactive" && items[20].id === "team-link-todos:more" && items.filter((item) => item.id === "team-link-todos:more").length === 1;
+		return items.length === 21 && items[20].text === "另有 5 条待办" && items[20].status === "inactive" && items[20].id === "team-agency-todos:more" && items.filter((item) => item.id === "team-agency-todos:more").length === 1;
 	})());
 check("§八 3 边界②（2026-12-13 用户裁决：稳定显示）：名册 n=0 且 m>0 ⇒ **1 条汇总占位**「全员正常（<m> 人）」—— 段不再整段消失（原口径「0 项消失」已被用户裁决推翻）",
 	(() => {
@@ -2175,12 +2175,12 @@ check("§八 3 边界②（2026-12-13 用户裁决：稳定显示）：名册 n=
 		quiet.pending.rows = quiet.pending.rows.filter((row) => row.current !== "session-me");
 		const members = new Set(quiet.teams.roles.filter((row) => typeof row.current === "string" && row.current !== "").map((row) => row.current));
 		const items = actItemsOf("roster", quiet);
-		return items.length === 1 && items[0].id === "team-link-roster:summary" && items[0].status === "inactive"
+		return items.length === 1 && items[0].id === "team-agency-roster:summary" && items[0].status === "inactive"
 			&& items[0].text === "全员正常（" + members.size + " 人）" && members.size > 0;
 	})());
 const actRosterItems = actItemsOf("roster", actPayload);
 check("§八 3 / §6.4 名册: 汇总作为该段的一项（「<n> 人需关注（另 <m> 人在跑/空闲）」；位置由宿主 status 分组决定，见 §6.4 的位置登记 ⇒ 排异常项之后）、只列有问题的（等你确认 ⇒ attention），n/m 与载荷对得上（1 条待确认、3 位在位成员 ⇒ 另 2 人）",
-	actRosterItems.length === 2 && actRosterItems[0].id === "team-link-roster:summary"
+	actRosterItems.length === 2 && actRosterItems[0].id === "team-agency-roster:summary"
 		&& actRosterItems[0].text === "1 人需关注（另 2 人在跑/空闲）"
 		&& actRosterItems[1].status === "attention" && actRosterItems[1].text === "alpha/coordinator：等你确认换届（现任 " + "session-me".slice(-8) + "，继任者 abcdef12）"
 		&& JSON.stringify(actRosterItems[1].details?.description ?? []).indexOf("session-me") !== -1);
@@ -2208,9 +2208,9 @@ check("§八 3 边界③b（2026-12-13 用户裁决①「两段时有时无、�
 		quietMember.tasksTail.rows = [];
 		const todos = actItemsOf("todos", quietMember, "session-peer-1");
 		const roster = actItemsOf("roster", quietMember, "session-peer-1");
-		return todos.length === 1 && todos[0].id === "team-link-todos:idle" && todos[0].status === "inactive"
+		return todos.length === 1 && todos[0].id === "team-agency-todos:idle" && todos[0].status === "inactive"
 			&& todos[0].text === "没有需要你动手的事"
-			&& roster.length === 1 && roster[0].id === "team-link-roster:summary" && roster[0].text === "全员正常（3 人）";
+			&& roster.length === 1 && roster[0].id === "team-agency-roster:summary" && roster[0].text === "全员正常（3 人）";
 	})());
 const actEmptyPayload = {
 	teams: { present: true, lines: ["（无团队）"], roles: [] },
@@ -2305,7 +2305,7 @@ actFetchLog.length = 0;
 const actFeed1 = actT.makePanelFeed("session-me");
 const actRelease1 = actFeed1.subscribe(() => {});
 check("§八 5 / §6.5 订阅即**立刻补拉一次**（面板打开 / 切会话都落在这一个入口上），且只发一次请求",
-	actFetchLog.length === 1 && actFetchLog[0] === "/team-link/panel?session=session-me");
+	actFetchLog.length === 1 && actFetchLog[0] === "/team-agency/panel?session=session-me");
 await settle();
 check("§八 5 / §6.5 周期 15 秒: 一拍落定后挂的是 15000ms 的定时器（不是 setInterval —— 本 bundle 里一个 setInterval 都没有）",
 	actTimers.pending().length === 1 && actTimers.pending()[0].ms === actT.PANEL_FEED_INTERVAL_MS && actT.PANEL_FEED_INTERVAL_MS === 15000 && !SOURCE.includes("setInterval"));
@@ -2389,7 +2389,7 @@ const actPairTodosB = actTodos.observe("session-b");
 const actReleaseB = actPairTodosB.subscribe(() => {});
 check("§八 5 / §6.5 两段共享一次 fetch（同一会话两段各订阅 ⇒ 只发一次）；**切会话**后旧会话的计时器已停（零待跑）、新会话**立刻补拉一次**（URL 换成新会话）",
 	actSessionARequests === 1 && actSessionATimers === 1 && actTimersAfterSwitch === 0
-		&& actFetchLog[actFetchLog.length - 1] === "/team-link/panel?session=session-b");
+		&& actFetchLog[actFetchLog.length - 1] === "/team-agency/panel?session=session-b");
 await settle();
 actReleaseB();
 check("§八 5 释放之后**没有任何待跑定时器**（不止是「不再取数」——表本身已经不在），且订阅者归零",
@@ -2513,7 +2513,7 @@ for (const auditCase of actAuditFetchCases) {
 	let thrown = null;
 	let items = [];
 	try { items = actItemsOf("todos", fixture); } catch (error) { thrown = error; }
-	const notice = items.filter((entry) => entry.id === "team-link-todos:inbox:unavailable");
+	const notice = items.filter((entry) => entry.id === "team-agency-todos:inbox:unavailable");
 	check("审计 #14（§九 已接受偏离 #3）: inbox.present === false ⇒ **不静默跳过**，落一条提示项（waiting / failed 皆可），文案含 unavailable.reason，且映射不抛",
 		thrown === null && notice.length === 1
 			&& (notice[0].status === "waiting" || notice[0].status === "failed")
@@ -2526,10 +2526,10 @@ for (const auditCase of actAuditFetchCases) {
 	const ACT_HOST_STATUS_RANK = { attention: 0, running: 1, waiting: 2, done: 3, failed: 3, canceled: 3, inactive: 3 };
 	const ordered = actRosterItems.slice().sort((left, right) => ACT_HOST_STATUS_RANK[left.status] - ACT_HOST_STATUS_RANK[right.status]);
 	check("审计 #1 配套（§6.4 位置登记）: 名册汇总项（inactive）按宿主 status 分组（attention → running → waiting → 已结束）排序后**恒为名册段最后一项**；它不是靠伪造 attention 排前（原始数组首位只为活过 20 条截断）",
-		ordered.length === 2 && ordered[ordered.length - 1].id === "team-link-roster:summary"
+		ordered.length === 2 && ordered[ordered.length - 1].id === "team-agency-roster:summary"
 			&& actRosterItems[0].status === "inactive" && ordered[0].status === "attention"
-			&& actRosterItems[0].id === "team-link-roster:summary"
-			&& actRosterItems.filter((entry) => entry.id === "team-link-roster:summary").length === 1);
+			&& actRosterItems[0].id === "team-agency-roster:summary"
+			&& actRosterItems.filter((entry) => entry.id === "team-agency-roster:summary").length === 1);
 }
 
 // ===========================================================================
@@ -2545,7 +2545,7 @@ for (const auditCase of actAuditFetchCases) {
 		{ team: "alpha", role: "worker", current: "session-me", successor: "session-next-22222222", expiresAt: actNow + 600000 }
 	];
 	const items = actItemsOf("roster", fixture);
-	const summary = items.filter((entry) => entry.id === "team-link-roster:summary");
+	const summary = items.filter((entry) => entry.id === "team-agency-roster:summary");
 	const attention = items.filter((entry) => entry.id.indexOf(":pending:") !== -1);
 	check("评审 🔵#5（§6.4）: 同一现任的**两条**在飞换届只算「1 人需关注」（按 current 去重，不是 problems.length 的 2 人）；两条异常项仍各自成项（2 件事不合并成一件事）",
 		summary.length === 1 && summary[0].text.indexOf("1 人需关注") !== -1 && summary[0].text.indexOf("2 人需关注") === -1
@@ -2670,7 +2670,7 @@ check("D7 ② 负相（判据真的能区分）: 同一个 jig 里静默 1 分�
 	(d7ItemOf(d7FailedItems, D7_ME) ?? null) === null);
 
 // --- ③ 读数不可得（unknown）：不列成项，只在汇总里说一句 ------------------------
-const d7UnknownSummary = d7FailedItems.find((item) => item.id === "team-link-roster:summary");
+const d7UnknownSummary = d7FailedItems.find((item) => item.id === "team-agency-roster:summary");
 check("D7 ③ 读数不可得: verdict=unknown 的成员**不列成项**，汇总里如实加「1 人读数不可得」；n 只数判得出的人（失联 1 ＋ 接近 1 = 2），m = 4 − 2 = 2"
 	+ (d7UnknownSummary === undefined ? "（实测：没有汇总项）" : ""),
 	(d7ItemOf(d7FailedItems, D7_UNK) ?? null) === null
@@ -2679,7 +2679,7 @@ check("D7 ③ 读数不可得: verdict=unknown 的成员**不列成项**，汇�
 
 // --- ④ muted：失联 / 接近阈值两类都不进（换届待确认照常） ----------------------
 const d7Muted = d7Roster(d7Payload({ alerting: { muted: true }, pending: true }));
-const d7MutedSummary = d7Muted.find((item) => item.id === "team-link-roster:summary");
+const d7MutedSummary = d7Muted.find((item) => item.id === "team-agency-roster:summary");
 check("D7 ④a muted=true ⇒ 名册**不列**失联/接近阈值（n 只剩「等你确认」那 1 人），而「等你确认换届」照常是 attention 项；读数不可得那句照常如实给",
 	(d7ItemOf(d7Muted, D7_DEAD) ?? null) === null && (d7ItemOf(d7Muted, D7_NEAR) ?? null) === null
 		&& d7Muted.filter((item) => item.status === "attention").length === 1
@@ -2687,7 +2687,7 @@ check("D7 ④a muted=true ⇒ 名册**不列**失联/接近阈值（n 只剩「�
 
 // --- ⑤ hiddenMembers：该会话**永不出现在两段**（含人数统计） ------------------
 const d7Hidden = d7Roster(d7Payload({ alerting: { hiddenMembers: [D7_DEAD] } }));
-const d7HiddenSummary = d7Hidden.find((item) => item.id === "team-link-roster:summary");
+const d7HiddenSummary = d7Hidden.find((item) => item.id === "team-agency-roster:summary");
 check("D7 ⑤ hiddenMembers: 被隐藏的会话一次都不出现（不成项、也不在人数统计里）—— 4 位在位变成 3 位；另两条判据不受牵连（接近阈值仍在，n=1、m=2）"
 	+ (d7HiddenSummary === undefined ? "（实测：没有汇总项）" : ""),
 	(d7ItemOf(d7Hidden, D7_DEAD) ?? null) === null
@@ -2703,7 +2703,7 @@ d7OtherTeamPayload.teams.members.push({ team: "beta", role: "worker", session: "
 d7OtherTeamPayload.teams.members.push({ team: "beta", role: "extra", session: "session-beta-unk9", verdict: "unknown", state: "unknown", silentMinutes: null, lastActivityAt: null });
 d7OtherTeamPayload.teams.alerting.push({ team: "beta", silentMinutes: 30, nearRatio: 0.8, remindEveryMinutes: 0, muted: false, hiddenMembers: [] });
 const d7OtherItems = d7Roster(d7OtherTeamPayload);
-const d7OtherSummary = d7OtherItems.find((item) => item.id === "team-link-roster:summary");
+const d7OtherSummary = d7OtherItems.find((item) => item.id === "team-agency-roster:summary");
 check("D7 ⑤b 别人的团队不进我的名册段: 我不在 beta 里 ⇒ beta 的失联成员**不成项**、它的「读数不可得」也不计进我的汇总（k 仍是 alpha 的 1）",
 	!d7OtherItems.some((item) => JSON.stringify(item).indexOf("beta-dead9") !== -1)
 		&& d7OtherSummary !== undefined && d7OtherSummary.text.indexOf("1 人读数不可得") !== -1
@@ -2725,18 +2725,18 @@ d7T.panelReminderReset();
 // --- ⑦ 看门狗那半句：同一份 teams.members 读数 ---------------------------------
 const d7WatchPayload = d7Payload({ watchdogs: true });
 d7WatchPayload.watchdogs.rows = [{ id: "wd-d7", team: "alpha", watcher: D7_ME, targets: [D7_DEAD], silentMinutes: 10, expiresAt: actNow - 1000 }];
-const d7WatchItem = actItemsOf("todos", d7WatchPayload).find((item) => item.id === "team-link-todos:watchdog:wd-d7");
+const d7WatchItem = actItemsOf("todos", d7WatchPayload).find((item) => item.id === "team-agency-todos:watchdog:wd-d7");
 check("D7 ⑦ 看门狗行补上「已静默 <n> 分钟」: 用同一份 teams.members 读数（dead 45 分钟）—— 「alpha 看门狗 → dead0001：已静默 45 分钟（已到期）」",
 	d7WatchItem !== undefined && d7WatchItem.text === "alpha 看门狗 → dead0001：已静默 45 分钟（已到期）");
 const d7WatchUnknownPayload = d7Payload({ watchdogs: true });
 d7WatchUnknownPayload.watchdogs.rows = [{ id: "wd-d7", team: "alpha", watcher: D7_ME, targets: [D7_UNK], silentMinutes: 10, expiresAt: actNow - 1000 }];
-const d7WatchUnknown = actItemsOf("todos", d7WatchUnknownPayload).find((item) => item.id === "team-link-todos:watchdog:wd-d7");
+const d7WatchUnknown = actItemsOf("todos", d7WatchUnknownPayload).find((item) => item.id === "team-agency-todos:watchdog:wd-d7");
 check("D7 ⑦ 反例（不编数）: 目标是 verdict=unknown 的成员 ⇒ 只出「已到期」，不从阈值反推一个静默分钟数",
 	d7WatchUnknown !== undefined && d7WatchUnknown.text === "alpha 看门狗 → unk00003：已到期");
 const d7WatchHiddenPayload = d7Payload({ watchdogs: true, alerting: { hiddenMembers: [D7_DEAD] } });
 d7WatchHiddenPayload.watchdogs.rows = [{ id: "wd-d7", team: "alpha", watcher: D7_ME, targets: [D7_DEAD], silentMinutes: 10, expiresAt: actNow - 1000 }];
 check("D7 ⑦ 隐藏成员永不出现在两段: 看门狗的目标被隐藏 ⇒ 这一行连同它的 8 位 id 一起不出现在待办段",
-	!actItemsOf("todos", d7WatchHiddenPayload).some((item) => item.id === "team-link-todos:watchdog:wd-d7" || JSON.stringify(item).indexOf("dead0001") !== -1));
+	!actItemsOf("todos", d7WatchHiddenPayload).some((item) => item.id === "team-agency-todos:watchdog:wd-d7" || JSON.stringify(item).indexOf("dead0001") !== -1));
 
 // --- ⑧ 会话工具弹窗里的「提醒设置」（设计档 §四 的第二个入口） -----------------
 /** UI 夹具：面板是**当前会话**（session-cur，来自 sessions 列表）为本队现任成员的那一份。 */
@@ -2798,7 +2798,7 @@ check("D7 ⑧ 六个控件齐了: 阈值 / 比例 / 间隔三个输入 ＋ 静�
 		&& d7UiNodes.some((node) => node.props !== undefined && node.props["data-field"] === "muted" && node.props.checked === false)
 		&& !d7UiNodes.some((node) => node.props !== undefined && node.props.className === "dshsl-pn-del")
 		&& d7UiNodes.some((node) => node.props !== undefined && node.props["data-field"] === "silentMinutes" && node.props.type === "number"));
-// 保存：成功 ⇒ POST 到 /team-link/alerting?session=<当前会话>，请求体是五个字段；成功后就地刷新。
+// 保存：成功 ⇒ POST 到 /team-agency/alerting?session=<当前会话>，请求体是五个字段；成功后就地刷新。
 const d7SaveCalls = [];
 let d7RefreshCount = 0;
 const d7SavedDialog = d7MountDialog(d7UiPayload(), function (url, options) {
@@ -2812,9 +2812,9 @@ await settle();
 await settle();
 const d7SavedPost = d7SaveCalls.length === 0 ? null : d7SaveCalls[0];
 const d7SavedBody = d7SavedPost === null ? null : JSON.parse(d7SavedPost.options.body);
-check("D7 ⑧ 保存: POST 到 /team-link/alerting?session=session-cur（不是 GET、不是别处），请求体带 team ＋ 五个字段；成功后就地刷新一次（onRefresh）并显示「已保存」"
+check("D7 ⑧ 保存: POST 到 /team-agency/alerting?session=session-cur（不是 GET、不是别处），请求体带 team ＋ 五个字段；成功后就地刷新一次（onRefresh）并显示「已保存」"
 	+ (d7SavedPost === null ? "（实测：没有发出请求）" : ""),
-	d7SavedPost !== null && d7SavedPost.url === "/team-link/alerting?session=session-cur"
+	d7SavedPost !== null && d7SavedPost.url === "/team-agency/alerting?session=session-cur"
 		&& d7SavedPost.options.method === "POST" && d7SavedBody !== null
 		&& d7SavedBody.team === "alpha" && d7SavedBody.silentMinutes === 30 && d7SavedBody.nearRatio === 0.8
 		&& d7SavedBody.remindEveryMinutes === 0 && d7SavedBody.muted === false

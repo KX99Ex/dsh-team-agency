@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0-agency.1 — 2026-12-30（fork 为 dsh-team-agency：改名、旧数据导入、痛点修复）
+
+**一句话**：fork 自上游 `dsh-team-link` v0.9.0，改名为 **dsh-team-agency**（tagline: a team full of agent）；全套工具改名为 `team_agency_*`（如 `team_agency_block`、`team_agency_roster`、`team_agency_status` 等 12 个工具同规则；历史批 I / 批 T 的 `team_agency_block`、`team_agency_team_archive` 命名随 fork 更新），路由改为 `/team-agency/*`，新会话前缀 `team-agency-...`，数据目录改为 `DSH_HOME/team-agency`。
+
+- **一次性旧数据导入**：首次启动 / `node scripts/import-legacy.mjs --dry-run` 从只读的 `DSH_HOME/team-link/{policy.json,revive-consents.json,forensics}` 导入新目录；幂等，旧文件不删；导入时丢弃 `watchdogs`、`sections.resources=false`、`autoWatchdog=false`，保留旧 `team-link-` 前缀会话 id 并让新代码识别（新会话只铸造 `team-agency-` 前缀）。
+- **移植补丁**：`turn/start` 提前 sections.sync 移入 `sections-lifecycle.js`（入口保持低于 262,144 B）；面板冷会话 5min / live 20s surface 缓存；revive per-session consent（`revive-consents.js`）及“对此会话不再询问”免问逻辑。
+- **默认关闭的痛点修复**：`autoWatchdog` 策略默认 `false`（自动工作台 watchdog 仅显式 opt-in 或显式 `team_agency_watch action=arm-team`；手工 watchdog 不受影响）；`sections.resources` 默认 `false`（不再每回合向动态运行时上下文注入变化资源行；`team_agency_status` 第 ⑧ 段仍按需可读）。
+- **测试/文档**：继承并更新 upstream host/client/adaptation 套件；Rr1/Rr7 改用规范化 LF 字节，避免 CRLF/LF 误红；新增 fork 导入 / 前缀识别 / 改名 / consent / watchdog / resources 测试。
+
+## 上游历史（fork 前）
+
 本文件记录 `dsh-team-link` 的变更史。版本号策略：`package.json` 的版本号**随发布统一 bump**——开发期累积的条目先记为「未发布」，发布时一次性收口（例如 0.3.1–0.3.6 的条目在 0.3.7 发布时一并落定）。
 
 格式：每个版本按 **修了什么 → 为什么 → 怎么验证** 组织。凡涉及行为修复的条目都附**变异验证**证据（修复前必红 / 修复后全绿），这是本仓库的验收文化。
