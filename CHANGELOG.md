@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0-agency.3 — 2026-12-30（Trusted Publishing 验证）
+
+- 无功能变更；通过 GitHub Actions OIDC Trusted Publishing 发布，用于验证免 2FA / 免 token 的发布链路，并刷新 npm 页面元数据。
+
 ## 0.9.0-agency.2 — 2026-12-30（README 重写与 npm 元数据刷新）
 
 - README 重写为当前版本的精简说明（261 行），删去上游历史/批次编年史/旧版本支持矩阵等过时内容。
