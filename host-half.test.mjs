@@ -7567,9 +7567,14 @@ check("U18 文档漂移: prepare's fallback text no longer claims 「本插件�
 // the process cwd, so the run would silently read nothing under another cwd.
 // (Both source reads live up in the U13 block: the §12.5 cross-half lock there
 // needs them, and one read per file is enough for the whole run.)
-// DEFECT-2 源码锁：整模块只有**一处** attach/detach 调用点（② 与 ③a 共用同一个
-// `createRootAgent`，不存在第二个挂载点），`agents.create(` 仍是那**一处**。
-check("DEFECT-2 源码锁: 全模块 `.attachSession(` / `.detachSession(` 各**恰一处**（② 与 ③a 共用同一条创建路径，不存在第二个挂载点），`agents.create(` 仍恰一处", (hostSource.match(/\.attachSession\(/gu) ?? []).length === 1 && (hostSource.match(/\.detachSession\(/gu) ?? []).length === 1 && (hostSource.match(/agents\.create\(/gu) ?? []).length === 1);
+// Team creation still has one path. Residents require a separate ID-only path:
+// a directory lookup could select the wrong workspace when two share a root.
+const creationSites = source => [(source.match(/\.attachSession\(/gu) ?? []).length,
+	(source.match(/\.detachSession\(/gu) ?? []).length, (source.match(/agents(?:\(\))?\.create\(/gu) ?? []).length];
+const creationSource = file => readFileSync(new URL(`./lib/${file}.js`, import.meta.url), "utf8");
+check("DEFECT-2 源码锁: 团队创建仍共用一个挂载点；resident 单独按 ID 挂载；全库无第三条路径",
+	sameJson(creationSites(hostSource), [2, 2, 2]) && sameJson(creationSites(creationSource("team-session-creation")), [1, 1, 1])
+	&& sameJson(creationSites(creationSource("lifecycle")), [1, 1, 0]) && sameJson(creationSites(creationSource("host-adapter")), [0, 0, 1]));
 // DEFECT-4 源码锁：`sessionTitle` 只有**一处**取用点、`.rename(` 恰一处 —— ② 与 ③a 共用
 // `createRootAgent` 里的那一个注入点，不是各写一遍；而且它走 `ctx.get`（可选服务），
 // 模块级 `inject` 仍是那 4 项（U19 另有断言咬住）。正则同时认 `ctx.get(` 与 `ctx.get?.(`

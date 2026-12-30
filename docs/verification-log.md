@@ -6137,3 +6137,9 @@ FINAL_EXIT=0
 - F5 `test/status-watch-f5.test.mjs` → 7/7（compact 只调 peek、不扫 sessions/日志/黑板，首行落点、≤8 行、分页/过滤；help；disarm 持久化/幂等/损坏 fail-closed；ensure 跳过已 disarm 队）。工具 description 瘦身后无 `**`/`★`；`team_agency_status` 保留八段/⑧语义，`watch` 保留 arm-team/事实源措辞。
 - 最终九套全绿：host `1859/0`、client `379/0`、adaptation-030 `8/8`、adaptation-040 `5/5`、agency-fork `30/30`、ledger-io `10/10`、addressing `7/7`、task-flow `8/8`、status-watch-f5 `7/7`。
 - 已知边界（交 reviewer 裁，未静默放过）：F4 的预检/批准虽已前移，但 `prepare` 获准后到最终 `commit` 之间没有再次重放全部屏蔽/配对/接收门（只落 `sending` 后 enqueue）；批准时的 rememberTargets / pairs / trustedSenders 副作用可能先落盘，若随后台账写入失败不回滚这些信任变更；`notify` 与普通 task 操作同样在写 journal 前预检。未发布、未 tag、未碰 live。
+
+## t-83 A2 · profile 登记、精确工作区、成员与驻留恢复
+
+- Node 26.15.1，同 A1 隔离运行器；`node test/lifecycle.test.mjs` 首轮 12/12。增加双路手动 resume 后稳定 `Error: cancelled`（后一次重签 grant 并取消前一次）。已授权的恢复改为复用同一 acquisition，不重签；追加跨重载退避判据，尾行 `lifecycle: 14/14 PASS`。测试含真实临时 profile/两个同目录 workspace 桩、旧 inbox、UI 抢占、setup 撤销、draining、attach 半失败、归档/删除、任期、并发上限及损坏档。
+- 在 e9fa514 基线上 `node host-half.test.mjs` 原 DEFECT-2 全库单一挂载点锁及三项汇总红；改为分别钉住团队创建一处、按 ID 驻留创建一处、全库无第三处，`ALL PASS / assertion total: 1859 (failed: 0)`。`node test/policy-migration.test.mjs` 7/7；`node test/summon-recover-shell.test.mjs` 8/8。后者是外壳桩，非生产接线证明。
+- 依据 rc.1 公开源形状：`turnBoundary` 不输出 wire view，发布前用 `agents.turnBoundaryOf` 及未发布 agent 的 inbox 复核。仅隔离夹具，不启真宿主、不操作用户 profile、未验证实际启动恢复或 UI 弹框。未提供 GC 写端。
