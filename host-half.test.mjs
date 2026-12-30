@@ -2626,12 +2626,13 @@ check("a multi-line decision is refused — the ledger is one row per line", mul
 const emojiDecision = await boardAppend.execute({ team: "night-shift", file: "decisions", line: "🔵".repeat(400) }, execFor(boardEnv.senderAgent));
 check("the cap counts code points, not UTF-16 units (400 astral characters = 800 units)", emojiDecision.includes("已追加 decisions #4"));
 
-// A file whose last append was interrupted before its terminator must not merge
-// the new row into the old one, and the seq still follows the file's maximum.
+// F2: a file whose last append was interrupted before its terminator is damaged
+// (tail-unterminated) and must be refused with a read-only diagnosis, leaving
+// every byte untouched (previously the writer silently repaired it).
 await writeFile(decisionsPath, "7 | 2026-01-01T00:00:00.000Z | session-other | 手工补写的行", "utf8");
+const unterminatedBefore = await readFile(decisionsPath, "utf8");
 const repaired = await boardAppend.execute({ team: "night-shift", file: "decisions", line: "补一行" }, execFor(boardEnv.senderAgent));
-const repairedRows = (await readFile(decisionsPath, "utf8")).split("\n").filter((row) => row.trim() !== "");
-check("an unterminated last row is repaired, not merged, and the seq follows the file's maximum", repaired.includes("已追加 decisions #8") && repairedRows.length === 2 && repairedRows[0].startsWith("7 | ") && repairedRows[1].startsWith("8 | "));
+check("an unterminated last row is refused (not repaired), the file stays byte-identical, and the tail damage is named", repaired.includes("尾行未以换行结束") && repaired.includes("拒绝写入") && (await readFile(decisionsPath, "utf8")) === unterminatedBefore);
 
 // --- discipline: whole-file replace behind the baseHash optimistic lock ------
 const hashA = disciplineHashOf(freshRead);
