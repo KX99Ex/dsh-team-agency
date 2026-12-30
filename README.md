@@ -13,7 +13,7 @@
 [![upstream license: MIT](https://img.shields.io/badge/upstream%20license-MIT-green)](#license)
 [![fork additions license: MITNC-1.0](https://img.shields.io/badge/fork%20additions-MITNC--1.0-orange)](LICENSE-MITNC)
 
-Fork 自 [PwnKY/dsh-session-link](https://github.com/PwnKY/dsh-session-link)——深链复制、`/s/<id>` 打开器与深链上下文注入保留自上游；本仓库在其上长出了完整的多会话协作层。
+本仓库 `dsh-team-agency` fork 自 [`shenhuanageshei/dsh-team-link`](https://github.com/shenhuanageshei/dsh-team-link) v0.9.0（commit `14c6a36a56ac1937249b327f78109cfb40a5f9ea`）。`dsh-team-link` 自身早年继承自 [`PwnKY/dsh-session-link`](https://github.com/PwnKY/dsh-session-link)：深链复制、`/s/<id>` 打开器与深链上下文注入随上游 `dsh-team-link` 保留；完整的多会话协作层是在 `dsh-team-link` 上游基础上继续演进的。
 
 ## Fork 变更速览（dsh-team-agency · 0.9.0-agency.1）
 
@@ -628,7 +628,7 @@ flowchart TD
 
 ### 深链（上游功能）
 
-复制 `dsh://session/<id>`，粘贴到任意会话即注入该会话的**只读快照**作为上下文。这是上游 `dsh-session-link` 的能力，本仓库保留其解析行为不变（`register-protocol.ps1` / `dsh-open.cmd` 负责协议注册与打开）。
+复制 `dsh://session/<id>`，粘贴到任意会话即注入该会话的**只读快照**作为上下文。这是上游 `dsh-session-link` 经 `dsh-team-link` 继承下来的能力，本仓库随上游保留其解析行为不变（`register-protocol.ps1` / `dsh-open.cmd` 负责协议注册与打开）。
 
 **聚焦这一步**（打开之后真的切到那个会话）**0.3.9 起修复**：此前用的是 `ctx.sessions.open(id)`——会话服务上**没有**这个方法（同名的 `Session.open()` 是历史加载，另一回事），调用抛错被 `try/catch` 吞掉 ⇒ 静默空调用；见[侧栏「会话工具」入口](#侧栏会话工具入口039-起)一节的末段。
 
@@ -1339,7 +1339,7 @@ settings **从一开始就已在场**时同理：命名空间若还是空的，�
 
 ```powershell
 $dir = "<克隆目标目录>"              # 换成你自己的路径，例如 D:\dsh-plugins\dsh-team-agency
-git clone https://github.com/shenhuanageshei/dsh-team-agency.git $dir
+git clone https://github.com/KX99Ex/dsh-team-agency.git $dir
 cd $dir
 $nm = "$(Get-Location)\node_modules"
 $dsh = "<DSH checkout 路径>\node_modules"   # DSH 检出目录下的 node_modules
@@ -1476,7 +1476,7 @@ node client-half.test.mjs   # 浏览器半边：卡片渲染 / 降级路径 / �
 
 ## Credits
 
-Fork 自 [PwnKY/dsh-session-link](https://github.com/PwnKY/dsh-session-link)——深链复制、`/s/<id>` 打开器、深链上下文注入均保留自上游，感谢上游工作。
+本仓库 `dsh-team-agency` fork 自 [`shenhuanageshei/dsh-team-link`](https://github.com/shenhuanageshei/dsh-team-link) v0.9.0；`dsh-team-link` 自身早年继承自 [`PwnKY/dsh-session-link`](https://github.com/PwnKY/dsh-session-link)，深链复制、`/s/<id>` 打开器与深链上下文注入随上游 `dsh-team-link` 保留。感谢 `dsh-team-link` 与 `dsh-session-link` 上游工作。
 
 ## License
 
