@@ -23,7 +23,8 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-agency-fork-test-"));
 try {
 	// ---- 1) rename / identity surface ----
 	const pkg = JSON.parse(read("package.json"));
-	check("rename: package name/version/description", pkg.name === "dsh-team-agency" && pkg.version === "0.9.0-agency.1" && pkg.description.includes("a team full of agent") && pkg.description.includes("Fork of dsh-team-link"));
+	const readme = read("README.md");
+	check("rename: package name/version/description", pkg.name === "dsh-team-agency" && /^0\.9\.0-agency\.\d+$/u.test(pkg.version) && pkg.description.includes("a team full of agent") && pkg.description.includes("Maintained fork of dsh-team-link") && readme.includes(`version-${pkg.version.replace(/-/gu, "--")}-blue`) && readme.includes(`dsh-team-agency@${pkg.version}`));
 	const cordis = read("cordis.patch.yml");
 	check("rename: cordis bundle patch uses loader id team-agency + package dsh-team-agency", /- id:\s*team-agency\b/u.test(cordis) && /name:\s*'dsh-team-agency'/u.test(cordis));
 	const libFiles = fs.readdirSync(path.join(repo, "lib")).filter((f) => f.endsWith(".js"));

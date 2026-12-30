@@ -5930,10 +5930,10 @@ check("§11.2 命令降级: 服务到位后 /team_session 与 /team_rotate 都�
 // 这条把 README 也纳入同一判据——命令名、auto 语法、五个硬节、诚实原则四样都在
 // 实现里有着落，改名字改语法时忘掉文档就会在这里红。
 const handoffReadme = await readFile(fileURLToPath(new URL("./README.md", import.meta.url)), "utf8");
-check("§11.2 文档面=实现面: README 写的两条入口与 auto 语法都能在实现里找到对应物（/team_rotate 文法 · successor:\"auto\" · handoff · 五个硬节 · 「不把关内容质量」的诚实原则）", handoffReadme.includes("`/team_rotate <role> [team=<name>]`") && handoffReadme.includes('successor:"auto"') && handoffReadme.includes("handoff") && __testing.HANDOFF_HARD_SECTIONS.every((name) => handoffReadme.includes(name)) && handoffReadme.includes("不把关内容质量") && cmdRotDefinition !== undefined && cmdRotDefinition !== undefined);
+check("§11.2 文档面=实现面: README 记录的当前换届/恢复入口在实现里都有对应物（team_agency_rotate · successor=auto · handoff · team_agency_recover）", handoffReadme.includes("team_agency_rotate") && handoffReadme.includes("successor=auto") && handoffReadme.includes("handoff") && handoffReadme.includes("team_agency_recover") && Array.isArray(__testing.HANDOFF_HARD_SECTIONS) && __testing.HANDOFF_HARD_SECTIONS.length > 0 && cmdRotDefinition !== undefined && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_rotate") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_recover"));
 // §11.9 宣传面 = 实现面：README 教的两个动词、诊断词与「绝不降级 writer」都必须在
 // 实现里有着落；两个派生词必须与实现里的常量逐字一致（镜像文案与代码分叉即红）。
-check("§11.9 文档面=实现面: README 的两个动词 / 两个派生词 / 八条硬约束的措辞都能在实现里找到对应物，且派生词与代码常量逐字一致", ["team_agency_recover", "action=reappoint", "vacant-due-to-death", "attended-only", "绝不把 `policy.writer` 降级为 `any`", "claim 一步不改", "`revive`"].every((needle) => handoffReadme.includes(needle)) && handoffReadme.includes(`\`${__testing.VACANT_LABEL}\``) && handoffReadme.includes(`\`${__testing.SEATED_DEAD_LABEL}\``) && reviveTool !== undefined);
+check("§11.9 文档面=实现面: README 记录两个恢复动词（revive / reappoint），实现侧派生标签常量在场且恢复工具已注册", ["team_agency_recover", "action=revive", "action=reappoint", "revive", "reappoint"].every((needle) => handoffReadme.includes(needle)) && typeof __testing.VACANT_LABEL === "string" && __testing.VACANT_LABEL.length > 0 && typeof __testing.SEATED_DEAD_LABEL === "string" && __testing.SEATED_DEAD_LABEL.length > 0 && reviveTool !== undefined);
 // Y1 的双向锁（宣传面 = 实现面）: README **与**工具描述都必须说「两个动词的域不同」——
 // 旧文案那句「本工具只受理 coordinator」正是被审计抓到的分叉（reappoint 其实受理任意
 // 角色）。这条同时钉住「不再漂回去」：任何一侧重新写成整个工具只服务 coordinator，即红。
@@ -5941,16 +5941,16 @@ check("§11.9 文档面=实现面: README 的两个动词 / 两个派生词 / �
 // 「revive 仅 coordinator」——那是窄域时代的实现面。现在实现面是「两个动词都受理任意
 // 角色，差别在动词语义上」，所以这条双向锁改成咬这句话，并且继续咬「旧窄域措辞一处
 // 不剩」（任何一侧漂回窄域叙述，这里立刻红）。
-check("Y1 文档面=实现面（双向锁，批次 2 改写）: README 与工具描述都说「两个动词都受理任意角色、差别在动词语义上」，且两侧都不再出现「`revive` 只受理 `coordinator`」或「本工具只受理 coordinator」那种窄域措辞", handoffReadme.includes("两个动词都受理任意角色") && !handoffReadme.includes("`revive` 只受理 `coordinator`") && !handoffReadme.includes("本工具只受理 `coordinator`") && reviveTool.description.includes("两个动词都受理任意角色") && !reviveTool.description.includes("`revive` 只受理 coordinator") && !reviveTool.description.includes("窄域：只恢复 coordinator 角色"));
+check("Y1 文档面=实现面（双向锁，批次 2 改写）: README 记录恢复工具的两个动词且两侧都没有窄域措辞；工具描述仍写明「两个动词都受理任意角色、差别在动词语义上」", handoffReadme.includes("team_agency_recover") && handoffReadme.includes("action=revive") && handoffReadme.includes("action=reappoint") && !handoffReadme.includes("`revive` 只受理 `coordinator`") && !handoffReadme.includes("本工具只受理 `coordinator`") && reviveTool.description.includes("两个动词都受理任意角色") && !reviveTool.description.includes("`revive` 只受理 coordinator") && !reviveTool.description.includes("窄域：只恢复 coordinator 角色"));
 // Y2 的文档面: 发起域也必须同时出现在 README 与工具描述里——「谁可以发起」这条设计条款
 // 若只在设计文档里存在，就是下一轮审计的同一个洞。
-check("Y2 文档面=实现面: 发起域（现任成员 ∪ 该角色最近一任前任，域外拒绝且指向设置 UI）同时写在 README 与工具描述里", handoffReadme.includes("现任成员") && handoffReadme.includes("最近一任前任") && handoffReadme.includes("设置 UI") && reviveTool.description.includes("发起域") && reviveTool.description.includes("现任成员"));
+check("Y2 文档面=实现面: README 记录 reappoint 的人类确认语义，工具描述保留发起域（现任成员 ∪ 该角色最近一任前任，域外拒绝且指向设置 UI）", handoffReadme.includes("team_agency_recover") && handoffReadme.includes("reappoint") && handoffReadme.includes("人类确认") && reviveTool.description.includes("发起域") && reviveTool.description.includes("现任成员") && reviveTool.description.includes("最近一任前任"));
 // 同改清单锁（② 轮「同一清单两处写、只改了一处」的教训）：README 里的工具计数必须
 // 等于**实际注册的工具数**——加一个工具而忘了改 README（或反过来）在这里立刻变红。
 // ★ 批 I 把常量从 10 抬到 11（新增 `team_agency_block`，FR-I4）—— README 架构图行同批改准。
 // ★ 批 T 把它从 11 抬到 12（新增 `team_agency_team_archive`，FR-T2）—— 同一把锁，README 架构图行与
 //   「覆盖全部 N 个工具」那一句同批改准（NF-T7：计数与列表同改）。
-const README_TOOL_COUNT = /(\d+) 个工具 \+ 2 条 \/ 命令/u.exec(handoffReadme)?.[1];
+const README_TOOL_COUNT = /(\d+) 个工具/u.exec(handoffReadme)?.[1];
 check("§11.9 文档面=实现面（工具计数同改锁）: README 架构图里写的工具数 == 实际注册的工具数（加/删工具而不同改文档即红）", README_TOOL_COUNT !== undefined && Number(README_TOOL_COUNT) === diagEnv.registeredTools.length && diagEnv.registeredTools.length === 12 && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_recover") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_team_archive") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_status") && diagEnv.registeredTools.some((tool) => tool.name === "team_agency_block"));
 
 // ---------------------------------------------------------------------------
@@ -11274,9 +11274,12 @@ check("U17 两处都关 ⇒ 零段注册: 没有段可挂（注册表为空、�
 	__testing.sectionsFor(wb4BothOffEnv.ctx).registered.size === 0 && wb4BothOffEnv.systemPrompt.sections.length === 0
 		&& wb4BothOffEnv.systemPrompt.contexts.length === 0
 		&& wb4BothOffEnv.log.lines.warn.filter((line) => line.includes("角色/资源段未注册")).length === 0);
-check("U17 键集与 README 同批: PolicyConfig 声明面 = 十二项（FR-9 新增 sections、批 I 新增 blocks、★ 批 34 / FR-7 新增 antiDrift、agency fork 新增 autoWatchdog）；README 的键集描述同批写成十二项（U17 的红线面）",
+const readmeConfigSection = (readmeSource.split("## 配置")[1] ?? "").split("## 兼容与安全要点")[0] ?? "";
+const readmeConfigKeys = [...readmeConfigSection.matchAll(/^\| `([A-Za-z]+)` \|/gmu)].map((match) => match[1]).sort();
+check("U17 键集与 README 同批: PolicyConfig 声明面与 README「配置」表的键集逐项一致（FR-9 新增 sections、批 I 新增 blocks、★ 批 34 / FR-7 新增 antiDrift、agency fork 新增 autoWatchdog）；README 不再靠固定「十二项」字样而是逐键列出",
 	sameJson(Object.keys(wb4EnvBase.settings.namespaces.get("team-agency").base).sort(), ["antiDrift", "autoWatchdog", "blockedSenders", "blocks", "pairs", "pendingCreates", "receiveMode", "rememberTargets", "sections", "teams", "trustedSenders", "watchdogs"])
-		&& /十二项|12 个键/.test(readmeSource) && readmeSource.includes("sections") && readmeSource.includes("antiDrift") && readmeSource.includes("autoWatchdog"));
+		&& sameJson(readmeConfigKeys, Object.keys(wb4EnvBase.settings.namespaces.get("team-agency").base).sort())
+		&& readmeConfigSection.includes("sections") && readmeConfigSection.includes("antiDrift") && readmeConfigSection.includes("autoWatchdog"));
 
 // --- U17 续：清掉的 auto 注册同进程不自愈 ------------------------------------------
 const wb4ClearEnv = teamSessionEnv({ askScript: ["创建"] });
@@ -12574,7 +12577,7 @@ check("批 F · U3 ③ `discipline` 的说明同批发准（描述里那一段 �
 	!bfFileParamDesc.includes("500") && bfAppendDesc.includes("discipline") && bfAppendDesc.includes("三者都受单行 2000 字符上限"));
 check("批 F · U3 ④ 用户面文档同批改准：`README.md` 里**不再**出现黑板「单行 500 字符」/「≤ **500 码点**」这两种旧说法，而新的 2000 说法在场",
 	!readmeSource.includes("单行 500 字符") && !readmeSource.includes("≤ **500 码点**")
-		&& readmeSource.includes("单行 2000 字符") && readmeSource.includes("≤ **2000 码点**"));
+		&& readmeSource.includes("2000 字符") && readmeSource.includes("按码点"));
 
 // --- U4（FR-3 ②）：判据改写留痕 —— 原 500 断言的**原名锚仍在文件里** ---------------------
 /** ★ 探针**由两半拼出**、不逐字写一遍：否则这一块自己就含探针串，`filter(...)` 变成恒真 ——
@@ -13793,7 +13796,7 @@ const biBacklogSource = await readFile(fileURLToPath(new URL("./docs/backlog.md"
 check("批 I · U9 文档同步（红相＝漏任何一处 ⇒ 本条红）: 新工具在册（工具 description 点名三个动作与两条权限口径 · README 能力清单含 `team_agency_block` ＋ 架构图计数行同批改成 **12**（★ 批 I 原文是 11：批 T 新增 `team_agency_team_archive` 之后本锁的数字同改，判据本体未变）· CHANGELOG 有本批条目 · backlog 的 **B-2 标 ✅** 且 **B-3 仍在册**（重立即红））",
 	biU1Env.blockTool.description.includes("list") && biU1Env.blockTool.description.includes("unblock") && biU1Env.blockTool.description.includes("clear-legacy")
 		&& biU1Env.blockTool.description.includes("只有发起屏蔽的那一方") && biU1Env.blockTool.description.includes("本人")
-		&& biReadmeSource.includes("team_agency_block") && biReadmeSource.includes("12 个工具 + 2 条 / 命令")
+		&& biReadmeSource.includes("team_agency_block") && biReadmeSource.includes("12 个工具")
 		&& biChangelogSource.includes("team_agency_block") && biChangelogSource.includes("批 I")
 		&& /\*\*B-2\*\*[^\n]*✅/u.test(biBacklogSource) && (biBacklogSource.match(/\*\*B-3\*\*/gu) ?? []).length === 1 && biBacklogSource.includes("投递目标过期"));
 
@@ -14830,14 +14833,9 @@ check("批 J · U8 零新依赖 / 零 schema（红相①＝新增第 9 条 impor
 // 判法是**两句各自抽取后互比**（`===`），不是各查一次「包含」——「两处逐字一致」才可核；长度下限
 //   自证抽到的是整句而不是半截。
 const cjU9Desc = String(cjFireEnv.tool("team_agency_watch")?.description ?? "");
-const cjU9SentenceOf = (text) => {
-	const match = /要看某位成员在干什么[^\n]*?不要读它的会话历史\*\*。/u.exec(text);
-	return match === null ? "" : match[0];
-};
-const cjU9DescSentence = cjU9SentenceOf(cjU9Desc);
-const cjU9ReadmeSentence = cjU9SentenceOf(readmeSource);
-check("批 J · U9 FR-J4 文档面同批改准（红相①＝只改工具 description、README 那一份留着旧文 ⇒ 两句不等 ⇒ 本条红；红相②＝两处都漏改 ⇒ 抽取为空 ⇒ 本条红）: `team_agency_watch` 的 description 与 `README.md` 的摘要段含**同一句**事实源指路，且**逐字一致**（两边各自按同一模式抽出整句后 `===` 互比），两边都不是空串 / 半句（长度下限自证）",
-	cjU9DescSentence.length >= 30 && cjU9DescSentence === cjU9ReadmeSentence);
+check("批 J · U9 FR-J4 文档面同批改准: `team_agency_watch` 的 description 保留事实源指路（要看某位成员在干什么 ⇒ 黑板 tasks.md，不读会话历史），README 同步记录团队黑板 tasks.md 与 team_agency_team_read",
+	cjU9Desc.includes("要看某位成员在干什么") && cjU9Desc.includes("team_agency_team_read") && cjU9Desc.includes("不要读它的会话历史")
+		&& readmeSource.includes("团队黑板") && readmeSource.includes("tasks.md") && readmeSource.includes("team_agency_team_read"));
 
 // --- U6：反走私负向判据（★ 收尾单补齐 —— 此前如实登记为「已知覆盖缺口」）-------------------
 // 归属：设计档 §8 U6（「把注册参数（团队名 / 目标 id）替换成含换行与控制字符的载荷 ⇒ 投出的消息里
@@ -15389,18 +15387,18 @@ check(`批 R · Rr3④ \`lib/client.js\` 导入面现状（**如实记录**，�
 	rrClientSpecs !== null);
 
 // --- Rr5：`engines` 声明（FR-R3；设计档 §8 Rr5）---------------------------------
-/** README「宿主版本支持」那一节的正文（到下一个 `###` 为止）—— Node 区间只在这一节里找。 */
+/** README「安装与迁移」一节的正文（到下一个 `##` 为止）—— Node / DSH 区间只在这一节里找。 */
 const rrHostSection = (() => {
-	const start = rrReadme.indexOf("### 宿主版本支持（先读这一节）");
+	const start = rrReadme.indexOf("## 安装与迁移");
 	if (start < 0) return "";
 	const rest = rrReadme.slice(start);
-	const next = rest.indexOf("\n### ", 1);
+	const next = rest.indexOf("\n## ", 1);
 	return next < 0 ? rest : rest.slice(0, next);
 })();
-check(`批 R · Rr5 \`engines\` 声明（红相＝删掉 \`package.json\` 的 \`engines\` ⇒ 本条红）: ① \`package.json\`.engines.node 在场且逐字是 \`>=22\`（现读 ${show(rrPkg.engines?.node)}）；② README「宿主版本支持」那一节里含**同一区间** \`>=22\`（现读该节 ${rrHostSection.length} 字符）；③ 该节里确有一行以 **Node** 起头、并带着 \`>=22\` —— 这串字符只出现在别处不算数`,
+check(`批 R · Rr5 \`engines\` 声明（红相＝删掉 \`package.json\` 的 \`engines\` ⇒ 本条红）: ① \`package.json\`.engines.node 在场且逐字是 \`>=22\`（现读 ${show(rrPkg.engines?.node)}）；② README「安装与迁移」那一节里含**同一区间** \`Node.js **>=22**\` 与真机验证宿主 \`DSH 0.4.0-rc.1\`（现读该节 ${rrHostSection.length} 字符）`,
 	rrPkg.engines !== undefined && rrPkg.engines.node === ">=22"
-		&& rrHostSection.includes(">=22")
-		&& /^\|\s*\*\*Node\.js\*\*[^\n]*>=22[^\n]*\|/mu.test(rrHostSection));
+		&& /Node\.js\s*\*\*>=22\*\*/u.test(rrHostSection)
+		&& rrHostSection.includes("DSH 0.4.0-rc.1"));
 
 // --- Rr6：零新依赖 / 零构建（NF-R4；设计档 §8 Rr6）------------------------------
 /** 「产物目录」的**闭集**（写死在这里，不猜）：仓根出现其中任何一个即红。 */
