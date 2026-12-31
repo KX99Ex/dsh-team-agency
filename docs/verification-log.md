@@ -6177,3 +6177,12 @@ FINAL_EXIT=0
 - **合规档**：`lib/` 40 档（宿主 39 + client 1），规范化 LF 最大 `lib/index.js` = **248,457** < 262,144（余量 13,687）；并表后全表逐档刷新（覆盖前节 248,334 读数）。
 - **N-R2-1 记录（可留，不阻塞）**：信任变更在最终复验之前原子落盘；若 apply 期间发生新 block/换人，消息不发送（记 refused）但本次用户已点选的信任项保留。未实现自动回滚；S1 的台账失败路径（在 apply 之前）仍零信任副作用。
 - **仍未验证**：真实宿主 UI / 用户 profile 的 F6 端到端启动恢复与 summon/roster 交互；GC 后端未实现（见遗留项）；跨进程权威快照行为用策略桩验证，未在真实双进程宿主上跑。
+
+## t-87 · verifier t-86 两项 summon 工具输出 FAIL（builder-flash，2026-12-31）
+
+- 依据 `D:\HarnessWorkspace\Team_Lanyi\t-86\verify.md`：真实宿主功能全 PASS，仅两项工具文本输出 FAIL。
+- **非法参数提示丢失**：`runSummonAction` 原先 `return validated.error` 把 `validateSummonArgs` 的 `{code,message}` 当整个结果返回，`formatSummonResult` 读 `result.error` 得 undefined ⇒ `summon 失败 [error]：未知错误`。现改为 `{ ok:false, error: validated.error }`；格式化失败分支同时兼容 `{code,message}`、Error 与字符串，输出 `summon 失败 [invalid-args]：…具体原因…`。测试经 `createSummonToolDefinition.execute` 与直接 `runSummonAction` 断言 `[invalid-args]` + 原因（如 cwd/permission）且不含 `[error]`/`未知错误`。
+- **list 误用工作区模板**：`runSummonAction` 的 workspaces/list 结果显式带 `kind`（`workspaces` / `residents`）；`formatSummonResult` 对 residents 与 record 统一使用 resident 行模板：`name / id / workspaceId / desired / actual / owner`，并按存在情况附 `generation / auto / error / nextAt / stage / preset / permission / model / mainDirectory`；兼容无 `kind` 的旧结果按 resident 身份字段判定。workspace 行仍为 `workspaceId / title / mainDirectory`。分页（`共 N 条 / 总计 M 条`、`下一页：cursor=…`）与 scope 语义不变。
+- 测试：`node test/summon-recover-shell.test.mjs` → **12/12 passed，0 failed**（新增 A87-summon-invalid-args-text、A87-summon-list-resident-template、A87-summon-row-templates，既有断言未删）；`node host-half.test.mjs` → ALL PASS / assertion total 1859 (failed 0)；`security-fixes` 30/30、`status-watch-f5` 13/13 同样 exit 0。隔离 `DSH_HOME=t-84\test-home-t87`，临时 junction 已清、live 目标仍在。
+- 合规档：仅 `lib/summon-tools.js` 增大（20,657 → 22,817 字节）；最大档仍 `lib/index.js` 248,457（余量 13,687）。
+- 未改 live、未 tag、未发布；两项均为输出层，行为/参数拦截与生命周期语义未改。

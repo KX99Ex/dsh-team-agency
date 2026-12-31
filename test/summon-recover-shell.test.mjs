@@ -165,6 +165,25 @@ const policy = { get: () => ({ teams }) };
 	const batch = await runRecoverShellAction({ action: "revive-batch", args: { team: "demo" }, policy, lifecycle, exec: { agent: { id: "session-coord" } }, confirm: async () => { confirmCalls += 1; return true; } });
 	check("A81-recover-dead-predicate: live-external 视为活、deleted 排除；revive-batch 候选为空、不弹框不恢复；offline/retrying/blocked 才是 dead 候选", isDeadCandidate({ desired: "active", actual: "live-external" }) === false && isDeadCandidate({ desired: "deleted", actual: "offline" }) === false && isDeadCandidate({ desired: "retired", actual: "offline" }) === false && isDeadCandidate({ desired: "active", actual: "offline" }) === true && isDeadCandidate({ desired: "active", actual: "retrying" }) === true && isDeadCandidate({ desired: "active", actual: "blocked" }) === true && batch.ok === true && batch.candidates.length === 0 && batch.results.length === 0 && batch.message.includes("没有符合条件的 dead") && resumeCalls === 0 && confirmCalls === 0);
 }
+// 10) t-87: invalid arguments and resident list output keep accurate code/message and resident rows
+{
+	const records = [{ id: "team-agency-resident-lint", name: "lint", workspaceId: "ws-a", desired: "active", actual: "idle", owner: "plugin", error: "offline-once", nextAt: 123 }];
+	const lifecycle = { listResidents: () => records };
+	const registry = { list: () => [{ id: "ws-a", title: "A", path: "/w/a" }], resolveBySession: () => ({ id: "ws-a" }) };
+	const ctx = { get: (key) => key === "workspaceRegistry" ? registry : undefined };
+	const tool = createSummonToolDefinition({ ctx, policy, lifecycle, confirm: async () => true });
+	const invalid = await tool.execute({ action: "create", name: "lint", workspaceId: "ws-a", cwd: "/tmp/x" }, { agent: { id: "s" }, signal: new AbortController().signal });
+	const invalidDirect = await runSummonAction({ args: { action: "create", name: "lint", workspaceId: "ws-a", permission: "workspace-write" }, ctx, policy, lifecycle, exec: { agent: { id: "s" } } });
+	const invalidText = formatSummonResult(invalidDirect);
+	check("A87-summon-invalid-args-text: 非法参数返回 {ok:false,error:{code,message}}，输出 [invalid-args] + 具体原因（不再 [error]：未知错误）", invalidDirect.ok === false && invalidDirect.error?.code === "invalid-args" && invalidDirect.error?.message?.includes("permission") === true && invalidText.includes("[invalid-args]") && invalidText.includes("permission") && !invalidText.includes("未知错误") && String(invalid).includes("[invalid-args]") && String(invalid).includes("cwd") && !String(invalid).includes("[error]"));
+	const listed = await runSummonAction({ args: { action: "list", scope: "profile", limit: 10, cursor: 0 }, ctx, policy, lifecycle, exec: { agent: { id: "s" } }, confirm: async () => true });
+	const listedText = formatSummonResult(listed);
+	check("A87-summon-list-resident-template: list scope=profile 按 resident 行模板输出（name/id/workspaceId/desired/actual/owner/error/nextAt），保留总计/分页/scope 语义", listed.ok === true && listed.kind === "residents" && listed.total === 1 && listed.nextCursor === null && listedText.includes("共 1 条 / 总计 1 条") && listedText.includes("name=lint") && listedText.includes("id=team-agency-resident-lint") && listedText.includes("workspaceId=ws-a") && listedText.includes("desired=active") && listedText.includes("actual=idle") && listedText.includes("owner=plugin") && listedText.includes("error=offline-once") && listedText.includes("nextAt=123") && !listedText.includes("（无结果）"));
+	const wsResult = await runSummonAction({ args: { action: "workspaces", scope: "all" }, ctx, policy, exec: { agent: { id: "s" } }, confirm: async () => true });
+	const wsText = formatSummonResult(wsResult);
+	const recordText = formatSummonResult({ ok: true, record: records[0] });
+	check("A87-summon-row-templates: workspaces 仍按工作区模板（workspaceId/title/path，不出现 resident 字段）；record 输出与 list 同一 resident 行模板", wsResult.ok === true && wsResult.kind === "workspaces" && wsText.includes("workspaceId=ws-a") && wsText.includes("A") && wsText.includes("/w/a") && !wsText.includes("desired=") && recordText.includes("summon 成功：") && recordText.includes("name=lint") && recordText.includes("id=team-agency-resident-lint") && recordText.includes("desired=active") && recordText.includes("actual=idle") && recordText.includes("owner=plugin") && recordText.includes("error=offline-once"));
+}
 
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nF6 SHELL TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);

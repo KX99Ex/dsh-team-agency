@@ -256,7 +256,7 @@ node test/ledger-io.test.mjs            # F2 台账快照/写锁/并发/归档
 node test/addressing.test.mjs           # F3 统一寻址（单/数组、team/resident/id:）
 node test/task-flow.test.mjs            # F4 send.task 显式台账/幂等/预检前置
 node test/status-watch-f5.test.mjs      # F5 compact status/help/disarm-team + t-85 R2-2/R2-3 残留
-node test/summon-recover-shell.test.mjs # F6 summon 壳层 + recover lifecycle 外壳（桩注入）
+node test/summon-recover-shell.test.mjs # F6 summon 壳层 + recover lifecycle 外壳（桩注入；含 t-87 非法参数/列表输出）
 node test/security-fixes.test.mjs       # t-85 B2/B3/S1 + R2：B3-R 地址任期绑定、幂等重试、权威快照
 node test/lifecycle.test.mjs            # A2 lifecycle 引擎（隔离 profile 桩）
 node test/policy-migration.test.mjs     # A1 单写策略/离线迁移
@@ -266,7 +266,7 @@ npm run test:all                        # 以上全部套件依次运行
 npm run test:fork                       # 仅 fork 专项
 ```
 
-当前读数（2026-12-31，`dsh-team-agency@0.9.0-agency.3`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **13/13**、`summon-recover-shell` **9/9**、`security-fixes` **30/30**、`lifecycle` **14/14**、`policy-migration` **15/15**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
+当前读数（2026-12-31，`dsh-team-agency@0.9.0-agency.3`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **13/13**、`summon-recover-shell` **12/12**、`security-fixes` **30/30**、`lifecycle` **14/14**、`policy-migration` **15/15**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
 
 ## License & Credits
 
