@@ -140,6 +140,18 @@ try {
 	assert.equal(titles.calls.length, 1); assert.equal(titles.calls[0].title, 'lint');
 	assert.equal(titles.calls[0].session, live.get(id).session); assert.equal(titles.calls[0].persisted, true);
 	assert.equal((await create('lint')).id, id); assert.equal(calls.create, 1); assert.equal(titles.calls.length, 1);
+	// t-93: one-time first-contact permission on the resident row, independent of policy.
+	assert.deepEqual(first.firstContact, { from: 'operator', remaining: 1 });
+	assert.equal(manager.firstContactFor(id, 'operator'), true);
+	assert.equal(manager.firstContactFor(id, 'someone-else'), false);
+	assert.deepEqual(await manager.consumeFirstContact(id, 'someone-else'), { consumed: false });
+	assert.equal(manager.firstContactFor(id, 'operator'), true);
+	assert.deepEqual(await manager.consumeFirstContact(id, 'operator'), { consumed: true });
+	assert.equal(manager.firstContactFor(id, 'operator'), false);
+	assert.equal('firstContact' in manager.listResidents().find(r => r.id === id), false);
+	const idempotentAfterConsume = await create('lint');
+	assert.equal(idempotentAfterConsume.id, id); assert.equal(calls.create, 1); assert.equal('firstContact' in idempotentAfterConsume, false);
+	pass('t-93 first-contact permission: stored for creator, single-use atomic consume, idempotent create does not re-grant');
 	assert.throws(() => manager.assertNotResident(id), { code: 'resident-independent' });
 	assert.equal(manager.assertDeliverable(id).generation, 1);
 	bindings.set(id, 'A'); assert.throws(() => manager.assertDeliverable(id), { code: 'workspace-mismatch' }); bindings.set(id, 'B');
@@ -299,6 +311,12 @@ try {
 	assert.equal(untitled.actual, 'idle'); assert.equal(manager.resolveResident('untitled'), untitled.id);
 	assert.equal(titles.calls.length, callsBeforeUnavailable); assert(warnings.length > warnsBeforeFail + 1);
 	pass('t-91 resident title rename (session handle + name), fail-open on rename failure / missing service');
+	const fcRetire = await create('fcretire');
+	assert.equal(manager.firstContactFor(fcRetire.id, 'operator'), true);
+	await retire('fcretire');
+	assert.equal(manager.firstContactFor(fcRetire.id, 'operator'), false);
+	assert.equal('firstContact' in store.peek().residents.find(r => r.id === fcRetire.id), false);
+	pass('t-93 first-contact permission is revoked by retire');
 	const stopId = manager.resolveResident('one');
 	await events.get('workspace/session-stop')({ sessionIds: [stopId] }); assert(!live.has(stopId));
 	events.get('workspace/session-deleted')({ sessionIds: [stopId] });

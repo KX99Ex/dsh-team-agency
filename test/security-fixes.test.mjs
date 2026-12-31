@@ -9,6 +9,7 @@ import { deliverToTarget, prepareDelivery, revalidatePreparedDelivery, commitDel
 import { resolveAddress, resolveTargetList } from "../lib/addressing.js";
 import { ledgerLockPath } from "../lib/ledger-io.js";
 import { runTaskOperation, taskJournalPath } from "../lib/task-flow.js";
+import { createLifecycle } from "../lib/lifecycle.js";
 
 const checks = [];
 function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log(`${ok ? "PASS" : "FAIL"}  ${label}`); }
@@ -602,6 +603,116 @@ try {
 		});
 		const ledgerFile = path.join(workspace, "team", "night-shift", "tasks.md");
 		check("R2-5-lock-recheck: 预检后另一写端改名册（authoritativeSnapshot 第 3 次读返回新协调者）⇒ 锁内复检拒绝旧协调者，零台账/journal/投递", result.ok === false && result.error.includes("现任协调者") && snapshots >= 3 && questions.calls.length === 2 && !(await exists(ledgerFile)) && !(await exists(taskJournalPath(team, ledgerFile))) && registry.get(WORKER_A).inbox.length === 0);
+	}
+
+	// -----------------------------------------------------------------------
+	// t-93: one-time firstContact permission for a resident created by the sender
+	// -----------------------------------------------------------------------
+	const RESIDENT = "team-agency-resident-4ef00824-d1b8-44db-bc0c-0063d2538df2";
+	const attachFirstContact = (ctx, policy, state) => {
+		const lifecycle = createLifecycle(ctx, { policy });
+		lifecycle.assertDeliverable = () => undefined;
+		lifecycle.firstContactFor = (id, senderId) => state.desired === "active" && id === state.residentId && senderId === state.from && state.remaining > 0;
+		lifecycle.consumeFirstContact = async (id, senderId) => {
+			if (!(state.desired === "active" && id === state.residentId && senderId === state.from && state.remaining > 0)) return { consumed: false };
+			state.remaining -= 1;
+			state.consumeCalls += 1;
+			return { consumed: true };
+		};
+		return lifecycle;
+	};
+	{
+		const policy = makePolicy({});
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const outcome = await deliverToTarget(ctx, policy, registry.get(SENDER), {}, RESIDENT, "first", null);
+		const trust = JSON.parse(trustSnapshot(policy));
+		check("t-93-first-contact-delivered: 创建者首发命中 firstContact ⇒ 跳过 sender/receiver 两个确认框直达，delivered 后原子消耗（remaining 1→0），不建立 pair/rememberTargets/trustedSenders", outcome.outcome === "delivered" && questions.calls.length === 0 && state.remaining === 0 && state.consumeCalls === 1 && registry.get(RESIDENT).inbox.length === 1 && trust.pairs.length === 0 && trust.rememberTargets.length === 0 && trust.trustedSenders.length === 0);
+		// Second message from the same creator falls back to normal confirmation gates.
+		const secondQuestions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const ctx2 = makeCtx(registry, secondQuestions);
+		// lifecycleFor is keyed by ctx: re-attach the same state to the new ctx.
+		attachFirstContact(ctx2, policy, state);
+		const second = await deliverToTarget(ctx2, policy, registry.get(SENDER), {}, RESIDENT, "second", null);
+		check("t-93-second-send-confirms: 首发消耗后第二次发送同 creator ⇒ 恢复原有 sender+receiver 确认框（2 次 ask），许可不再消耗", second.outcome === "delivered" && secondQuestions.calls.length === 2 && secondQuestions.calls[0] === "send-confirm" && secondQuestions.calls[1] === "receive-confirm" && state.remaining === 0 && state.consumeCalls === 1 && registry.get(RESIDENT).inbox.length === 2);
+	}
+	{
+		const policy = makePolicy({});
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const outcome = await deliverToTarget(ctx, policy, registry.get(WORKER_A), {}, RESIDENT, "other", null);
+		check("t-93-non-creator: 非创建者向 resident 发送不适用首发许可 ⇒ 照常走两个确认框，许可 remaining 不变（不被非创建者消耗）", outcome.outcome === "delivered" && questions.calls.length === 2 && state.remaining === 1 && state.consumeCalls === 0 && registry.get(RESIDENT).inbox.length === 1);
+	}
+	{
+		const policy = makePolicy({ blocks: [{ a: RESIDENT, b: SENDER, by: RESIDENT, createdAt: 1 }], blockedSenders: [] });
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const outcome = await deliverToTarget(ctx, policy, registry.get(SENDER), {}, RESIDENT, "blocked", null);
+		const oldPolicy = makePolicy({ blockedSenders: [SENDER] });
+		const oldQuestions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const oldCtx = makeCtx(registry, oldQuestions);
+		attachFirstContact(oldCtx, oldPolicy, state);
+		const oldOutcome = await deliverToTarget(oldCtx, oldPolicy, registry.get(SENDER), {}, RESIDENT, "blocked-old", null);
+		check("t-93-blocked-kept: firstContact 不绕过 blocks / 旧 blockedSenders ⇒ refused、零弹框、许可不消耗、不投递", outcome.outcome === "refused" && outcome.text.includes("屏蔽") && oldOutcome.outcome === "refused" && oldOutcome.text.includes("屏蔽") && questions.calls.length === 0 && oldQuestions.calls.length === 0 && state.remaining === 1 && state.consumeCalls === 0 && registry.get(RESIDENT).inbox.length === 0);
+	}
+	{
+		const policy = makePolicy({ receiveMode: "reject" });
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const refused = await deliverToTarget(ctx, policy, registry.get(SENDER), {}, RESIDENT, "rejected", null);
+		const policy2 = makePolicy({});
+		const throwing = registry.get(RESIDENT);
+		throwing.followup = () => { throw new Error("socket closed"); };
+		throwing.steer = () => { throw new Error("socket closed"); };
+		const questions2 = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const ctx2 = makeCtx(registry, questions2);
+		attachFirstContact(ctx2, policy2, state);
+		let threw = false;
+		try { await deliverToTarget(ctx2, policy2, registry.get(SENDER), {}, RESIDENT, "unknown", null); } catch { threw = true; }
+		check("t-93-failure-not-consumed: firstContact 路径下 receiveMode=reject 仍 refused；commit 抛错为 unknown ⇒ 两种失败都不消耗许可", refused.outcome === "refused" && refused.text.includes("拒绝") && questions.calls.length === 0 && threw === true && state.remaining === 1 && state.consumeCalls === 0);
+	}
+	{
+		// revalidate after prepare: permission consumed in between ⇒ refused, no commit.
+		const policy = makePolicy({});
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const questions = makeQuestions([]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const prepared = await prepareDelivery(ctx, policy, registry.get(SENDER), {}, RESIDENT, "later", null);
+		state.remaining = 0;
+		const recheck = prepared.kind === "prepared" ? await revalidatePreparedDelivery(ctx, policy, prepared.prepared) : { ok: false, outcome: prepared };
+		check("t-93-revalidate: prepare 获准后许可被消耗/失效 ⇒ revalidatePreparedDelivery 拒绝原发送，不绕过确认门", prepared.kind === "prepared" && prepared.prepared.firstContact === true && recheck.ok === false && recheck.outcome.text.includes("首发许可") && registry.get(RESIDENT).inbox.length === 0);
+	}
+	{
+		// Task path: assign to a role whose current session is the resident; firstContact skips dialogs and is consumed after delivered.
+		const workspace = path.join(root, "t93-task");
+		const team = makeTeam(workspace);
+		team.roles.find((role) => role.role === "worker-a").current = RESIDENT;
+		const policy = makePolicy({ teams: [team] });
+		const registry = makeAgents([COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = { residentId: RESIDENT, from: COORD, remaining: 1, desired: "active", consumeCalls: 0 };
+		const questions = makeQuestions([]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const result = await runTaskOperation({
+			ctx, policy, sender: registry.get(COORD), exec: {}, payload: "first task", meta: null,
+			targetExpr: "team:night-shift/worker-a", task: { op: "assign", team: "night-shift", key: "t93-a" },
+			prepareDelivery, commitDelivery,
+		});
+		check("t-93-task-first-contact: task 路径 assign 给 resident 角色现任 ⇒ 首发免弹框、delivered 后消耗许可（task-flow 直 commit 后消费）", result.ok === true && result.receipt.delivery === "delivered" && questions.calls.length === 0 && state.remaining === 0 && state.consumeCalls === 1 && registry.get(RESIDENT).inbox.length === 1);
 	}
 } finally {
 	delete process.env.DSH_HOME;
