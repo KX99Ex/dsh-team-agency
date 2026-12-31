@@ -2117,7 +2117,7 @@ const oneShotSurface = (time, text = "在干活") => [{
  * @param goals - goal views by session id.
  * @param targets - `{ sessionId: { events, status } }`.
  */
-function watchdogEnv({ goals = {}, targets = {}, selfStatus, selfGoal, watchdogs = undefined, teams = undefined, sections = undefined, autoWatchdog = false } = {}) {
+function watchdogEnv({ goals = {}, targets = {}, selfStatus, selfGoal, watchdogs = undefined, teams = undefined, sections = undefined, autoWatchdog = true } = {}) {
 	const ids = Object.keys(targets);
 	const eventsBySession = {};
 	for (const id of ids) eventsBySession[id] = targets[id].events;
@@ -10139,7 +10139,7 @@ check("投递面（对照）: 同一款 fixture、同一个目标集合，仅把
 const wbRearmRow = (id) => wbRow({ id, team: "wb-rearm", targets: ["session-target"], createdAt: Date.now(), expiresAt: Date.now() + 12 * 3600_000 });
 // 红相机制 1（晚挂）：activation 时既没有服务、也没有文件 ⇒ apply 那一刻注册表不可读。
 const wbRearmLateRow = wbRearmRow("wd-rearm-late");
-const wbRearmLateEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-agency": { watchdogs: [wbRearmLateRow] } } });
+const wbRearmLateEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS, settingsSeed: { "team-agency": { autoWatchdog: true, watchdogs: [wbRearmLateRow] } } });
 const wbRearmLateW = __testing.watchdogFor(wbRearmLateEnv.ctx);
 check("U12 重挂（窗口）: 晚挂部署里 activation 那一刻**零定时器** —— 服务不在场、文件也不在场，`policy.watchdogs` 是空的（这就是「重启后是哑的」那个窗口）",
 	wbRearmLateW !== undefined && wbRearmLateW.timers.size === 0);
@@ -10150,13 +10150,13 @@ check("U12 重挂（正相）: 服务挂上之后，`policy.watchdogs` 的**每�
 // 红相机制 2（快路径折叠）：服务在 activation 就在场且为默认，注册表在**文件**里 —— 折叠是异步的，
 // 所以 apply 那一刻读到的命名空间还是默认值，重挂只能挂在链尾。
 const wbRearmFoldRow = wbRearmRow("wd-rearm-fold");
-const wbRearmFoldEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, policySeed: policyDoc({ watchdogs: [wbRearmFoldRow] }), settingsUpdateDelayMs: 5 });
+const wbRearmFoldEnv = setup({ sessions: [], useSettings: true, selfCwd: TEAM_WS, policySeed: policyDoc({ autoWatchdog: true, watchdogs: [wbRearmFoldRow] }), settingsUpdateDelayMs: 5 });
 await waitForChain(wbRearmFoldEnv, 1);
 check("U12 重挂（快路径折叠）: 文件里那条注册在折叠落定之后也有定时器（修复前：activation 时读到的命名空间还是默认值 ⇒ 折叠进来的注册没有定时器）",
 	__testing.watchdogFor(wbRearmFoldEnv.ctx).timers.has(wbRearmFoldRow.id));
 // 对照（改前改后都应为绿）：文件后端重启 —— activation 时文件已经读进内存，`start()` 直接挂得上。
 const wbRearmFileRow = wbRearmRow("wd-rearm-file");
-const wbRearmFileEnv = setup({ sessions: [], selfCwd: TEAM_WS, policySeed: policyDoc({ watchdogs: [wbRearmFileRow] }) });
+const wbRearmFileEnv = setup({ sessions: [], selfCwd: TEAM_WS, policySeed: policyDoc({ autoWatchdog: true, watchdogs: [wbRearmFileRow] }) });
 check("U12 对照（★ 负相：不冒充）: 文件后端重启时 activation 那次 `start()` 本来就挂得上 —— 这证明上面两条红的不是「重挂」整件事，而是**晚读窗口**（服务晚挂 / 折叠在飞）",
 	__testing.watchdogFor(wbRearmFileEnv.ctx).timers.has(wbRearmFileRow.id));
 
@@ -10332,7 +10332,7 @@ check("G① 分支②（schedule 失败，rearm 也没能补上）: 文案「已
 
 // --- G②（验证者 🟡3）: 另两条 attach 窗口（refused / detached）也重挂 --------------
 const wbRearmRefusedRow = wbRearmRow("wd-rearm-refused");
-const wbRearmRefusedEnv = setup({ sessions: [], selfCwd: TEAM_WS, useSettings: true, settingsRegisterThrows: true, settingsSeed: { "team-agency": { watchdogs: [wbRearmRefusedRow] } } });
+const wbRearmRefusedEnv = setup({ sessions: [], selfCwd: TEAM_WS, useSettings: true, settingsRegisterThrows: true, settingsSeed: { "team-agency": { autoWatchdog: true, watchdogs: [wbRearmRefusedRow] } } });
 const wbRearmRefusedW = __testing.watchdogFor(wbRearmRefusedEnv.ctx);
 check("U12 重挂（refused 窗口 · 前置）: 服务在场但拒注册 ⇒ 那一刻零定时器（scope 没挂上，注册表读不到）", wbRearmRefusedW.timers.size === 0);
 wbRearmRefusedEnv.settings.stopRefusing();
@@ -10342,14 +10342,14 @@ check("U12 重挂（refused 窗口）: 惰性重试真的把服务挂上之后�
 const wbRearmDetachedRowA = wbRearmRow("wd-rearm-detach-a");
 const wbRearmDetachedEnv = setup({ sessions: [], lateSettings: true, selfCwd: TEAM_WS });
 const wbRearmDetachedW = __testing.watchdogFor(wbRearmDetachedEnv.ctx);
-const wbRearmProviderA = await wbRearmDetachedEnv.provideSettingsFiber(makeSettings({ "team-agency": { watchdogs: [wbRearmDetachedRowA] } }));
+const wbRearmProviderA = await wbRearmDetachedEnv.provideSettingsFiber(makeSettings({ "team-agency": { autoWatchdog: true, watchdogs: [wbRearmDetachedRowA] } }));
 await waitForChain(wbRearmDetachedEnv, 1);
 check("U12 重挂（detached 窗口 · 第一次挂上）: 晚挂的服务第一次挂上 ⇒ 它带来的注册拿到定时器", wbRearmDetachedW.timers.has(wbRearmDetachedRowA.id));
 await wbRearmProviderA.dispose();
 await tick();
 check("U12 重挂（detached 窗口 · 掉线期间）: provider 掉线不拆定时器（拆掉就等于把注册变成哑的；巡逻每次都重新读 policy.get()）", wbRearmDetachedW.timers.has(wbRearmDetachedRowA.id));
 const wbRearmDetachedRowB = wbRearmRow("wd-rearm-detach-b");
-await wbRearmDetachedEnv.provideSettingsFiber(makeSettings({ "team-agency": { watchdogs: [wbRearmDetachedRowB] } }));
+await wbRearmDetachedEnv.provideSettingsFiber(makeSettings({ "team-agency": { autoWatchdog: true, watchdogs: [wbRearmDetachedRowB] } }));
 await wbRearmDetachedEnv.tool("team_agency_roster").execute({ action: "get" }, execFor(wbRearmDetachedEnv.senderAgent));
 await waitForChain(wbRearmDetachedEnv, 2);
 check("U12 重挂（detached 窗口 · 再挂上）: 新 provider 带来的注册也被挂上 ⇒ 两条注册都有定时器（每一次 attach 都对着**当时**的视图重挂）",
@@ -16482,6 +16482,8 @@ check("批 V · V3 整队换届确认框（红相＝question 多行/超长（正
 // ===========================================================================
 // --- W1：换届落定时旧协调者的 auto 工作台行移交给新任（同一笔写盘） --------
 const w1Env = rotateEnv({ askScript: [["session-worker-a"]], pairs: [rotPair("session-worker-a")] });
+// fork default autoWatchdog=false: this upstream check exercises the opted-in transfer behavior (t-100).
+w1Env.ns.data.autoWatchdog = true;
 w1Env.ns.data.watchdogs = [{ id: "wd-auto-old", team: "night-shift", watcherSession: "session-self", targets: ["session-worker-a", "session-worker-b"], silentMinutes: 10, intervalMinutes: 10, createdAt: WD_NOW, expiresAt: WD_NOW + 12 * 3600000, origin: "auto" }];
 const w1Prep = String(await w1Env.rotate.execute({ action: "prepare", team: "night-shift", role: "coordinator", successor: SUCCESSOR }, execFor(w1Env.senderAgent)));
 const w1Claim = String(await w1Env.rotate.execute({ action: "claim", team: "night-shift", role: "coordinator", token: tokenOf(w1Prep) }, w1Env.exec(SUCCESSOR)));
@@ -16761,7 +16763,7 @@ const aaClean = qRotation.cleanRetiredPairs([{ a: "s-c2", b: "s-w1" }, { a: "s-c
 check("批 AA · AA2 退役成员配对清理（红相＝不清洗 ⇒ 旧会话的通道一直留着 ⇒ 本条红）: 指向 s-w1（worker 退役成员）的配对被移除；现任之间与退役者本人的配对不在本函数处理",
 	aaClean.removed.length === 1 && aaClean.removed[0].b === "s-w1" && aaClean.pairs.length === 2);
 // AA3：退役者那行移交 + 同队其它行重算 targets（真机「新协调者盯着退役 worker」）
-const aaView = { watchdogs: [
+const aaView = { autoWatchdog: true, watchdogs: [
 	{ id: "wd-old", team: "aa-team", origin: "auto", watcherSession: "s-c1", targets: ["s-w1"], expiresAt: 10, createdAt: 1 },
 	{ id: "wd-cur", team: "aa-team", origin: "auto", watcherSession: "s-c2", targets: ["s-w1"], expiresAt: 5000, createdAt: 2 },
 	{ id: "wd-other", team: "other-team", origin: "auto", watcherSession: "x", targets: ["y"], expiresAt: 10, createdAt: 3 },
@@ -17201,6 +17203,126 @@ check("t-99 armTeamWatchdog 直接入口同样有门（不依赖 request.ensure�
 const wdOptGateExplicit = await __testing.armTeamWatchdog(wdOptGateCtx, wdOptGatePolicy, wdOptGateWatchdog, { ...wdOptGateReq, explicit: true });
 check("t-99 armTeamWatchdog 直接入口 explicit=true: autoWatchdog=false 仍放行（显式 opt-in）并写入 origin=auto 行/挂定时器",
 	wdOptGateExplicit.error === undefined && wdOptGateState.watchdogs.length === 1 && wdOptGateState.watchdogs[0].origin === "auto" && wdOptGateWatchdog.scheduled.length === 1);
+
+// --- t-100 (T99-S1, semantics A): autoWatchdog=false gates EXISTING non-explicit auto
+// rows (old rows without armedBy) out of rearm/schedule/renew/digest/idle/pressure/transfer;
+// explicit arm-team rows (armedBy:"explicit") and autoWatchdog=true keep working ----------
+const WD_A_NOW = Date.now();
+const wdATargets = {
+	"session-peer": { events: oneShotSurface(WD_A_NOW - 120_000) },
+	"session-peer-2": { events: oneShotSurface(WD_A_NOW - 180_000) },
+};
+const wdATeam = b5Team("wd-a-team", TEAM_WS, [wb2Role("coordinator", "session-self"), wb2Role("worker-a", "session-peer"), wb2Role("worker-b", "session-peer-2")]);
+const wdARowBase = { id: "wd-a-old", team: "wd-a-team", watcherSession: "session-self", targets: ["session-peer", "session-peer-2"], silentMinutes: 1000, intervalMinutes: 10, createdAt: WD_A_NOW - 6 * 3600000, expiresAt: WD_A_NOW + 3600000, origin: "auto" };
+const wdARow = (extra = {}) => ({ ...wdARowBase, ...extra });
+const wdAExplicitRow = () => wdARow({ id: "wd-a-explicit", armedBy: "explicit" });
+const wdARowsOf = (env) => env.settings.namespaces.get("team-agency").data.watchdogs ?? [];
+const wdATextsOf = (env) => env.senderCalls.followedup.map((message) => message.content[0].text);
+const wdADelivery = (env) => ({
+	digest: wdATextsOf(env).some((text) => text.startsWith("[workbench]")),
+	idle: wdATextsOf(env).some((text) => text.startsWith(__testing.WATCHDOG_IDLE_ALERT_LABEL)),
+	pressure: wdATextsOf(env).some((text) => text.startsWith(__testing.WATCHDOG_PRESSURE_ALERT_LABEL)),
+});
+const wdAHighPressure = (env) => { env.projections.readings.contextPressure = { contextWindow: 1_000_000, pressureTokens: 900_000, surfaceTokens: 200_000 }; };
+
+// ① old unmarked auto row + autoWatchdog=false: inert everywhere.
+const wdAOffEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdARow()], autoWatchdog: false });
+await waitForChain(wdAOffEnv, 1);
+await tick();
+const wdAOffTimers = wdAOffEnv.watchdog.timers;
+const wdAOffRearm = wdAOffEnv.watchdog.rearm();
+wdAHighPressure(wdAOffEnv);
+await wdAOffEnv.watchdog.patrol({ now: WD_A_NOW });
+const wdAOffRow = wdARowsOf(wdAOffEnv)[0] ?? {};
+check("t-100 T99-S1-off-old-auto: autoWatchdog=false + 旧无标记 auto 行 ⇒ start/attach/rearm 后不挂 timer（armed=0）；patrol 在续期窗口内不续期（expiresAt 原值、无 renewedAt），不投 digest/idle/pressure 告警，行数据保留",
+	wdAOffTimers.size === 0 && wdAOffRearm.armed === 0 && wdARowsOf(wdAOffEnv).length === 1 && wdAOffRow.id === "wd-a-old"
+		&& wdAOffRow.expiresAt === wdARowBase.expiresAt && wdAOffRow.renewedAt === undefined && wdAOffRow.armedBy === undefined
+		&& wdATextsOf(wdAOffEnv).length === 0 && wdAOffTimers.size === 0);
+
+// ② explicit arm-team row (armedBy:"explicit") + autoWatchdog=false: still scheduled/renewed/delivering.
+// (patrolOne returns right after a successful renewal, so renewal and delivery are two patrols.)
+const wdAExpEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdAExplicitRow()], autoWatchdog: false });
+await waitForChain(wdAExpEnv, 1);
+await tick();
+const wdAExpTimers = wdAExpEnv.watchdog.timers;
+const wdAExpArmed = wdAExpTimers.size === 1 && wdAExpTimers.has("wd-a-explicit");
+wdAHighPressure(wdAExpEnv);
+await wdAExpEnv.watchdog.patrol({ now: WD_A_NOW });
+const wdAExpRow = wdARowsOf(wdAExpEnv)[0] ?? {};
+const wdAExpRenewed = wdARowsOf(wdAExpEnv).length === 1 && wdAExpRow.expiresAt === WD_A_NOW + 12 * 3600000 && wdAExpRow.renewedAt === WD_A_NOW && wdAExpRow.armedBy === "explicit" && wdATextsOf(wdAExpEnv).length === 0;
+await wdAExpEnv.watchdog.patrol({ now: WD_A_NOW + 60_000 });
+const wdAExpDelivery = wdADelivery(wdAExpEnv);
+check("t-100 T99-S1-off-explicit: autoWatchdog=false 但行带 armedBy=explicit ⇒ attach 后挂 timer；patrol 窗口内先续期（expiresAt→now+12h、renewedAt=now、标记保留），下一拍投出 digest + idle + pressure 三条（显式 arm-team 行照常）",
+	wdAExpArmed && wdAExpRenewed && wdAExpDelivery.digest && wdAExpDelivery.idle && wdAExpDelivery.pressure && wdATextsOf(wdAExpEnv).length === 3 && wdAExpTimers.has("wd-a-explicit"));
+
+// ③ autoWatchdog=true: both the old unmarked row and the explicit row keep working as before.
+const wdAOnEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdARow()], autoWatchdog: true });
+await waitForChain(wdAOnEnv, 1);
+await tick();
+const wdAOnTimers = wdAOnEnv.watchdog.timers;
+const wdAOnArmed = wdAOnTimers.has("wd-a-old");
+wdAHighPressure(wdAOnEnv);
+await wdAOnEnv.watchdog.patrol({ now: WD_A_NOW });
+const wdAOnRow = wdARowsOf(wdAOnEnv)[0] ?? {};
+const wdAOnRenewed = wdAOnRow.expiresAt === WD_A_NOW + 12 * 3600000 && wdAOnRow.renewedAt === WD_A_NOW && wdAOnRow.armedBy === undefined;
+await wdAOnEnv.watchdog.patrol({ now: WD_A_NOW + 60_000 });
+const wdAOnDelivery = wdADelivery(wdAOnEnv);
+check("t-100 T99-S1-on-old-auto: autoWatchdog=true + 旧无标记 auto 行 ⇒ 照旧调度（timer 挂上）、窗口内续期（expiresAt→now+12h、renewedAt=now、不写强制标记）、下一拍 digest/idle/pressure 三条照投",
+	wdAOnArmed && wdAOnRenewed && wdAOnDelivery.digest && wdAOnDelivery.idle && wdAOnDelivery.pressure && wdATextsOf(wdAOnEnv).length === 3 && wdAOnTimers.has("wd-a-old"));
+const wdAOnExpEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdAExplicitRow()], autoWatchdog: true });
+await waitForChain(wdAOnExpEnv, 1);
+await tick();
+const wdAOnExpTimers = wdAOnExpEnv.watchdog.timers;
+const wdAOnExpArmed = wdAOnExpTimers.has("wd-a-explicit");
+wdAHighPressure(wdAOnExpEnv);
+await wdAOnExpEnv.watchdog.patrol({ now: WD_A_NOW });
+const wdAOnExpRow = wdARowsOf(wdAOnExpEnv)[0] ?? {};
+const wdAOnExpRenewed = wdAOnExpRow.expiresAt === WD_A_NOW + 12 * 3600000 && wdAOnExpRow.renewedAt === WD_A_NOW && wdAOnExpRow.armedBy === "explicit";
+await wdAOnExpEnv.watchdog.patrol({ now: WD_A_NOW + 60_000 });
+const wdAOnExpDelivery = wdADelivery(wdAOnExpEnv);
+check("t-100 T99-S1-on-explicit: autoWatchdog=true + 显式行 ⇒ 照旧挂表/续期/投递三条，armedBy=explicit 保留",
+	wdAOnExpArmed && wdAOnExpRenewed && wdAOnExpDelivery.digest && wdAOnExpDelivery.idle && wdAOnExpDelivery.pressure && wdATextsOf(wdAOnExpEnv).length === 3 && wdAOnExpTimers.has("wd-a-explicit"));
+
+// ④ rotation transfer: autoWatchdog=false skips non-explicit rows, still transfers explicit ones;
+// autoWatchdog=true transfers both as before; manual rows never move.
+const wdATrTeam = { name: "wd-a-rot", roles: [{ role: "coordinator", current: "new-c" }, { role: "worker-a", current: "new-w" }] };
+const wdATrRows = [
+	{ id: "wd-tr-old", team: "wd-a-rot", origin: "auto", watcherSession: "old-c", targets: ["old-w"], expiresAt: 10, createdAt: 1 },
+	{ id: "wd-tr-explicit", team: "wd-a-rot", origin: "auto", watcherSession: "old-c", targets: ["old-w"], expiresAt: 20, createdAt: 2, armedBy: "explicit" },
+	{ id: "wd-tr-manual", team: "wd-a-rot", origin: "manual", watcherSession: "old-c", targets: ["old-w"], expiresAt: 30, createdAt: 3 },
+];
+const wdATrDefaults = { originAuto: "auto", ttlMs: 1000 };
+const wdATrReq = { teamName: "wd-a-rot", settledTeam: wdATrTeam, retiree: "old-c", successor: "new-c", now: 500 };
+const wdATrOff = qRotation.transferAutoWatchdogs({ autoWatchdog: false, watchdogs: wdATrRows }, wdATrDefaults, wdATrReq) ?? [];
+const wdTrOldOff = wdATrOff.find((row) => row.id === "wd-tr-old");
+const wdTrExpOff = wdATrOff.find((row) => row.id === "wd-tr-explicit");
+const wdTrManOff = wdATrOff.find((row) => row.id === "wd-tr-manual");
+check("t-100 T99-S1-rotation-off: autoWatchdog=false 换届 ⇒ 旧无标记 auto 行不移交、不续期（watcher/targets/expiresAt 原样、无 renewedAt/标记）；显式 arm 行照旧移交（watcher=new-c、targets=[new-w]、expiresAt=now+ttl、armedBy=explicit）；manual 行不动",
+	wdTrOldOff?.watcherSession === "old-c" && JSON.stringify(wdTrOldOff?.targets) === JSON.stringify(["old-w"]) && wdTrOldOff?.expiresAt === 10 && wdTrOldOff?.renewedAt === undefined && wdTrOldOff?.armedBy === undefined
+		&& wdTrExpOff?.watcherSession === "new-c" && JSON.stringify(wdTrExpOff?.targets) === JSON.stringify(["new-w"]) && wdTrExpOff?.expiresAt === 1500 && wdTrExpOff?.renewedAt === 500 && wdTrExpOff?.armedBy === "explicit"
+		&& wdTrManOff?.watcherSession === "old-c" && wdTrManOff?.expiresAt === 30);
+const wdATrOn = qRotation.transferAutoWatchdogs({ autoWatchdog: true, watchdogs: wdATrRows }, wdATrDefaults, wdATrReq) ?? [];
+const wdTrOldOn = wdATrOn.find((row) => row.id === "wd-tr-old");
+check("t-100 T99-S1-rotation-on: autoWatchdog=true 换届 ⇒ 旧无标记 auto 行照旧移交（watcher=new-c、targets=[new-w]、expiresAt=now+ttl=1500）",
+	wdTrOldOn?.watcherSession === "new-c" && JSON.stringify(wdTrOldOn?.targets) === JSON.stringify(["new-w"]) && wdTrOldOn?.expiresAt === 1500 && wdTrOldOn?.renewedAt === 500);
+
+// ⑤ upgrade compatibility: an old unmarked row taken over by explicit arm-team gains the marker, keeps its id, and gets scheduled.
+const wdAUpEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdARow()], autoWatchdog: false });
+await waitForChain(wdAUpEnv, 1);
+await tick();
+const wdAUpBefore = wdARowsOf(wdAUpEnv)[0] ?? {};
+const wdAUpTimers = wdAUpEnv.watchdog.timers;
+const wdAUpBeforeInert = wdAUpTimers.size === 0;
+const wdAUpOut = String(await wdAUpEnv.watch.execute({ action: "arm-team", team: "wd-a-team" }, execFor(wdAUpEnv.senderAgent)));
+const wdAUpRow = wdARowsOf(wdAUpEnv)[0] ?? {};
+const wdAUpRearm = wdAUpEnv.watchdog.rearm();
+await wdAUpEnv.watchdog.patrol({ now: WD_A_NOW });
+const wdAUpAfter = wdARowsOf(wdAUpEnv)[0] ?? {};
+check("t-100 T99-S1-arm-takeover: 旧无标记 auto 行（autoWatchdog=false）经显式 arm-team 幂等接管 ⇒ 同 id 原地写 armedBy=explicit（createdAt 保留、不新增行），定时器挂上；随后 rearm/patrol 仍调度并续期（expiresAt→now+12h、renewedAt=now、标记保留）",
+	wdAUpBeforeInert && wdAUpOut.includes("已有工作台注册") && wdAUpOut.includes("wd-a-old") && wdARowsOf(wdAUpEnv).length === 1
+		&& wdAUpRow.id === "wd-a-old" && wdAUpRow.createdAt === wdAUpBefore.createdAt && wdAUpRow.armedBy === "explicit"
+		&& wdAUpTimers.has("wd-a-old") && wdAUpTimers.size === 1 && wdAUpRearm.armed === 1
+		&& wdAUpAfter.expiresAt === WD_A_NOW + 12 * 3600000 && wdAUpAfter.renewedAt === WD_A_NOW && wdAUpAfter.armedBy === "explicit");
 
 rmTestRoot();
 
