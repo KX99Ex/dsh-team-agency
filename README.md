@@ -36,7 +36,7 @@
 
 - **新标识**：包名 `dsh-team-agency`，版本 `0.10.0`；loader id `team-agency`；13 个工具统一 `team_agency_*`；路由 `/team-agency/*`；新会话前缀 `team-agency-<team>-<role>-<uuid8>`；数据目录 `DSH_HOME/team-agency`；settings 命名空间 `team-agency`；客户端 loader id / export name 为 `dsh-team-agency`（DSH 契约要求与包名一致），CSS/dataset/locale/slot 使用 `team-agency`。
 - **旧数据自动导入**：首次启动自动从旧 `DSH_HOME/team-link/{policy.json,revive-consents.json,forensics}` 只读导入到 `DSH_HOME/team-agency/`，写 `legacy-import.json` marker，幂等，旧文件不删；导入时丢弃旧 `watchdogs`、并将 `sections.resources` 与 `autoWatchdog` 置为 `false`。导入的旧会话保留 `team-link-` 前缀并被新代码识别；新会话只铸造 `team-agency-` 前缀。
-- **`autoWatchdog=false`（默认）**：自动工作台看门狗不自动注册/续期/巡逻，工作台摘要与 `[workbench]`、`[idle-unassigned]`、`[pressure-warn]` 告警通道仅在显式 opt-in `autoWatchdog=true` 或手动 `team_agency_watch action=arm-team` 后生效；**手工 `action=register` 不受影响**（仍按自身 TTL）。
+- **`autoWatchdog=false`（默认）**：自动工作台看门狗不自动注册/续期/巡逻，工作台摘要与 `[workbench]`、`[idle-unassigned]`、`[pressure-warn]` 告警通道仅在显式 opt-in `autoWatchdog=true` 或手动 `team_agency_watch action=arm-team` 后生效；**手工 `action=register` 不受影响**（仍按自身 TTL）。`/team_session` 建队成功后的工作台自动挂载同样遵守此开关：关闭时不注册、不挂定时器，回报如实说未开启并提示由本队现任执行 `team_agency_watch action=arm-team` 或设 `autoWatchdog=true` 开启。
 - **`sections.resources=false`（默认）**：不注册动态运行时上下文通道，不再每回合向会话历史注入变化资源行；`team_agency_status` 的第 ⑧ 资源/预算段仍**始终按需可读**，不受该开关影响；仅显式 `sections.resources=true` 才走动态上下文注入。
 - **DSH 兼容**：当前版本 `0.10.0`（尚未发布；最近已发布 `0.9.0-agency.3`），真机验证 **DSH 0.4.0-rc.1**；`engines.dsh` 为 `>=0.2.0-rc.1`，7 条 `@deepseek-ai/dsh-*` peer 区间包含 `^0.3.0-rc.1 || ^0.4.0-rc.1`（完整区间见下文）。旧宿主请使用上游 `dsh-team-link` 对应版本，或自行测试本 fork。
 
@@ -267,7 +267,7 @@ npm run test:all                        # 以上全部套件依次运行
 npm run test:fork                       # 仅 fork 专项
 ```
 
-当前读数（2026-12-31，`dsh-team-agency@0.10.0`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **13/13**、`summon-recover-shell` **12/12**、`security-fixes` **44/44**、`lifecycle` **22/22**、`policy-migration` **15/15**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
+当前读数（2026-12-31，`dsh-team-agency@0.10.0`）：host 半边 **1865/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **13/13**、`summon-recover-shell` **12/12**、`security-fixes` **44/44**、`lifecycle` **22/22**、`policy-migration` **15/15**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
 
 ## License & Credits
 

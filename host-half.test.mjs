@@ -7603,6 +7603,7 @@ check("U19 日志事件: ... and the **host half's** whole import surface (aggre
 // `create`/`followup`) and leaves no third one. The type-level claim rests on the
 // source lock above, not on this replay.
 const u19ConcurrencyEnv = setup({ sessions: [], useSettings: true, askScript: ["创建"], selfCwd: TEAM_WS, createDelayMs: 20 });
+u19ConcurrencyEnv.settings.namespaces.get("team-agency").base.autoWatchdog = true; // fork default OFF; opt in via base (keeps the upstream data key-set assertion unchanged) — this check exercises the opted-in /team_session behavior (t-99)
 await u19ConcurrencyEnv.commands.command("team_session").handler(u19ConcurrencyEnv.invoke("n=2 team=night-shift roles=worker-a,worker-b task=并发纪律"));
 const u19Creates = u19ConcurrencyEnv.creates.length;
 const u19Followups = u19ConcurrencyEnv.created.reduce((total, item) => total + item.calls.followedup.length, 0);
@@ -10316,7 +10317,8 @@ check("G① 留痕与补救（t-14 B）: 该分支留**恰一行** warn 点名�
 // 两条分支各自的文案（单元级 · 判据直接驱动真函数，夹具给最小 policy/watchdog 替身）：
 const wbIsoUnitCtx = { logger: { warn: () => {} } };
 const wbIsoUnitPolicy = persist => ({
-	get: () => ({ watchdogs: [], teams: [{ name: "wb-iso-unit", roles: [{ role: "coordinator", current: "session-self" }, { role: "worker", current: "session-target" }] }] }),
+	// fork default is autoWatchdog=false; these unit checks exercise the opted-in path.
+	get: () => ({ autoWatchdog: true, watchdogs: [], teams: [{ name: "wb-iso-unit", roles: [{ role: "coordinator", current: "session-self" }, { role: "worker", current: "session-target" }] }] }),
 	async transact(_rev, mutate) { const view = this.get(); mutate(view); await persist(view); return { view }; },
 });
 const wbIsoUnitWatchdog = (schedule) => ({ schedule, rearm: () => {}, timers: new Map() });
@@ -17151,7 +17153,55 @@ if (alNoConnRoute !== undefined) {
 }
 check("D7 B13 connection 缺席 ⇒ 503 unavailable（本次请求从未被裁决，不能冒充放行）",
 	alNoConnStatus === 503);
-  
+
+// --- t-99: fork default autoWatchdog=false must silence /team_session's workbench arm -------
+const wdOptOffEnv = teamSessionEnv({ askScript: ["创建", "创建"] });
+wdOptOffEnv.ns.data.autoWatchdog = false;
+const wdOptOffWatchdog = __testing.watchdogFor(wdOptOffEnv.ctx);
+const wdOptOffOut = await wdOptOffEnv.run("n=2 team=wd-opt-off roles=worker-a,worker-b task=做接口");
+const wdOptOffAuto = () => (wdOptOffEnv.ns.data.watchdogs ?? []).filter((entry) => entry.origin === "auto");
+check("t-99 fresh default autoWatchdog=false + /team_session: 建队成功但零 auto 注册、零定时器；回报如实说未开启并给出显式开启方式（arm-team / autoWatchdog=true）",
+	wdOptOffEnv.ns.data.autoWatchdog === false && wdOptOffOut.kind === "success" && wdOptOffEnv.creates.length === 2
+		&& wdOptOffAuto().length === 0 && wdOptOffWatchdog.timers.size === 0
+		&& wdOptOffOut.text.includes("工作台（FR-3a）：未开启") && wdOptOffOut.text.includes("autoWatchdog=false")
+		&& wdOptOffOut.text.includes("team_agency_watch action=arm-team") && wdOptOffOut.text.includes("policy.autoWatchdog 设为 true"));
+const wdOptOnEnv = teamSessionEnv({ askScript: ["创建", "创建"] });
+const wdOptOnWatchdog = __testing.watchdogFor(wdOptOnEnv.ctx);
+const wdOptOnOut = await wdOptOnEnv.run("n=2 team=wd-opt-on roles=worker-a,worker-b task=做接口");
+const wdOptOnAuto = () => (wdOptOnEnv.ns.data.watchdogs ?? []).filter((entry) => entry.origin === "auto");
+check("t-99 autoWatchdog=true + /team_session: 保持旧行为 —— 恰一条 origin=auto 覆盖全队、定时器已挂、回报点名已自动注册",
+	wdOptOnEnv.ns.data.autoWatchdog === true && wdOptOnOut.kind === "success" && wdOptOnAuto().length === 1
+		&& wdOptOnWatchdog.timers.has(wdOptOnAuto()[0].id) && wdOptOnOut.text.includes("已自动注册看门狗") && wdOptOnEnv.creates.length === 2);
+const wdOptArmEnv = teamSessionEnv({ askScript: ["创建", "创建"] });
+wdOptArmEnv.ns.data.autoWatchdog = false;
+const wdOptArmWatchdog = __testing.watchdogFor(wdOptArmEnv.ctx);
+const wdOptArmOut = await wdOptArmEnv.run("n=2 team=wd-opt-arm roles=worker-a,worker-b task=做接口");
+const wdOptArmAuto = () => (wdOptArmEnv.ns.data.watchdogs ?? []).filter((entry) => entry.origin === "auto");
+const wdOptArmBefore = wdOptArmAuto().length;
+const wdOptWatch = wdOptArmEnv.tool("team_agency_watch");
+const wdOptArmRes = String(await wdOptWatch.execute({ action: "arm-team", team: "wd-opt-arm" }, execFor(wdOptArmEnv.senderAgent)));
+const wdOptArmRow = wdOptArmAuto()[0];
+check("t-99 autoWatchdog=false + 显式 arm-team（现任）: /team_session 后 0 条；显式命令补挂恰一条 origin=auto 并挂上定时器",
+	wdOptArmEnv.ns.data.autoWatchdog === false && wdOptArmBefore === 0 && wdOptArmAuto().length === 1
+		&& wdOptArmRes.includes("已补挂工作台注册") && typeof wdOptArmRow?.id === "string"
+		&& wdOptArmWatchdog.timers.has(wdOptArmRow.id) && wdOptArmWatchdog.timers.size === 1);
+const wdOptDisarmRes = String(await wdOptWatch.execute({ action: "disarm-team", team: "wd-opt-arm" }, execFor(wdOptArmEnv.senderAgent)));
+const wdOptRearmRes = String(await wdOptWatch.execute({ action: "arm-team", team: "wd-opt-arm" }, execFor(wdOptArmEnv.senderAgent)));
+check("t-99 disarm-team 后显式 arm-team 仍拒绝: auto 行已移除且定时器取消，再次 arm-team 报补挂失败并点名 disarm-team，仍零 auto 行",
+	wdOptDisarmRes.includes("已关闭") && wdOptArmAuto().length === 0 && !wdOptArmWatchdog.timers.has(wdOptArmRow.id)
+		&& wdOptRearmRes.includes("补挂失败") && wdOptRearmRes.includes("disarm-team") && wdOptArmAuto().length === 0);
+const wdOptGateState = { autoWatchdog: false, watchdogs: [], teams: [{ name: "wd-opt-gate", roles: [{ role: "coordinator", current: "session-self" }, { role: "worker-a", current: "u-wd-opt-gate-worker" }] }] };
+const wdOptGateCtx = { logger: { warn: () => {} } };
+const wdOptGatePolicy = { get: () => wdOptGateState, async transact(_rev, mutate) { mutate(wdOptGateState); return { view: wdOptGateState }; } };
+const wdOptGateWatchdog = { schedule: (entry) => { wdOptGateWatchdog.scheduled.push(entry.id); }, rearm() {}, timers: new Map(), scheduled: [] };
+const wdOptGateReq = { watcherSession: "session-self", team: "wd-opt-gate", targets: ["u-wd-opt-gate-worker"], now: Date.now() };
+const wdOptGateDenied = await __testing.armTeamWatchdog(wdOptGateCtx, wdOptGatePolicy, wdOptGateWatchdog, wdOptGateReq);
+check("t-99 armTeamWatchdog 直接入口同样有门（不依赖 request.ensure）: autoWatchdog=false 且无 explicit ⇒ auto-disabled、零写入、零定时器",
+	wdOptGateDenied.error?.includes("auto-disabled") === true && wdOptGateState.watchdogs.length === 0 && wdOptGateWatchdog.scheduled.length === 0);
+const wdOptGateExplicit = await __testing.armTeamWatchdog(wdOptGateCtx, wdOptGatePolicy, wdOptGateWatchdog, { ...wdOptGateReq, explicit: true });
+check("t-99 armTeamWatchdog 直接入口 explicit=true: autoWatchdog=false 仍放行（显式 opt-in）并写入 origin=auto 行/挂定时器",
+	wdOptGateExplicit.error === undefined && wdOptGateState.watchdogs.length === 1 && wdOptGateState.watchdogs[0].origin === "auto" && wdOptGateWatchdog.scheduled.length === 1);
+
 rmTestRoot();
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);

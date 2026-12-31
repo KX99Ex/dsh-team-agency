@@ -6244,3 +6244,20 @@ FINAL_EXIT=0
 - **测试**：`test/security-fixes.test.mjs` → **44/44 passed, 0 failed**：把旧 pair-fallback 改为两条新回归 —— `T94-R2-1-pair-expiry`（prepare 预留后 provisional pair 出现又到期，revalidate 前后均保留 firstContact/firstContactToken、releaseCalls=0，最终以有效 firstContact 授权 delivered 并 finalize 消耗）与 `T94-R2-1-no-transient-fallback`（预留被撤销/消耗时即使出现有效 pair 也 refused，不投递）；既有 paired-no-consume、并发、reserve/finalize 失败、refused release 等保留。`test/lifecycle.test.mjs` 22/22（含重启 purge 与 cold scan；activeFirstContacts 不影响新实例清理）；`test/task-flow.test.mjs` 8/8；host 1859/0；client 379/0 及全量 13 套件 exit 0（隔离 `DSH_HOME=t-84\test-home-t96`，Node 26.15.1；临时 junction 已清、live 目标仍在）。
 - **合规档**：`lib/lifecycle.js` 31,732、`lib/messaging.js` 77,911、`lib/task-flow.js` 40,094、`lib/lifecycle-store.js` 5,525 不变；最大仍 `lib/index.js` 248,457（余量 13,687）；README security-fixes 读数 44/44；CHANGELOG 0.10.0 firstContact 句补“revalidate 仅校验预留 token”。版本仍 0.10.0。
 - 随后重建 tgz 覆盖 vendor，并按 t-92/t-93/t-95 方式（stage 副本 pnpm install → 只回填 vendor/lock/本包变更文件，不在 live profile 直接 pnpm）更新 live；核对 tool-picker 1.4.1、包内 142 文件与 HEAD 同字节；备份 rollback；不重启、不 tag、不发布。
+
+## t-99 · verifier t-97 真机首 FAIL：`/team_session` 在 autoWatchdog=false 下仍自动挂 watchdog（builder-flash，2026-12-31）
+
+- **根因**：`lib/team-session-surface.js` 建队成功后无条件 `await armTeamWatchdog(...)`，请求未带 `ensure`/`explicit`；`lib/watchdog-helpers.js` 的 `if (request.ensure && !request.explicit && !draft.autoWatchdog) throw` 在无 `ensure` 时不触发 ⇒ fork 默认 `autoWatchdog=false` 仍写入一条 `origin=auto` 行并挂定时器（t-97 fresh.jsonl:5–8）。
+- **修**：
+  - `lib/team-session-surface.js`：`pairsAborted`/roster 失败之后增加门 —— `policy.get().autoWatchdog !== true` 时 `workbench = { disabled: true }`，**不调用 `armTeamWatchdog`**（零写入、零定时器）；完成回报的「工作台（FR-3a）」行如实输出未开启（`autoWatchdog=false` 默认静默）并给出显式开启方式（本队现任执行 `team_agency_watch action=arm-team`，或 policy 设 `autoWatchdog=true`）；`autoWatchdog===true` 时走原路径（输出不变）。
+  - `lib/watchdog-helpers.js`：`armTeamWatchdog` 的门从 `request.ensure && !request.explicit && !draft.autoWatchdog` 收紧为 `request.explicit !== true && draft.autoWatchdog !== true` ⇒ 覆盖所有直接调用入口（目前只有 `/team_session` 与 `ensureTeamAutoWatchdogs`；后者入口本身已按 `autoWatchdog` 早退并传 `explicit`）。命中时在 `policy.transact` 内抛 `auto-disabled`，不落盘；`planned` 在 `schedule` 之前即失败，不挂定时器。显式 `arm-team` 仍传 `explicit:true` 正常；已 `disarm-team` 的队仍由 `armTeamDisarmGuard` 拒绝。
+- **测试**（host-half 新增 6 条 + 沿用的隔离回归）：`host-half.test.mjs` → `ALL PASS / assertion total: 1865 (failed: 0)`：
+  - `t-99 fresh default autoWatchdog=false + /team_session`：建队成功（2 workers）、零 `origin=auto` 行、`watchdog.timers.size===0`、回报含「工作台（FR-3a）：未开启」「autoWatchdog=false」「team_agency_watch action=arm-team」「policy.autoWatchdog 设为 true」。
+  - `t-99 autoWatchdog=true + /team_session`：恰 1 条 `origin=auto`、定时器挂上、回报仍「已自动注册看门狗」。
+  - `t-99 autoWatchdog=false + 显式 arm-team`：建队后 0 条；现任显式 `arm-team` 后恰 1 条 `origin=auto` 且定时器挂上。
+  - `t-99 disarm-team 后显式 arm-team 仍拒绝`：auto 行移除、定时器取消，再次 `arm-team` 报「补挂失败」并点名 `disarm-team`，仍零 auto 行。
+  - `t-99 armTeamWatchdog 直接入口同样有门`：`autoWatchdog=false` 且无 `explicit` ⇒ 返回 `写入失败（auto-disabled）——本次没有落盘`，零行、零 `schedule`；`explicit:true` 时放行并写 `origin=auto` 行/挂定时器。
+  - fixture 适配：`wbIsoUnitPolicy` 的 `get()` 补 `autoWatchdog:true`（沿用 teamSessionEnv 的「上游判据走 opt-in 行为」口径）；`u19ConcurrencyEnv` 在 `base.autoWatchdog=true` opt-in（保持其 `data` 键集断言不变）。
+- **验证日志边界**：`autoWatchdog=false` 时若历史上已存在 auto 行（例如先 `autoWatchdog=true` 后改 false），本轮未改动巡逻内既有行的续期/摘要路径；本轮只关闭新自动挂载入口（`/team_session`、attach/patrol ensure 既有门、armTeamWatchdog 直接门）。真机验证由 verifier 在 t-97 复测。
+- **合规档**：`lib/team-session-surface.js` 66,879（LF 字节）、`lib/watchdog-helpers.js` 63,276；最大仍 `lib/index.js` 248,457（余量 13,687）；README host 读数 1865/0 与 autoWatchdog 说明更新；CHANGELOG 0.10.0 补该修复。版本仍 0.10.0。
+- 本任务仅 commit + push `origin/main`；**未重建 tgz、未装 live**（等 t-97 其余结果一起做）。`TODO.md` 按协调者附言原样（SHA-256 01490AE0…472F）随本提交加入。

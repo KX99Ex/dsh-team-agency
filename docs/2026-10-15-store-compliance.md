@@ -88,9 +88,9 @@
 | --- | --- | --- | --- |
 | `lib/index.js`（入口） | 248,457 | `lib/client.js` | 225,406 |
 | `lib/rotation.js` | 168,466 | `lib/read-surface.js` | 102,964 |
-| `lib/registration.js` | 75,638 | `lib/team-session-surface.js` | 66,368 |
+| `lib/registration.js` | 75,638 | `lib/team-session-surface.js` | 66,879 |
 | `lib/handover.js` | 65,882 | `lib/messaging.js` | 77,911 |
-| `lib/team-session-creation.js` | 63,106 | `lib/watchdog-helpers.js` | 62,936 |
+| `lib/team-session-creation.js` | 63,106 | `lib/watchdog-helpers.js` | 63,276 |
 | `lib/recovery.js` | 62,484 | `lib/team-tools.js` | 61,244 |
 | `lib/team-registration.js` | 57,198 | `lib/watchdog.js` | 56,690 |
 | `lib/roster-write.js` | 55,271 | `lib/team-session-command.js` | 51,274 |
