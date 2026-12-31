@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import "../lib/index.js"; // module-level wiring (sessionLabel, textOutput, …) before exercising messaging directly
-import { deliverToTarget, prepareDelivery, revalidatePreparedDelivery, commitDelivery, fanout } from "../lib/messaging.js";
+import { deliverToTarget, prepareDelivery, revalidatePreparedDelivery, commitDelivery, fanout, settleFirstContactAfterDelivery } from "../lib/messaging.js";
 import { resolveAddress, resolveTargetList } from "../lib/addressing.js";
 import { ledgerLockPath } from "../lib/ledger-io.js";
 import { runTaskOperation, taskJournalPath } from "../lib/task-flow.js";
@@ -746,21 +746,40 @@ try {
 		check("T94-S1-paired-no-consume: 已有有效 pair 的发送不预留也不消耗 firstContact（remaining 仍 1、reserve/finalize 0 次）", outcome.outcome === "delivered" && questions.calls.length === 0 && state.remaining === 1 && state.reserved === null && state.reserveCalls === 0 && state.finalizeCalls === 0 && registry.get(RESIDENT).inbox.length === 1);
 	}
 	{
-		// revalidate with a newly-valid pair: permission reservation gone, but the pair still allows delivery; no mis-refusal and no consumption.
+		// T94-R2-1 regression: a transient other basis (provisional pair) appears and expires
+		// during flight. revalidate must NOT release/clear the reserved first-contact permission;
+		// delivery remains authorized by that valid reservation and finalizes it on success.
 		const policy = makePolicy({});
 		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
 		const state = fcState();
 		const questions = makeQuestions([]);
 		const ctx = makeCtx(registry, questions);
 		attachFirstContact(ctx, policy, state);
-		const prepared = await prepareDelivery(ctx, policy, registry.get(SENDER), {}, RESIDENT, "pair-fallback", null);
-		const dependedOnFirstContact = prepared.kind === "prepared" && prepared.prepared.firstContact === true;
+		const prepared = await prepareDelivery(ctx, policy, registry.get(SENDER), {}, RESIDENT, "race-pair", null);
+		const hadFirstContact = prepared.kind === "prepared" && prepared.prepared.firstContact === true && state.reserved !== null;
+		policy.raw().pairs.push({ a: SENDER, b: RESIDENT, createdAt: Date.now(), provisional: true, expiresAt: Date.now() + 15 });
+		const recheck = prepared.kind === "prepared" ? await revalidatePreparedDelivery(ctx, policy, prepared.prepared) : { ok: false, outcome: prepared };
+		const keptPermission = prepared.kind === "prepared" && prepared.prepared.firstContact === true && state.reserved !== null && state.releaseCalls === 0;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		const finalCheck = prepared.kind === "prepared" ? await revalidatePreparedDelivery(ctx, policy, prepared.prepared) : { ok: false };
+		const delivered = finalCheck.ok ? commitDelivery(prepared.prepared) : null;
+		if (delivered?.outcome === "delivered") await settleFirstContactAfterDelivery(ctx, prepared.prepared, "delivered");
+		check("T94-R2-1-pair-expiry: 审批后 provisional pair 出现又到期（otherBasis 消失）⇒ revalidate 不释放/不清除 firstContact 预留（releaseCalls 0），仍以有效 firstContact 授权送达并 finalize 消耗", hadFirstContact && recheck.ok === true && keptPermission && finalCheck.ok === true && delivered?.outcome === "delivered" && state.finalizeCalls === 1 && state.remaining === 0 && state.releaseCalls === 0 && registry.get(RESIDENT).inbox.length === 1);
+	}
+	{
+		// Reservation lost while a transient pair exists: must refuse, not switch to the transient basis.
+		const policy = makePolicy({});
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = fcState();
+		const questions = makeQuestions([]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const prepared = await prepareDelivery(ctx, policy, registry.get(SENDER), {}, RESIDENT, "no-fallback", null);
 		policy.raw().pairs.push({ a: SENDER, b: RESIDENT, createdAt: Date.now() });
 		state.remaining = 0;
 		state.reserved = null;
 		const recheck = prepared.kind === "prepared" ? await revalidatePreparedDelivery(ctx, policy, prepared.prepared) : { ok: false, outcome: prepared };
-		const delivered = recheck.ok ? commitDelivery(prepared.prepared) : null;
-		check("T94-S1-revalidate-pair-fallback: prepared 依赖首发许可后许可被撤销/消耗，但期间出现有效 pair ⇒ revalidate 不误拒，转由 pair 放行且不误消耗（firstContact=false，不 finalize）", dependedOnFirstContact && recheck.ok === true && prepared.prepared.firstContact === false && delivered?.outcome === "delivered" && state.finalizeCalls === 0 && registry.get(RESIDENT).inbox.length === 1);
+		check("T94-R2-1-no-transient-fallback: prepared 依赖 firstContact 预留后预留被撤销/消耗，即使期间出现有效 pair 也 refused（不在 revalidate 切换依据、不误放行）", prepared.kind === "prepared" && prepared.prepared.firstContact === true && recheck.ok === false && recheck.outcome.text.includes("首发许可") && registry.get(RESIDENT).inbox.length === 0);
 	}
 	{
 		// Reservation failure: fail-closed to the ordinary confirmation gates; never swallow and grant exemption.
