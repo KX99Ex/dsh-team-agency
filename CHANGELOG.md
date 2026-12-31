@@ -6,7 +6,7 @@
 
 ### 新增
 
-- **常驻 resident（`team_agency_summon`）**：独立于团队名册的常驻会话；`create` 仅接受现有 `workspaceId` + `name`（可选 `preset` 或完整 `provider+model`，拒绝 `cwd`/`path`/`sessionId`/`team`/`permission` 等），经人类确认；持久化并在重载/重启后恢复同一会话 ID，**自动恢复不自动接活**；支持 `list`/`get`/`retire`/`resume`/`remove`，默认当前工作区、跨工作区/`scope=profile` 需确认；`resident:<name>` 可寻址；`create` 成功后创建者获得一次性首发消息许可（仅跳过发送/接收确认框，不建立配对/长期信任；消息 `delivered` 后消耗，失败/拒绝/未知不消耗，仅创建者适用；屏蔽、不可投递与 `receiveMode=reject` 照旧拦截）。
+- **常驻 resident（`team_agency_summon`）**：独立于团队名册的常驻会话；`create` 仅接受现有 `workspaceId` + `name`（可选 `preset` 或完整 `provider+model`，拒绝 `cwd`/`path`/`sessionId`/`team`/`permission` 等），经人类确认；持久化并在重载/重启后恢复同一会话 ID，**自动恢复不自动接活**；支持 `list`/`get`/`retire`/`resume`/`remove`，默认当前工作区、跨工作区/`scope=profile` 需确认；`resident:<name>` 可寻址；`create` 成功后创建者获得一次性首发消息许可（仅当本次确实需要跳过确认门时才使用，并在 lifecycle 行内持久预留；不建立配对/长期信任；`delivered` 后 finalize 消耗，`refused` 释放预留，`unknown`/崩溃遗留 pending 启动时按已消耗 fail-closed 处理；已有有效 pair/信任的发送不消耗；屏蔽、不可投递与 `receiveMode=reject` 照旧拦截）。
 - **lifecycle 恢复引擎与 `team_agency_recover`**：`revive-batch`（批量恢复本队 dead 现任，`mode=resume|auto`；`live-external` 视为活、`deleted` 不入选）、`auto`（成员启动自动恢复 `query`/`enable`/`disable`）；成员注册以真实 handle 同步（fail-open 警告）；成员/驻留恢复授权绑定 profile 与精确 workspace；发送前 `assertDeliverable` 校验。`gc` 仅占位返回 `unsupported`（见已知边界）。
 - **显式 `send.task` 台账**：`assign` / `claim` / `done` / `block` / `finish` / `notify`，journal/幂等 key/收据/未知送达不重投；普通 send 零台账副作用；权限/任期/状态预检在 `prepareDelivery` 之前，锁内按最新权威快照复检。
 - **轻量观测**：`team_agency_status view=compact`（有界短卡、分页/过滤）、`action=help`（分主题速查）、`team_agency_watch action=disarm-team`（每队持久关闭自动看门狗，`arm-team`/ensure 不复挂）。
@@ -17,7 +17,7 @@
 
 - 审批后的投递重验：屏蔽（新 `blocks` + 旧 `blockedSenders`）、配对到期/解除、`trustedSenders`/`receiveMode` 变化、agent 实例、地址/`team:role`/持有者任期/workspace 绑定（审批期间换人、删队重建、workspace 变化 ⇒ 拒绝原发送，不自动改投）；task 在信任写入后再查任期/权限。
 - 幂等重试先返回既有回执（含 `delivery=unknown`），不被权限/状态预检遮蔽；`watchdog-disarm` 读取/结构损坏一律 fail-closed（校验 `schema=1`、`teams` 为非空字符串数组）。
-- 信任变更延后到台账 `recorded` 后原子应用（S1）；`summon` 非法参数输出准确的 `[invalid-args]` 原因，`list scope=profile` 使用 resident 行模板；`roster get` 只读不受 resident 写拦截影响；compact 任务摘要改为有界尾部读。
+- 信任变更延后到台账 `recorded` 后原子应用（S1）；`summon` 非法参数输出准确的 `[invalid-args]` 原因，`list scope=profile` 使用 resident 行模板；`roster get` 只读不受 resident 写拦截影响；compact 任务摘要改为有界尾部读；lifecycle 启动 scan 对 `profileContext`/store 尚未就绪的 `unsupported` 做有界重试（不再静默停摆），启动时把遗留的 firstContact 预留视为已消耗并清除（fail-closed，不自动恢复免确认）。
 
 ### 已知边界
 

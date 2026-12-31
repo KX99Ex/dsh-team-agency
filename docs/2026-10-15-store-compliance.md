@@ -89,22 +89,22 @@
 | `lib/index.js`（入口） | 248,457 | `lib/client.js` | 225,406 |
 | `lib/rotation.js` | 168,466 | `lib/read-surface.js` | 102,964 |
 | `lib/registration.js` | 75,638 | `lib/team-session-surface.js` | 66,368 |
-| `lib/handover.js` | 65,882 | `lib/messaging.js` | 71,409 |
+| `lib/handover.js` | 65,882 | `lib/messaging.js` | 77,703 |
 | `lib/team-session-creation.js` | 63,106 | `lib/watchdog-helpers.js` | 62,936 |
 | `lib/recovery.js` | 62,484 | `lib/team-tools.js` | 61,244 |
 | `lib/team-registration.js` | 57,198 | `lib/watchdog.js` | 56,690 |
 | `lib/roster-write.js` | 55,271 | `lib/team-session-command.js` | 51,274 |
-| `lib/policy-store.js` | 40,595 | `lib/task-flow.js` | 39,157 |
+| `lib/policy-store.js` | 40,595 | `lib/task-flow.js` | 39,730 |
 | `lib/sections.js` | 35,952 | `lib/forensics.js` | 32,384 |
 | `lib/shared.js` | 33,026 | `lib/ledger.js` | 28,952 |
-| `lib/lifecycle.js` | 28,023 | `lib/team-ledger-tools.js` | 20,763 |
+| `lib/lifecycle.js` | 31,239 | `lib/team-ledger-tools.js` | 20,763 |
 | `lib/summon-tools.js` | 22,937 | `lib/sections-lifecycle.js` | 19,505 |
 | `lib/ledger-io.js` | 18,073 | `lib/legacy-import.js` | 15,849 |
 | `lib/block.js` | 14,958 | `lib/recover-shell.js` | 13,525 |
 | `lib/policy-store-lifecycle.js` | 13,686 | `lib/status-compact.js` | 12,179 |
 | `lib/host-adapter.js` | 10,742 | `lib/addressing.js` | 9,605 |
 | `lib/revive-consents.js` | 6,574 | `lib/policy-migration.js` | 6,214 |
-| `lib/lifecycle-store.js` | 5,337 | `lib/watchdog-disarm.js` | 4,927 |
+| `lib/lifecycle-store.js` | 5,525 | `lib/watchdog-disarm.js` | 4,927 |
 | `lib/member-sync.js` | 2,485 | `lib/state-io.js` | 2,201 |
 
 **判据终态（2026-10-18 更正：`Rr4` 已绿，旧登记作废但保留为 as-of）**

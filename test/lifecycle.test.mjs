@@ -78,6 +78,7 @@ const ctx = {
 	get(name) {
 		if (name === 'sessionTitle' && titles.unavailable) return undefined;
 		if (name === 'workspaceRegistry' && hooks.cold) return undefined;
+		if (name === 'profileContext' && hooks.profileCold) return undefined;
 		return this[name];
 	},
 	logger: { warn: message => warnings.push(String(message)) },
@@ -140,18 +141,29 @@ try {
 	assert.equal(titles.calls.length, 1); assert.equal(titles.calls[0].title, 'lint');
 	assert.equal(titles.calls[0].session, live.get(id).session); assert.equal(titles.calls[0].persisted, true);
 	assert.equal((await create('lint')).id, id); assert.equal(calls.create, 1); assert.equal(titles.calls.length, 1);
-	// t-93: one-time first-contact permission on the resident row, independent of policy.
+	// t-93/t-95: one-time first-contact permission on the resident row, independent of policy.
 	assert.deepEqual(first.firstContact, { from: 'operator', remaining: 1 });
 	assert.equal(manager.firstContactFor(id, 'operator'), true);
 	assert.equal(manager.firstContactFor(id, 'someone-else'), false);
-	assert.deepEqual(await manager.consumeFirstContact(id, 'someone-else'), { consumed: false });
+	assert.deepEqual(await manager.reserveFirstContact(id, 'someone-else', 'token-x'), { reserved: false, code: 'first-contact-unavailable' });
 	assert.equal(manager.firstContactFor(id, 'operator'), true);
-	assert.deepEqual(await manager.consumeFirstContact(id, 'operator'), { consumed: true });
+	const token1 = 't95-token-1';
+	assert.deepEqual(await manager.reserveFirstContact(id, 'operator', token1), { reserved: true });
+	assert.equal(manager.firstContactFor(id, 'operator'), false);
+	assert.equal(manager.firstContactReservedFor(id, 'operator', token1), true);
+	assert.equal(manager.firstContactReservedFor(id, 'operator', 'other'), false);
+	assert.deepEqual(await manager.reserveFirstContact(id, 'operator', 't95-token-2'), { reserved: false, code: 'first-contact-unavailable' });
+	assert.deepEqual(await manager.releaseFirstContact(id, 'operator', token1), { released: true });
+	assert.equal(manager.firstContactFor(id, 'operator'), true);
+	assert.equal(manager.firstContactReservedFor(id, 'operator', token1), false);
+	const token2 = 't95-token-2';
+	assert.deepEqual(await manager.reserveFirstContact(id, 'operator', token2), { reserved: true });
+	assert.deepEqual(await manager.finalizeFirstContact(id, 'operator', token2), { finalized: true });
 	assert.equal(manager.firstContactFor(id, 'operator'), false);
 	assert.equal('firstContact' in manager.listResidents().find(r => r.id === id), false);
 	const idempotentAfterConsume = await create('lint');
 	assert.equal(idempotentAfterConsume.id, id); assert.equal(calls.create, 1); assert.equal('firstContact' in idempotentAfterConsume, false);
-	pass('t-93 first-contact permission: stored for creator, single-use atomic consume, idempotent create does not re-grant');
+	pass('t-93/t-95 first-contact: creator-only, reserve blocks second in-flight, release retryable, finalize consumes, idempotent create does not re-grant');
 	assert.throws(() => manager.assertNotResident(id), { code: 'resident-independent' });
 	assert.equal(manager.assertDeliverable(id).generation, 1);
 	bindings.set(id, 'A'); assert.throws(() => manager.assertDeliverable(id), { code: 'workspace-mismatch' }); bindings.set(id, 'B');
@@ -324,6 +336,24 @@ try {
 	await assert.rejects(resume('one'), { code: 'deleted' });
 	await unload(); assert.equal(live.size, 1);
 	pass('bounded boot concurrency, deletion revokes, no handle or listener leaks');
+	// T94-B1/S2: a reserved first contact left by an aborted/unloaded flight is
+	// purged as consumed on the next start (never re-enabled), and a cold
+	// profileContext scan is a visible bounded retry rather than a silent stop.
+	boot();
+	await until(() => manager.firstContactFor(untitled.id, 'operator') === true);
+	assert.deepEqual(await manager.reserveFirstContact(untitled.id, 'operator', 'crash-token'), { reserved: true });
+	assert.equal(manager.firstContactReservedFor(untitled.id, 'operator', 'crash-token'), true);
+	assert.equal(manager.firstContactFor(untitled.id, 'operator'), false);
+	await unload();
+	hooks.profileCold = true;
+	boot();
+	await delay(120);
+	hooks.profileCold = false;
+	await until(() => store.peek().residents.find(r => r.id === untitled.id)?.firstContact === undefined);
+	assert.equal(manager.firstContactFor(untitled.id, 'operator'), false);
+	assert.equal(manager.firstContactReservedFor(untitled.id, 'operator', 'crash-token'), false);
+	await unload();
+	pass('T94-B1/S2 reserved-first-contact purge on restart (consumed, not reusable) + cold profileContext scan retries and recovers');
 	const snapshot = store.peek(); await store.transact(snapshot.rev, () => {});
 	await assert.rejects(store.transact(snapshot.rev, () => {}), { code: 'revision-conflict' });
 	const raw = JSON.parse(readFileSync(file, 'utf8'));

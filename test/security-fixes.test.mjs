@@ -609,50 +609,68 @@ try {
 	// t-93: one-time firstContact permission for a resident created by the sender
 	// -----------------------------------------------------------------------
 	const RESIDENT = "team-agency-resident-4ef00824-d1b8-44db-bc0c-0063d2538df2";
+	const fcState = (overrides = {}) => ({ residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", reserved: null, reserveCalls: 0, finalizeCalls: 0, releaseCalls: 0, failReserve: false, failFinalize: false, finalizeDelayMs: 0, ...overrides });
 	const attachFirstContact = (ctx, policy, state) => {
 		const lifecycle = createLifecycle(ctx, { policy });
 		lifecycle.assertDeliverable = () => undefined;
-		lifecycle.firstContactFor = (id, senderId) => state.desired === "active" && id === state.residentId && senderId === state.from && state.remaining > 0;
-		lifecycle.consumeFirstContact = async (id, senderId) => {
-			if (!(state.desired === "active" && id === state.residentId && senderId === state.from && state.remaining > 0)) return { consumed: false };
-			state.remaining -= 1;
-			state.consumeCalls += 1;
-			return { consumed: true };
+		lifecycle.firstContactFor = (id, senderId) => state.desired === "active" && id === state.residentId && senderId === state.from && state.remaining === 1 && state.reserved === null;
+		lifecycle.firstContactReservedFor = (id, senderId, token) => state.desired === "active" && id === state.residentId && senderId === state.from && state.remaining === 1 && state.reserved === token;
+		lifecycle.reserveFirstContact = async (id, senderId, token) => {
+			if (!(state.desired === "active" && id === state.residentId && senderId === state.from && state.remaining === 1 && state.reserved === null)) return { reserved: false, code: "first-contact-unavailable" };
+			if (state.failReserve) return { reserved: false, code: "locked" };
+			state.reserved = token;
+			state.reserveCalls += 1;
+			return { reserved: true };
+		};
+		lifecycle.finalizeFirstContact = async (id, senderId, token) => {
+			if (state.finalizeDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.finalizeDelayMs));
+			if (!(state.desired === "active" && id === state.residentId && senderId === state.from && state.remaining === 1 && state.reserved === token)) return { finalized: false, code: "first-contact-reservation-mismatch" };
+			if (state.failFinalize) return { finalized: false, code: "ELOCKED" };
+			state.remaining = 0;
+			state.reserved = null;
+			state.finalizeCalls += 1;
+			return { finalized: true };
+		};
+		lifecycle.releaseFirstContact = async (id, senderId, token) => {
+			if (state.reserved !== token) return { released: false, code: "first-contact-reservation-mismatch" };
+			state.reserved = null;
+			state.releaseCalls += 1;
+			return { released: true };
 		};
 		return lifecycle;
 	};
 	{
 		const policy = makePolicy({});
 		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
-		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const state = fcState();
 		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
 		const ctx = makeCtx(registry, questions);
 		attachFirstContact(ctx, policy, state);
 		const outcome = await deliverToTarget(ctx, policy, registry.get(SENDER), {}, RESIDENT, "first", null);
 		const trust = JSON.parse(trustSnapshot(policy));
-		check("t-93-first-contact-delivered: 创建者首发命中 firstContact ⇒ 跳过 sender/receiver 两个确认框直达，delivered 后原子消耗（remaining 1→0），不建立 pair/rememberTargets/trustedSenders", outcome.outcome === "delivered" && questions.calls.length === 0 && state.remaining === 0 && state.consumeCalls === 1 && registry.get(RESIDENT).inbox.length === 1 && trust.pairs.length === 0 && trust.rememberTargets.length === 0 && trust.trustedSenders.length === 0);
+		check("t-93-first-contact-delivered: 创建者首发命中 firstContact ⇒ 跳过 sender/receiver 两个确认框直达，delivered 后原子消耗（remaining 1→0），不建立 pair/rememberTargets/trustedSenders", outcome.outcome === "delivered" && questions.calls.length === 0 && state.remaining === 0 && state.finalizeCalls === 1 && registry.get(RESIDENT).inbox.length === 1 && trust.pairs.length === 0 && trust.rememberTargets.length === 0 && trust.trustedSenders.length === 0);
 		// Second message from the same creator falls back to normal confirmation gates.
 		const secondQuestions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
 		const ctx2 = makeCtx(registry, secondQuestions);
 		// lifecycleFor is keyed by ctx: re-attach the same state to the new ctx.
 		attachFirstContact(ctx2, policy, state);
 		const second = await deliverToTarget(ctx2, policy, registry.get(SENDER), {}, RESIDENT, "second", null);
-		check("t-93-second-send-confirms: 首发消耗后第二次发送同 creator ⇒ 恢复原有 sender+receiver 确认框（2 次 ask），许可不再消耗", second.outcome === "delivered" && secondQuestions.calls.length === 2 && secondQuestions.calls[0] === "send-confirm" && secondQuestions.calls[1] === "receive-confirm" && state.remaining === 0 && state.consumeCalls === 1 && registry.get(RESIDENT).inbox.length === 2);
+		check("t-93-second-send-confirms: 首发消耗后第二次发送同 creator ⇒ 恢复原有 sender+receiver 确认框（2 次 ask），许可不再消耗", second.outcome === "delivered" && secondQuestions.calls.length === 2 && secondQuestions.calls[0] === "send-confirm" && secondQuestions.calls[1] === "receive-confirm" && state.remaining === 0 && state.finalizeCalls === 1 && registry.get(RESIDENT).inbox.length === 2);
 	}
 	{
 		const policy = makePolicy({});
 		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
-		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const state = fcState();
 		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
 		const ctx = makeCtx(registry, questions);
 		attachFirstContact(ctx, policy, state);
 		const outcome = await deliverToTarget(ctx, policy, registry.get(WORKER_A), {}, RESIDENT, "other", null);
-		check("t-93-non-creator: 非创建者向 resident 发送不适用首发许可 ⇒ 照常走两个确认框，许可 remaining 不变（不被非创建者消耗）", outcome.outcome === "delivered" && questions.calls.length === 2 && state.remaining === 1 && state.consumeCalls === 0 && registry.get(RESIDENT).inbox.length === 1);
+		check("t-93-non-creator: 非创建者向 resident 发送不适用首发许可 ⇒ 照常走两个确认框，许可 remaining 不变（不被非创建者消耗）", outcome.outcome === "delivered" && questions.calls.length === 2 && state.remaining === 1 && state.finalizeCalls === 0 && registry.get(RESIDENT).inbox.length === 1);
 	}
 	{
 		const policy = makePolicy({ blocks: [{ a: RESIDENT, b: SENDER, by: RESIDENT, createdAt: 1 }], blockedSenders: [] });
 		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
-		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const state = fcState();
 		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
 		const ctx = makeCtx(registry, questions);
 		attachFirstContact(ctx, policy, state);
@@ -662,12 +680,12 @@ try {
 		const oldCtx = makeCtx(registry, oldQuestions);
 		attachFirstContact(oldCtx, oldPolicy, state);
 		const oldOutcome = await deliverToTarget(oldCtx, oldPolicy, registry.get(SENDER), {}, RESIDENT, "blocked-old", null);
-		check("t-93-blocked-kept: firstContact 不绕过 blocks / 旧 blockedSenders ⇒ refused、零弹框、许可不消耗、不投递", outcome.outcome === "refused" && outcome.text.includes("屏蔽") && oldOutcome.outcome === "refused" && oldOutcome.text.includes("屏蔽") && questions.calls.length === 0 && oldQuestions.calls.length === 0 && state.remaining === 1 && state.consumeCalls === 0 && registry.get(RESIDENT).inbox.length === 0);
+		check("t-93-blocked-kept: firstContact 不绕过 blocks / 旧 blockedSenders ⇒ refused、零弹框、许可不消耗、不投递", outcome.outcome === "refused" && outcome.text.includes("屏蔽") && oldOutcome.outcome === "refused" && oldOutcome.text.includes("屏蔽") && questions.calls.length === 0 && oldQuestions.calls.length === 0 && state.remaining === 1 && state.finalizeCalls === 0 && registry.get(RESIDENT).inbox.length === 0);
 	}
 	{
 		const policy = makePolicy({ receiveMode: "reject" });
 		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
-		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const state = fcState();
 		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
 		const ctx = makeCtx(registry, questions);
 		attachFirstContact(ctx, policy, state);
@@ -681,18 +699,19 @@ try {
 		attachFirstContact(ctx2, policy2, state);
 		let threw = false;
 		try { await deliverToTarget(ctx2, policy2, registry.get(SENDER), {}, RESIDENT, "unknown", null); } catch { threw = true; }
-		check("t-93-failure-not-consumed: firstContact 路径下 receiveMode=reject 仍 refused；commit 抛错为 unknown ⇒ 两种失败都不消耗许可", refused.outcome === "refused" && refused.text.includes("拒绝") && questions.calls.length === 0 && threw === true && state.remaining === 1 && state.consumeCalls === 0);
+	check("t-93/t-95 failure-not-consumed: receiveMode=reject 仍 refused 且不预留（正常 sender 门照旧询问）；commit 抛错 unknown ⇒ 不 finalize、预留保持 pending（fail-closed 不可再用），许可不重置", refused.outcome === "refused" && refused.text.includes("拒绝") && questions.calls.length === 1 && threw === true && state.remaining === 1 && state.finalizeCalls === 0 && state.reserveCalls === 1 && state.reserved !== null && state.releaseCalls === 0);
 	}
 	{
 		// revalidate after prepare: permission consumed in between ⇒ refused, no commit.
 		const policy = makePolicy({});
 		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
-		const state = { residentId: RESIDENT, from: SENDER, remaining: 1, desired: "active", consumeCalls: 0 };
+		const state = fcState();
 		const questions = makeQuestions([]);
 		const ctx = makeCtx(registry, questions);
 		attachFirstContact(ctx, policy, state);
 		const prepared = await prepareDelivery(ctx, policy, registry.get(SENDER), {}, RESIDENT, "later", null);
 		state.remaining = 0;
+		state.reserved = null;
 		const recheck = prepared.kind === "prepared" ? await revalidatePreparedDelivery(ctx, policy, prepared.prepared) : { ok: false, outcome: prepared };
 		check("t-93-revalidate: prepare 获准后许可被消耗/失效 ⇒ revalidatePreparedDelivery 拒绝原发送，不绕过确认门", prepared.kind === "prepared" && prepared.prepared.firstContact === true && recheck.ok === false && recheck.outcome.text.includes("首发许可") && registry.get(RESIDENT).inbox.length === 0);
 	}
@@ -703,7 +722,7 @@ try {
 		team.roles.find((role) => role.role === "worker-a").current = RESIDENT;
 		const policy = makePolicy({ teams: [team] });
 		const registry = makeAgents([COORD, WORKER_A, WORKER_B, RESIDENT]);
-		const state = { residentId: RESIDENT, from: COORD, remaining: 1, desired: "active", consumeCalls: 0 };
+		const state = fcState({ from: COORD });
 		const questions = makeQuestions([]);
 		const ctx = makeCtx(registry, questions);
 		attachFirstContact(ctx, policy, state);
@@ -712,7 +731,90 @@ try {
 			targetExpr: "team:night-shift/worker-a", task: { op: "assign", team: "night-shift", key: "t93-a" },
 			prepareDelivery, commitDelivery,
 		});
-		check("t-93-task-first-contact: task 路径 assign 给 resident 角色现任 ⇒ 首发免弹框、delivered 后消耗许可（task-flow 直 commit 后消费）", result.ok === true && result.receipt.delivery === "delivered" && questions.calls.length === 0 && state.remaining === 0 && state.consumeCalls === 1 && registry.get(RESIDENT).inbox.length === 1);
+		check("t-93-task-first-contact: task 路径 assign 给 resident 角色现任 ⇒ 首发免弹框、delivered 后消耗许可（task-flow 直 commit 后消费）", result.ok === true && result.receipt.delivery === "delivered" && questions.calls.length === 0 && state.remaining === 0 && state.finalizeCalls === 1 && registry.get(RESIDENT).inbox.length === 1);
+	}
+	// t-95 / T94-B1 + S1: reservation state machine, concurrency, failure handling, no unnecessary consumption.
+	{
+		// Existing pair: eligible permission is not needed and must not be consumed.
+		const policy = makePolicy({ pairs: [{ a: SENDER, b: RESIDENT, createdAt: Date.now() }] });
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = fcState();
+		const questions = makeQuestions([]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const outcome = await deliverToTarget(ctx, policy, registry.get(SENDER), {}, RESIDENT, "paired", null);
+		check("T94-S1-paired-no-consume: 已有有效 pair 的发送不预留也不消耗 firstContact（remaining 仍 1、reserve/finalize 0 次）", outcome.outcome === "delivered" && questions.calls.length === 0 && state.remaining === 1 && state.reserved === null && state.reserveCalls === 0 && state.finalizeCalls === 0 && registry.get(RESIDENT).inbox.length === 1);
+	}
+	{
+		// revalidate with a newly-valid pair: permission reservation gone, but the pair still allows delivery; no mis-refusal and no consumption.
+		const policy = makePolicy({});
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = fcState();
+		const questions = makeQuestions([]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const prepared = await prepareDelivery(ctx, policy, registry.get(SENDER), {}, RESIDENT, "pair-fallback", null);
+		const dependedOnFirstContact = prepared.kind === "prepared" && prepared.prepared.firstContact === true;
+		policy.raw().pairs.push({ a: SENDER, b: RESIDENT, createdAt: Date.now() });
+		state.remaining = 0;
+		state.reserved = null;
+		const recheck = prepared.kind === "prepared" ? await revalidatePreparedDelivery(ctx, policy, prepared.prepared) : { ok: false, outcome: prepared };
+		const delivered = recheck.ok ? commitDelivery(prepared.prepared) : null;
+		check("T94-S1-revalidate-pair-fallback: prepared 依赖首发许可后许可被撤销/消耗，但期间出现有效 pair ⇒ revalidate 不误拒，转由 pair 放行且不误消耗（firstContact=false，不 finalize）", dependedOnFirstContact && recheck.ok === true && prepared.prepared.firstContact === false && delivered?.outcome === "delivered" && state.finalizeCalls === 0 && registry.get(RESIDENT).inbox.length === 1);
+	}
+	{
+		// Reservation failure: fail-closed to the ordinary confirmation gates; never swallow and grant exemption.
+		const policy = makePolicy({});
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = fcState({ failReserve: true });
+		const questions = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const ctx = makeCtx(registry, questions);
+		attachFirstContact(ctx, policy, state);
+		const outcome = await deliverToTarget(ctx, policy, registry.get(SENDER), {}, RESIDENT, "reserve-fail", null);
+		check("T94-B1-reserve-fail: reserveFirstContact 失败（code=locked）⇒ fail-closed 退回正常 sender+receiver 确认门（2 次 ask），不豁免、不 finalize、许可不变", outcome.outcome === "delivered" && questions.calls.length === 2 && state.remaining === 1 && state.reserved === null && state.reserveCalls === 0 && state.finalizeCalls === 0);
+	}
+	{
+		// Concurrent sends from the same creator: serialized end-to-end; only the first is exempt.
+		const policy = makePolicy({});
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = fcState({ finalizeDelayMs: 30 });
+		const ctx = makeCtx(registry, undefined);
+		attachFirstContact(ctx, policy, state);
+		const [first, second] = await Promise.all([
+			deliverToTarget(ctx, policy, registry.get(SENDER), {}, RESIDENT, "concurrent-1", null),
+			deliverToTarget(ctx, policy, registry.get(SENDER), {}, RESIDENT, "concurrent-2", null),
+		]);
+		const outcomes = [first.outcome, second.outcome].sort();
+		check("T94-B1-concurrency: 同一 creator 两条并发发送按 resident+from 串行 ⇒ 仅一条通过首发免确认 delivered（reserve/finalize 各 1 次），另一条在确认门被拒，不重复免确认送达", outcomes.join(",") === "delivered,refused" && state.reserveCalls === 1 && state.finalizeCalls === 1 && state.remaining === 0 && registry.get(RESIDENT).inbox.length === 1);
+	}
+	{
+		// Finalize failure after a real delivery: reservation stays pending and unusable; the next send must go through normal gates.
+		const policy = makePolicy({});
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = fcState({ failFinalize: true });
+		const ctx = makeCtx(registry, undefined);
+		attachFirstContact(ctx, policy, state);
+		const first = await deliverToTarget(ctx, policy, registry.get(SENDER), {}, RESIDENT, "finalize-fail", null);
+		const reservedAfterFirst = state.reserved;
+		const questions2 = makeQuestions([{ choice: "发送" }, { choice: "接收" }]);
+		const ctx2 = makeCtx(registry, questions2);
+		attachFirstContact(ctx2, policy, state);
+		const second = await deliverToTarget(ctx2, policy, registry.get(SENDER), {}, RESIDENT, "after-finalize-fail", null);
+		check("T94-B1-finalize-fail: delivered 后 finalize 失败（ELOCKED 重试仍未确认）⇒ 预留保持 pending 不可用，第二次发送不再免确认而走 sender+receiver 两确认框", first.outcome === "delivered" && state.finalizeCalls === 0 && reservedAfterFirst !== null && state.reserved === reservedAfterFirst && state.remaining === 1 && second.outcome === "delivered" && questions2.calls.length === 2 && registry.get(RESIDENT).inbox.length === 2);
+	}
+	{
+		// Refused after prepare (e.g. block added before final recheck): release reservation so a later retry can still use it once.
+		const policy = makePolicy({});
+		const registry = makeAgents([SENDER, TARGET, COORD, WORKER_A, WORKER_B, RESIDENT]);
+		const state = fcState();
+		const ctx = makeCtx(registry, undefined);
+		attachFirstContact(ctx, policy, state);
+		const prepared = await prepareDelivery(ctx, policy, registry.get(SENDER), {}, RESIDENT, "refuse-release", null);
+		policy.raw().blocks.push({ a: RESIDENT, b: SENDER, by: RESIDENT, createdAt: 1 });
+		const recheck = prepared.kind === "prepared" ? await revalidatePreparedDelivery(ctx, policy, prepared.prepared) : { ok: false, outcome: prepared };
+		const { settleFirstContactAfterDelivery } = await import("../lib/messaging.js");
+		await settleFirstContactAfterDelivery(ctx, prepared.prepared, "refused");
+		check("T94-B1-refused-release: prepare 预留后 revalidate 因新增 block 拒绝 ⇒ refused 释放预留（reserved 清空、remaining 仍 1，可重试一次），不 finalize 不投递", prepared.kind === "prepared" && recheck.ok === false && state.finalizeCalls === 0 && state.releaseCalls === 1 && state.reserved === null && state.remaining === 1 && registry.get(RESIDENT).inbox.length === 0);
 	}
 } finally {
 	delete process.env.DSH_HOME;
