@@ -7567,11 +7567,13 @@ const creationSource = file => readFileSync(new URL(`./lib/${file}.js`, import.m
 check("DEFECT-2 源码锁: 团队创建仍共用一个挂载点；resident 单独按 ID 挂载；全库无第三条路径",
 	sameJson(creationSites(hostSource), [2, 2, 2]) && sameJson(creationSites(creationSource("team-session-creation")), [1, 1, 1])
 	&& sameJson(creationSites(creationSource("lifecycle")), [1, 1, 0]) && sameJson(creationSites(creationSource("host-adapter")), [0, 0, 1]));
-// DEFECT-4 源码锁：`sessionTitle` 只有**一处**取用点、`.rename(` 恰一处 —— ② 与 ③a 共用
-// `createRootAgent` 里的那一个注入点，不是各写一遍；而且它走 `ctx.get`（可选服务），
-// 模块级 `inject` 仍是那 4 项（U19 另有断言咬住）。正则同时认 `ctx.get(` 与 `ctx.get?.(`
-// 两种拼法，所以「换个写法再开第二个取用点」也躲不过；注释里因此不写这两种字面量。
-check("DEFECT-4 源码锁: `ctx.get(\"sessionTitle\")` 恰一处、`.rename(` 恰一处（② 与 ③a 共用同一个注入点，不存在各写一遍的第二处）", (hostSource.match(/ctx\.get\??\.\("sessionTitle"\)/gu) ?? []).length === 1 && (hostSource.match(/\.rename\(/gu) ?? []).length === 1);
+// DEFECT-4 源码锁 + t-91：`sessionTitle` 取用点现在恰有两处 —— 团队会话创建
+// （`team-session-creation.js` 的 ② 与 ③a 仍共用同一个注入点）与 resident 创建
+// （`lifecycle.js` 的 `createResident`，t-91 新增的 GUI 标题设置）；两处各自走 `ctx.get`
+// （可选服务），模块级 `inject` 仍是那 4 项（U19 另有断言咬住）。正则同时认 `ctx.get(` 与
+// `ctx.get?.(` 两种拼法，注释里因此不写完整字面量；任何第三处都会红。
+const titleSiteSites = source => [(source.match(/ctx\.get\??\.\("sessionTitle"\)/gu) ?? []).length, (source.match(/\.rename\(/gu) ?? []).length];
+check("DEFECT-4 + t-91 源码锁: `ctx.get(\"sessionTitle\")` 与 `.rename(` 全宿主恰两处 —— team-session-creation 1 处（②与③a 共用）、lifecycle createResident 1 处（resident 标题），无第三处", sameJson(titleSiteSites(creationSource("team-session-creation")), [1, 1]) && sameJson(titleSiteSites(creationSource("lifecycle")), [1, 1]) && (hostSource.match(/ctx\.get\??\.\("sessionTitle"\)/gu) ?? []).length === 2 && (hostSource.match(/\.rename\(/gu) ?? []).length === 2);
 // 批 R（FR-R2）口径改写：从「`lib/index.js` 顶层 import 行」改成「**宿主半边文件集**
 // 汇总出的宿主说明符」—— 只数宿主说明符，内部相对导入（`./<域>.js`）不计入；
 // 且**去重 ＋ 排序**（FR-R0：跨档重复说明符按文件数把聚合值撑大 ⇒ 旧「恰 8 条」口径会假红）。

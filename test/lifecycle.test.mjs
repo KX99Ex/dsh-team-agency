@@ -23,6 +23,8 @@ async function until(read) {
 const live = new Map(), logs = new Map(), bindings = new Map(), events = new Map(), teams = [];
 const route = { provider: 'local', model: 'pinned', reasoningEffort: 'low' };
 const calls = { create: 0, resume: 0, lease: 0, observation: 0, disposed: 0, max: 0, active: 0 };
+const titles = { calls: [], fail: false, unavailable: false };
+const warnings = [];
 const hooks = {};
 const envs = new Map(), spaces = new Map();
 for (const id of ['A', 'B']) {
@@ -71,7 +73,12 @@ async function startAgent(opts, creating) {
 }
 const ctx = {
 	on(name, handler) { assert(!events.has(name)); events.set(name, handler); return () => events.delete(name); },
-	get(name) { return this[name]; },
+	get(name) { if (name === 'sessionTitle' && titles.unavailable) return undefined; return this[name]; },
+	logger: { warn: message => warnings.push(String(message)) },
+	sessionTitle: { rename(session, title) {
+		if (titles.fail) throw new Error('injected rename failure');
+		titles.calls.push({ session, title, persisted: manager?.listResidents().some(r => r.id === session?.header?.id) === true });
+	} },
 	profileContext: { home, dir, name: 'fixture' }, workspaceRegistry: registry,
 	workingDirectory: { get: s => hooks.cwd ?? s.header.cwd, host: () => undefined },
 	agents: { get: id => live.get(id), create: opts => startAgent(opts, true), resume: opts => startAgent(opts, false), turnBoundaryOf: () => ({ openTurnStartSeq: null }) },
@@ -120,7 +127,9 @@ try {
 	const id = first.id;
 	assert.equal(first.owner, 'plugin'); assert.equal(first.actual, 'idle'); assert.equal(first.name, 'lint');
 	assert.equal(bindings.get(id), 'B'); assert.equal(manager.resolveResident('LINT'), id);
-	assert.equal((await create('lint')).id, id); assert.equal(calls.create, 1);
+	assert.equal(titles.calls.length, 1); assert.equal(titles.calls[0].title, 'lint');
+	assert.equal(titles.calls[0].session, live.get(id).session); assert.equal(titles.calls[0].persisted, true);
+	assert.equal((await create('lint')).id, id); assert.equal(calls.create, 1); assert.equal(titles.calls.length, 1);
 	assert.throws(() => manager.assertNotResident(id), { code: 'resident-independent' });
 	assert.equal(manager.assertDeliverable(id).generation, 1);
 	bindings.set(id, 'A'); assert.throws(() => manager.assertDeliverable(id), { code: 'workspace-mismatch' }); bindings.set(id, 'B');
@@ -211,6 +220,22 @@ try {
 	hooks.beforeCommit = () => delay(12); boot();
 	await until(() => many.every(name => live.has(manager.resolveResident(name))));
 	delete hooks.beforeCommit; assert.equal(calls.max, 2);
+	// t-91: title rename is called with the resident name + session handle; a failure
+	// or missing service warns and never blocks creation or authorization.
+	const warnsBeforeFail = warnings.length;
+	titles.fail = true;
+	const failedTitle = await create('badtitle');
+	titles.fail = false;
+	assert.equal(failedTitle.actual, 'idle'); assert.equal(failedTitle.name, 'badtitle');
+	assert.equal(manager.resolveResident('badtitle'), failedTitle.id); assert(live.has(failedTitle.id));
+	assert(warnings.length > warnsBeforeFail);
+	const callsBeforeUnavailable = titles.calls.length;
+	titles.unavailable = true;
+	const untitled = await create('untitled');
+	titles.unavailable = false;
+	assert.equal(untitled.actual, 'idle'); assert.equal(manager.resolveResident('untitled'), untitled.id);
+	assert.equal(titles.calls.length, callsBeforeUnavailable); assert(warnings.length > warnsBeforeFail + 1);
+	pass('t-91 resident title rename (session handle + name), fail-open on rename failure / missing service');
 	const stopId = manager.resolveResident('one');
 	await events.get('workspace/session-stop')({ sessionIds: [stopId] }); assert(!live.has(stopId));
 	events.get('workspace/session-deleted')({ sessionIds: [stopId] });

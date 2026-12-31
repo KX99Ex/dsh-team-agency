@@ -6194,3 +6194,11 @@ FINAL_EXIT=0
 - `test/agency-fork.test.mjs` 的版本锁改为 `pkg.version === "0.10.0"`（README 徽章与 `dsh-team-agency@0.10.0` 由既有断言继续锁住）；合规档两处“现行值”版本标注同步为 0.10.0（最大字节/余量不变）。
 - 测试（隔离 DSH_HOME=`t-84\test-home-t89b`，Node 26.15.1）：agency-fork **30/30**、host **1859/0**、client **379/0**、adaptation-030 **8/8**、adaptation-040 **5/5**、ledger-io 10/10、addressing 7/7、task-flow 8/8、status-watch-f5 13/13、summon-recover-shell 12/12、security-fixes 30/30、lifecycle 14/14、policy-migration 15/15，全部 exit 0。
 - 未打 tag、未发布 npm、未触发 publish workflow、未碰 live。
+
+## t-91 · summon resident 创建后设置 GUI 会话标题（builder-flash，2026-12-31）
+
+- 背景：0.10.0 live 实测 `team_agency_summon create` 成功、`list_sessions` 可见（root，delegationDepth 0），但 GUI 侧栏只列有标题的会话，resident 无标题导致接收侧确认无法在 UI 打开。修复：`createResident` 在创建 + attach + 归属回验提交（`store.transact` 授权/入册成功）之后、离开 flight 之前调用 `ctx.get?.("sessionTitle")`，以 `handle.agent.session` 为会话对象、resident name（规范化小写，如 `liveprobe`）为标题调用 `rename`；缺服务 / 缺 `rename` / 同步抛错 / Promise 拒绝均只 `logger.warn`，fail-open，不阻断创建、不撤授权，不改变原有提交顺序。
+- 测试：`test/lifecycle.test.mjs` 新增记录型 `sessionTitle.rename` stub —— 断言首次 create 以 `handle.agent.session` + `title=lint` 调用且调用时 resident 已持久化；同参数幂等再 create 不重复改名；`rename` 抛错或 `sessionTitle` 服务缺席时创建仍成功、可解析、可投递并各自 warn；`lifecycle: 15/15 PASS`（既有断言保留）。host 的 `DEFECT-4 源码锁` 更新为：`ctx.get("sessionTitle")` 与 `.rename(` 全宿主恰两处（`team-session-creation` 1 处 + `lifecycle` `createResident` 1 处），无第三处；`host-half` `ALL PASS / assertion total: 1859 (failed: 0)`。
+- 13 套件隔离回归（`DSH_HOME=t-84\test-home-t91b`）：host 1859/0、client 379/0、adaptation-030 8/8、adaptation-040 5/5、agency-fork 30/30、ledger-io 10/10、addressing 7/7、task-flow 8/8、status-watch-f5 13/13、summon-recover-shell 12/12、security-fixes 30/30、lifecycle 15/15、policy-migration 15/15，全部 exit 0；临时 junction 已清、live 目标仍在。
+- 合规档：`lib/lifecycle.js` 21,309 → 22,515 字节；最大档仍 `lib/index.js` 248,457（余量 13,687）；README lifecycle 读数更新 15/15。版本仍 0.10.0（未发布、未 tag）。
+- 随后重建 `dsh-team-agency-0.10.0.tgz` 覆盖 vendor、live profile `pnpm install`、必要时恢复 `dsh-tool-picker` 1.4.1；仅改磁盘，未重启/未杀进程。

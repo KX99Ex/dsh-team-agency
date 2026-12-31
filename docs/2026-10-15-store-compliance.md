@@ -97,7 +97,7 @@
 | `lib/policy-store.js` | 40,595 | `lib/task-flow.js` | 39,010 |
 | `lib/sections.js` | 35,952 | `lib/forensics.js` | 32,384 |
 | `lib/shared.js` | 33,026 | `lib/ledger.js` | 28,952 |
-| `lib/lifecycle.js` | 21,309 | `lib/team-ledger-tools.js` | 20,763 |
+| `lib/lifecycle.js` | 22,515 | `lib/team-ledger-tools.js` | 20,763 |
 | `lib/summon-tools.js` | 22,817 | `lib/sections-lifecycle.js` | 19,505 |
 | `lib/ledger-io.js` | 18,073 | `lib/legacy-import.js` | 15,849 |
 | `lib/block.js` | 14,958 | `lib/recover-shell.js` | 13,525 |
