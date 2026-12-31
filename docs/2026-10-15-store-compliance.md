@@ -92,7 +92,7 @@
 | `lib/handover.js` | 65,882 | `lib/messaging.js` | 77,911 |
 | `lib/team-session-creation.js` | 63,106 | `lib/watchdog-helpers.js` | 65,131 |
 | `lib/recovery.js` | 62,484 | `lib/team-tools.js` | 61,244 |
-| `lib/team-registration.js` | 57,198 | `lib/watchdog.js` | 57,616 |
+| `lib/team-registration.js` | 57,198 | `lib/watchdog.js` | 58,350 |
 | `lib/roster-write.js` | 55,271 | `lib/team-session-command.js` | 51,274 |
 | `lib/policy-store.js` | 40,841 | `lib/task-flow.js` | 40,405 |
 | `lib/sections.js` | 35,952 | `lib/forensics.js` | 32,384 |

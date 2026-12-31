@@ -17324,6 +17324,60 @@ check("t-100 T99-S1-arm-takeover: 旧无标记 auto 行（autoWatchdog=false）�
 		&& wdAUpTimers.has("wd-a-old") && wdAUpTimers.size === 1 && wdAUpRearm.armed === 1
 		&& wdAUpAfter.expiresAt === WD_A_NOW + 12 * 3600000 && wdAUpAfter.renewedAt === WD_A_NOW && wdAUpAfter.armedBy === "explicit");
 
+// --- t-101: T100-S2 forensics fallback counts only ACTIVE registrations (inert rows do not
+// suppress the fallback heartbeat); T100-S1 runtime toggle semantics are documented + locked
+// here (the policy store has no reliable external settings-change hook) ----------------------
+const wdFbInertEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdARow({ id: "wd-fb-inert" })], autoWatchdog: false });
+await waitForChain(wdFbInertEnv, 1);
+await tick();
+check("t-101 T100-S2-inert-fallback: 仅 inert 非显式 auto 行（autoWatchdog=false、无 watchdog timer）⇒ forensics 兜底心跳被 arm（fallbackArmed=true；旧实现因 rows.length>0 误判为有活跃注册）",
+	wdFbInertEnv.watchdog.timers.size === 0 && __testing.forensicsFor(wdFbInertEnv.ctx).inspect().fallbackArmed === true);
+const wdFbManualRow = { id: "wd-fb-manual", team: "wd-a-team", watcherSession: "session-self", targets: ["session-peer"], silentMinutes: 1000, intervalMinutes: 10, createdAt: WD_A_NOW - 1000, expiresAt: WD_A_NOW + 3600000, origin: "manual" };
+const wdFbManualEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdFbManualRow], autoWatchdog: false });
+await waitForChain(wdFbManualEnv, 1);
+await tick();
+check("t-101 T100-S2-manual-active: 存在 manual 活跃行 ⇒ watchdog timer 挂上且 forensics 兜底不 arm（fallbackArmed=false，不双写）",
+	wdFbManualEnv.watchdog.timers.has("wd-fb-manual") && __testing.forensicsFor(wdFbManualEnv.ctx).inspect().fallbackArmed === false);
+const wdFbExpEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdARow({ id: "wd-fb-explicit", armedBy: "explicit" })], autoWatchdog: false });
+await waitForChain(wdFbExpEnv, 1);
+await tick();
+check("t-101 T100-S2-explicit-active: autoWatchdog=false 但显式 arm 行活跃 ⇒ watchdog timer 挂上、forensics 兜底不 arm",
+	wdFbExpEnv.watchdog.timers.has("wd-fb-explicit") && __testing.forensicsFor(wdFbExpEnv.ctx).inspect().fallbackArmed === false);
+const wdFbOnEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdARow({ id: "wd-fb-on" })], autoWatchdog: true });
+await waitForChain(wdFbOnEnv, 1);
+await tick();
+check("t-101 T100-S2-on-active: autoWatchdog=true 下旧无标记 auto 行计为活跃 ⇒ watchdog timer 挂上、forensics 兜底不 arm",
+	wdFbOnEnv.watchdog.timers.has("wd-fb-on") && __testing.forensicsFor(wdFbOnEnv.ctx).inspect().fallbackArmed === false);
+
+// T100-S1 (documented semantics): an external settings flip alone triggers nothing (no hook);
+// a subsequent rearm (reload/attach/clear etc.) restores the old row; on true→false, rearm stops
+// the stale timer of the now-inert row and re-arms the forensics fallback.
+const wdTogEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdARow({ id: "wd-tog-old" })], autoWatchdog: false });
+await waitForChain(wdTogEnv, 1);
+await tick();
+const wdTogTimers = wdTogEnv.watchdog.timers;
+const wdTogStart = wdTogTimers.size === 0 && __testing.forensicsFor(wdTogEnv.ctx).inspect().fallbackArmed === true;
+wdTogEnv.settings.namespaces.get("team-agency").data.autoWatchdog = true;
+await tick();
+await tick();
+const wdTogNoAutoTrigger = wdTogTimers.size === 0 && wdTogEnv.senderCalls.followedup.length === 0;
+const wdTogRearm = wdTogEnv.watchdog.rearm();
+const wdTogArmed = wdTogRearm.armed === 1 && wdTogTimers.has("wd-tog-old");
+await wdTogEnv.watchdog.patrol({ now: WD_A_NOW });
+const wdTogRow = wdARowsOf(wdTogEnv)[0] ?? {};
+check("t-101 T100-S1-toggle-false-to-true-doc: 运行中仅改 settings autoWatchdog false→true（无重载/无触发）不会自动 rearm/ensure ⇒ 仅旧 inert 行时仍 0 timer、0 投递；按文档触发一次 rearm（重载/attach/clear 等走此路径）后旧行恢复挂表，patrol 窗口内续期（expiresAt→now+12h、renewedAt=now）；policy store 无外部设置变更通知，故以文档+断言锁定",
+	wdTogStart && wdTogNoAutoTrigger && wdTogArmed && wdTogRow.id === "wd-tog-old" && wdTogRow.expiresAt === WD_A_NOW + 12 * 3600000 && wdTogRow.renewedAt === WD_A_NOW);
+const wdTogOffEnv = watchdogEnv({ targets: wdATargets, teams: [wdATeam], watchdogs: [wdARow({ id: "wd-tog-on" })], autoWatchdog: true });
+await waitForChain(wdTogOffEnv, 1);
+await tick();
+const wdTogOffTimers = wdTogOffEnv.watchdog.timers;
+const wdTogOffHad = wdTogOffTimers.has("wd-tog-on");
+wdTogOffEnv.settings.namespaces.get("team-agency").data.autoWatchdog = false;
+const wdTogOffRearm = wdTogOffEnv.watchdog.rearm();
+const wdTogOffRow = wdARowsOf(wdTogOffEnv)[0] ?? {};
+check("t-101 T100-S1-toggle-true-to-false-stop: autoWatchdog=true 时旧无标记行有 timer；运行中改为 false 后一次 rearm ⇒ 该 inert 行的遗留 timer 被停止（timers.size=0、armed=0），行数据保留；forensics 兜底重新 arm（无活跃注册）",
+	wdTogOffHad && wdTogOffRearm.armed === 0 && wdTogOffTimers.size === 0 && wdARowsOf(wdTogOffEnv).length === 1 && wdTogOffRow.id === "wd-tog-on" && wdTogOffRow.armedBy === undefined && __testing.forensicsFor(wdTogOffEnv.ctx).inspect().fallbackArmed === true);
+
 rmTestRoot();
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);

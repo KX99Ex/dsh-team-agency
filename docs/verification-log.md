@@ -6291,3 +6291,20 @@ FINAL_EXIT=0
 - **边界（如实记录）**：inert 的非显式 auto 行**不清理**（即便 expiresAt 已过也原样保留在 policy，供后续 arm-team 接管）；若之后把 `autoWatchdog` 调回 true，未过期旧行会在下一次 rearm/patrol 恢复调度，已过期旧行走原 TTL 自清扫；仅 `arm-team` 显式路径写 `armedBy`，`autoWatchdog=true` 时由 `/team_session`/ensure 自动创建的 auto 行无标记（之后若把开关调回 false 会变为 inert，符合语义 A）；`watchdog.js` 的 autoRowActive 读当前 policy 视图，跨进程并发切换开关仍由各自进程下一次读写判定；未在真实宿主做 toggle false 真机复验（由 verifier 复测）。
 - **合规档**：`lib/rotation.js` 168,902、`lib/watchdog-helpers.js` 65,131、`lib/watchdog.js` 57,616、`lib/policy-store.js` 40,841、`lib/task-flow.js` 40,405；最大仍 `lib/index.js` 248,457（余量 13,687）；README host 1872/0 与 autoWatchdog 存量行语义已更新；CHANGELOG 0.10.0 补 T99-S1。版本仍 0.10.0。
 - 随后重建 `dsh-team-agency-0.10.0.tgz` 并按 t-92/t-93/t-95/t-96 安全方式（stage 副本 pnpm install → 只回填 vendor/lock/本包变更文件，留 rollback 备份）更新 live；核对 tool-picker 1.4.1、142 文件与 HEAD 同字节；不重启、不 tag、不发布 npm。
+
+## t-101 · reviewer R6 应修 T100-S1 / T100-S2（builder-flash，2026-12-31）
+
+- **T100-S2（已修）**：`lib/watchdog.js` `syncForensicsFallback()` 原以 `rows.length > 0` 判定“有注册”，把 inert 非显式 auto 行也算入 → 仅剩 inert 行时 `timers.size===0` 且 forensics 兜底心跳不 arm。现改为 `const view = policy.get()`（读失败按旧语义视为无注册）→ `rows.some(entry => autoRowActive(entry, view))` 才算有活跃注册；inert 行被过滤，仅 inert 行时 `forensics.armForensicsFallback()` 照常挂上，manual/显式行/`autoWatchdog=true` 的旧行计为活跃不 arm。
+- **T100-S1（选择：文档 + 测试锁定；无可靠外部变更钩子）**：核查 `lib/policy-store-lifecycle.js` —— policy store 没有设置变更订阅/事件；`settings` scope 只在 `get()`/`snapshot()` 时按需读取，文件后端也没有 watcher，外部仅修改 `autoWatchdog` 不会触发任何回调或 rearm/ensure。故不伪造只在进程内 `transact/update` 生效的钩子（覆盖不到真实设置 UI 切换），明确文档化运行时语义：`false→true` 需重载/重新 attach（onAttach 链 rearm+ensure）、显式 `team_agency_watch action=arm-team`（原地接管并挂表）或任一触发 rearm 的动作（如清除一个注册）恢复；仅改设置为 true 且只有旧 inert 行时继续休眠。已写入 README（autoWatchdog 段）与 CHANGELOG。
+  - 附带清理（可留顺手）：`rearm()` 对变为 inert 的行调用 `stopTimer(entry.id)`（`true→false` 后下一次 rearm 会停掉遗留 timer，避免 `timers.size>0` 空转；行数据保留）；`schedule()` 对 inert 行同样 `stopTimer` 再 return；`patrolOne` 在续期 await 返回 false 后再查一次 `autoRowActive(entry)`，关掉并发切换窄窗（续期等待期间 true→false 不再落入本次清理/投递）。
+- **测试**（host-half 新增 6 条 t-101，全 PASS → **`ALL PASS / assertion total: 1878 (failed: 0)`**）：
+  - `t-101 T100-S2-inert-fallback`：仅 inert 无标记 auto 行 + autoWatchdog=false ⇒ watchdog `timers.size===0` 且 `forensicsFor(ctx).inspect().fallbackArmed===true`（旧实现为 false）。
+  - `t-101 T100-S2-manual-active`：有 manual 行 ⇒ timer 挂上、`fallbackArmed===false`（不双写）。
+  - `t-101 T100-S2-explicit-active`：false 但显式 arm 行 ⇒ timer 挂上、`fallbackArmed===false`。
+  - `t-101 T100-S2-on-active`：autoWatchdog=true 旧无标记行计活跃 ⇒ timer 挂上、`fallbackArmed===false`。
+  - `t-101 T100-S1-toggle-false-to-true-doc`：false 起始（无 timer、fallback armed）→ 仅改 `settings...data.autoWatchdog = true` 并等 tick ⇒ 仍 0 timer、0 投递（无自动触发）；随后显式 `rearm()` ⇒ `armed===1`、timer 挂上，`patrol(WD_A_NOW)` 在窗口内续期（`expiresAt→now+12h`、`renewedAt=now`），锁定文档语义。
+  - `t-101 T100-S1-toggle-true-to-false-stop`：true 时旧无标记行有 timer → 改为 false 并 `rearm()` ⇒ `armed===0`、`timers.size===0`（遗留 timer 被停）、行数据保留无标记、`fallbackArmed===true`（无活跃注册重新 arm）。
+- **全量 13 套件 exit 0**（隔离 `DSH_HOME=t-84\test-home-t101g`）：host 1878/0、client 379/0、adaptation-030 8/8、040 5/5、agency-fork 30/30、ledger-io 10/10、addressing 7/7、task-flow 9/9、status-watch-f5 13/13、summon-recover-shell 12/12、security-fixes 44/44、lifecycle 22/22、policy-migration 15/15。
+- **合规档**：`lib/watchdog.js` 58,350；其余同 t-100（rotation 168,902、watchdog-helpers 65,131、policy-store 40,841、task-flow 40,405、team-session-surface 66,879、lifecycle 31,732、messaging 77,911）；最大仍 `lib/index.js` 248,457（余量 13,687）。README host 1878/0、运行时切换语义与升级提示、CHANGELOG 已更新。版本仍 0.10.0。
+- **未做（可留）**：status-compact / watch list 对 inert 行与活跃 auto 行的展示区分（当前仍显示为自动 N 条/来源 auto）；未做真机外部设置切换验证（由 verifier 复测）。
+- 随后重建 `dsh-team-agency-0.10.0.tgz`，按 t-92/t-93/t-95/t-96 安全方式更新 live（stage 副本 pnpm → 只回填 vendor/lock/本包变更文件，留 rollback 备份）；核对 tool-picker 1.4.1、142 文件与 HEAD 同字节；不重启、不 tag、不发布 npm。
