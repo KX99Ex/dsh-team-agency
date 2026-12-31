@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { appendTaskLedger, readLedgerSnapshot } from "../lib/ledger-io.js";
-import { checkManagedAppend, runTaskOperation, taskJournalPath } from "../lib/task-flow.js";
+import { checkManagedAppend, formatTaskReceipt, runTaskOperation, taskJournalPath } from "../lib/task-flow.js";
 
 const checks = [];
 function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log(`${ok ? "PASS" : "FAIL"}  ${label}`); }
@@ -83,6 +83,16 @@ try {
 		const finishedRows = after.slice(before.length).map((line) => line.split("|"));
 		const opIds = new Set(finishedRows.map((parts) => /opId=([^\s\]]+)/u.exec(parts[5])?.[1]));
 		check("A81-send-task-finish: finish 在锁内追加相邻 claim+done 两行、同 opId、投递 delivered；重复 finish duplicate 且不再加行/重投", assign3.ok === true && finish.ok === true && finish.receipt.delivery === "delivered" && after.length === before.length + 2 && finishedRows[0][3].trim() === "claim" && finishedRows[1][3].trim() === "done" && finishedRows[0][4].trim() === "t-3" && finishedRows[1][4].trim() === "t-3" && opIds.size === 1 && finishDup.ok === true && finishDup.receipt.duplicate === true && (await lines()).length === after.length);
+	}
+
+	// 3b) t-99: finish on a task already done via done is a noop duplicate — never "unknown".
+	{
+		const beforeLines = await lines();
+		const beforeJournal = await readFile(journalFile, "utf8");
+		const beforeCalls = deliverCalls.length;
+		const finishAfterDone = await run({ op: "finish", team: "night-shift", id: "t-2" }, { sender: workerB, targetExpr: "team:night-shift/coordinator" });
+		const text = finishAfterDone.ok ? formatTaskReceipt(finishAfterDone.receipt) : "";
+		check("A81-finish-after-done-noop: 已 done 后再 finish ⇒ duplicate=true / ledger=noop / delivery=none / opId 空；文案写明已完成 done、noop duplicate、未写入未发送且不含 unknown；台账与 journal 逐字节不变、不投递", finishAfterDone.ok === true && finishAfterDone.receipt.duplicate === true && finishAfterDone.receipt.ledger === "noop" && finishAfterDone.receipt.delivery === "none" && finishAfterDone.receipt.opId === "" && finishAfterDone.receipt.op === "finish" && finishAfterDone.receipt.reason.includes("任务已完成 done") && finishAfterDone.receipt.reason.includes("noop duplicate") && text.includes("ledger=noop duplicate=true") && text.includes("投递：none") && !text.includes("unknown") && (await lines()).length === beforeLines.length && (await readFile(journalFile, "utf8")) === beforeJournal && deliverCalls.length === beforeCalls);
 	}
 
 	// 4) 未知送达不重投；notify 显式补发

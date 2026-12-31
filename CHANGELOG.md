@@ -17,7 +17,7 @@
 
 - 审批后的投递重验：屏蔽（新 `blocks` + 旧 `blockedSenders`）、配对到期/解除、`trustedSenders`/`receiveMode` 变化、agent 实例、地址/`team:role`/持有者任期/workspace 绑定（审批期间换人、删队重建、workspace 变化 ⇒ 拒绝原发送，不自动改投）；task 在信任写入后再查任期/权限。
 - 幂等重试先返回既有回执（含 `delivery=unknown`），不被权限/状态预检遮蔽；`watchdog-disarm` 读取/结构损坏一律 fail-closed（校验 `schema=1`、`teams` 为非空字符串数组）。
-- 信任变更延后到台账 `recorded` 后原子应用（S1）；`summon` 非法参数输出准确的 `[invalid-args]` 原因，`list scope=profile` 使用 resident 行模板；`roster get` 只读不受 resident 写拦截影响；compact 任务摘要改为有界尾部读；lifecycle 启动 scan 对 `profileContext`/store 尚未就绪的 `unsupported` 做有界重试（不再静默停摆），启动时把遗留的 firstContact 预留视为已消耗并清除（fail-closed，不自动恢复免确认）。`/team_session` 建队成功后的工作台自动挂载遵守 `autoWatchdog=false`（fork 默认静默：不注册 auto 行、不挂定时器，回报如实说未开启并提示显式 `arm-team` 或 `autoWatchdog=true`）；`armTeamWatchdog` 自身对任何未带 `explicit` 的入口统一校验 `autoWatchdog=true`，显式 `arm-team`（及已 disarm-team 的队拒绝）语义不变。
+- 信任变更延后到台账 `recorded` 后原子应用（S1）；`summon` 非法参数输出准确的 `[invalid-args]` 原因，`list scope=profile` 使用 resident 行模板；`roster get` 只读不受 resident 写拦截影响；compact 任务摘要改为有界尾部读；lifecycle 启动 scan 对 `profileContext`/store 尚未就绪的 `unsupported` 做有界重试（不再静默停摆），启动时把遗留的 firstContact 预留视为已消耗并清除（fail-closed，不自动恢复免确认）。`/team_session` 建队成功后的工作台自动挂载遵守 `autoWatchdog=false`（fork 默认静默：不注册 auto 行、不挂定时器，回报如实说未开启并提示显式 `arm-team` 或 `autoWatchdog=true`）；`armTeamWatchdog` 自身对任何未带 `explicit` 的入口统一校验 `autoWatchdog=true`，显式 `arm-team`（及已 disarm-team 的队拒绝）语义不变。已 `done` 的任务再次 `finish` 是无投递 noop：收据如实为 `delivery=none / ledger=noop / duplicate=true`（文案写明任务已完成 done、无需再次 finish、未写入台账未发送、opId 为空），不再误标 `delivery=unknown`（`unknown` 只保留给已记账但最终投递回执缺失的真实未知送达）；`deliveryOf` 显式识别 `none`。
 
 ### 已知边界
 

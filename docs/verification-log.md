@@ -6261,3 +6261,14 @@ FINAL_EXIT=0
 - **验证日志边界**：`autoWatchdog=false` 时若历史上已存在 auto 行（例如先 `autoWatchdog=true` 后改 false），本轮未改动巡逻内既有行的续期/摘要路径；本轮只关闭新自动挂载入口（`/team_session`、attach/patrol ensure 既有门、armTeamWatchdog 直接门）。真机验证由 verifier 在 t-97 复测。
 - **合规档**：`lib/team-session-surface.js` 66,879（LF 字节）、`lib/watchdog-helpers.js` 63,276；最大仍 `lib/index.js` 248,457（余量 13,687）；README host 读数 1865/0 与 autoWatchdog 说明更新；CHANGELOG 0.10.0 补该修复。版本仍 0.10.0。
 - 本任务仅 commit + push `origin/main`；**未重建 tgz、未装 live**（等 t-97 其余结果一起做）。`TODO.md` 按协调者附言原样（SHA-256 01490AE0…472F）随本提交加入。
+
+### t-99 收尾 · 已 done 后 finish 的收据文案（verifier t-97 非阻断项）
+
+- **Bug**：任务已通过 `done` 完成后再次 `finish`，`validateTaskAction` 返回 `duplicateState:true`、`latest:findLatestOp(journal, id, "finish", ...)` 为 `null`，走合成回执 `{op:"finish", opId:"", ledger:"noop", delivery:"none"}`；`deliveryOf()` 只识别 `delivered/refused/no-agent`，把 `delivery:"none"` 落到默认分支 → 显示 `投递：unknown（同 actor 同状态已 done，未重复写入）`（实机 t-97 tasks.jsonl:26）。
+- **修**：`lib/task-flow.js`
+  - `deliveryOf()` 显式识别 `d === "none"`（合成 noop 回执）→ `{ delivery: "none", reason }`，不落入 `unknown` 默认分支；`unknown` 保留给真实“已记账但最终回执缺失”的 op。
+  - `finish` 对已 `done` 的 `duplicateState` reason 改为「任务已完成 done，无需再次 finish —— 本次为 noop duplicate，未写入台账、未发送」。修复后实机同路径应输出：`台账操作：finish team=… task=… opId=- ledger=noop duplicate=true` / `投递：none（任务已完成 done，无需再次 finish —— 本次为 noop duplicate，未写入台账、未发送）`。
+  - 无新 opId、无新台账行、无新 journal 写入、不投递（既有语义不变，仅修文案/读数）。
+- **测试**：`test/task-flow.test.mjs` 新增 `A81-finish-after-done-noop`（对已 done 的 t-2 调 finish：`duplicate=true`、`ledger=noop`、`delivery=none`、`opId=""`、reason 含「任务已完成 done」「noop duplicate」、`formatTaskReceipt` 文本含 `ledger=noop duplicate=true` 与 `投递：none` 且不含 `unknown`，台账与 journal 逐字节不变，投递调用数不变）→ 套件 **`F4 TASK FLOW TESTS: 9/9 passed, 0 failed`**。
+- **合规档**：`lib/task-flow.js` 40,405（LF 字节），最大仍 `lib/index.js` 248,457（余量 13,687）；README 读数 `task-flow` 9/9；CHANGELOG 0.10.0 已补该文案修复。版本仍 0.10.0。
+- 随后重建 `dsh-team-agency-0.10.0.tgz`，按 t-92/t-93/t-95/t-96 安全方式（stage 副本 pnpm install → 只回填 vendor/lock/本包变更文件，备份 rollback）更新 live；不重启、不 tag、不发布 npm。

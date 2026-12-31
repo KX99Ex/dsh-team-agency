@@ -94,7 +94,7 @@
 | `lib/recovery.js` | 62,484 | `lib/team-tools.js` | 61,244 |
 | `lib/team-registration.js` | 57,198 | `lib/watchdog.js` | 56,690 |
 | `lib/roster-write.js` | 55,271 | `lib/team-session-command.js` | 51,274 |
-| `lib/policy-store.js` | 40,595 | `lib/task-flow.js` | 40,094 |
+| `lib/policy-store.js` | 40,595 | `lib/task-flow.js` | 40,405 |
 | `lib/sections.js` | 35,952 | `lib/forensics.js` | 32,384 |
 | `lib/shared.js` | 33,026 | `lib/ledger.js` | 28,952 |
 | `lib/lifecycle.js` | 31,732 | `lib/team-ledger-tools.js` | 20,763 |
