@@ -6186,3 +6186,11 @@ FINAL_EXIT=0
 - 测试：`node test/summon-recover-shell.test.mjs` → **12/12 passed，0 failed**（新增 A87-summon-invalid-args-text、A87-summon-list-resident-template、A87-summon-row-templates，既有断言未删）；`node host-half.test.mjs` → ALL PASS / assertion total 1859 (failed 0)；`security-fixes` 30/30、`status-watch-f5` 13/13 同样 exit 0。隔离 `DSH_HOME=t-84\test-home-t87`，临时 junction 已清、live 目标仍在。
 - 合规档：仅 `lib/summon-tools.js` 增大（20,657 → 22,817 字节）；最大档仍 `lib/index.js` 248,457（余量 13,687）。
 - 未改 live、未 tag、未发布；两项均为输出层，行为/参数拦截与生命周期语义未改。
+
+## t-89 · 版本 0.10.0（仅改磁盘/提交，不发版，builder-flash，2026-12-31）
+
+- `package.json` version `0.9.0-agency.3` → `0.10.0`；`CHANGELOG.md` 顶部新增 `0.10.0 — 2026-12-31（待发布…）`，概括常驻 resident（`team_agency_summon`，仅现有 workspaceId、持久同 ID 自动恢复不自动接活）、lifecycle 恢复引擎与 `recover revive-batch/auto`、显式 `send.task` 台账、`status view=compact/action=help`、`watch disarm-team`、描述/注入文案精简、策略单写 `policy.transact`（`policy.update=0`）+ 离线显式迁移；已知边界列明 GC 未实现、旧 settings 无跨进程 CAS、N-R2-1 信任变更先落盘、当前 workspace 可见即授权。
+- `README.md` 本包版本表述、徽章（`version-0.10.0-blue`）、安装/下载示例统一到 0.10.0，并加“发布状态：0.10.0 待发布（未 tag/未发布 npm/GitHub）；发布前用已发布 0.9.0-agency.3”说明；上游 fork 版本 v0.9.0 保留不动。
+- `test/agency-fork.test.mjs` 的版本锁改为 `pkg.version === "0.10.0"`（README 徽章与 `dsh-team-agency@0.10.0` 由既有断言继续锁住）；合规档两处“现行值”版本标注同步为 0.10.0（最大字节/余量不变）。
+- 测试（隔离 DSH_HOME=`t-84\test-home-t89b`，Node 26.15.1）：agency-fork **30/30**、host **1859/0**、client **379/0**、adaptation-030 **8/8**、adaptation-040 **5/5**、ledger-io 10/10、addressing 7/7、task-flow 8/8、status-watch-f5 13/13、summon-recover-shell 12/12、security-fixes 30/30、lifecycle 14/14、policy-migration 15/15，全部 exit 0。
+- 未打 tag、未发布 npm、未触发 publish workflow、未碰 live。

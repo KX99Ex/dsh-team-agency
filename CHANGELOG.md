@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.10.0 — 2026-12-31（待发布：常驻 resident / lifecycle 恢复 / 显式 task 台账 / 单写策略）
+
+**一句话**：0.10.0 引入独立 resident 与 lifecycle 恢复引擎、显式任务台账、轻量观测与策略单写；本条目为待发布版本，未打 tag、未发布 npm/GitHub。
+
+### 新增
+
+- **常驻 resident（`team_agency_summon`）**：独立于团队名册的常驻会话；`create` 仅接受现有 `workspaceId` + `name`（可选 `preset` 或完整 `provider+model`，拒绝 `cwd`/`path`/`sessionId`/`team`/`permission` 等），经人类确认；持久化并在重载/重启后恢复同一会话 ID，**自动恢复不自动接活**；支持 `list`/`get`/`retire`/`resume`/`remove`，默认当前工作区、跨工作区/`scope=profile` 需确认；`resident:<name>` 可寻址。
+- **lifecycle 恢复引擎与 `team_agency_recover`**：`revive-batch`（批量恢复本队 dead 现任，`mode=resume|auto`；`live-external` 视为活、`deleted` 不入选）、`auto`（成员启动自动恢复 `query`/`enable`/`disable`）；成员注册以真实 handle 同步（fail-open 警告）；成员/驻留恢复授权绑定 profile 与精确 workspace；发送前 `assertDeliverable` 校验。`gc` 仅占位返回 `unsupported`（见已知边界）。
+- **显式 `send.task` 台账**：`assign` / `claim` / `done` / `block` / `finish` / `notify`，journal/幂等 key/收据/未知送达不重投；普通 send 零台账副作用；权限/任期/状态预检在 `prepareDelivery` 之前，锁内按最新权威快照复检。
+- **轻量观测**：`team_agency_status view=compact`（有界短卡、分页/过滤）、`action=help`（分主题速查）、`team_agency_watch action=disarm-team`（每队持久关闭自动看门狗，`arm-team`/ensure 不复挂）。
+- **工具描述/注入文案精简**：工具描述与 sections 注入文案去除装饰、缩短；help/README 与实现同步。
+- **策略单写与离线迁移**：所有写端走 `policy.transact`（`policy.update=0`，含信任/角色/换届/提醒/HTTP 设置），带修订比对、同目录锁与兼容 CAS；文件或旧 settings 到单一权威的切换只走显式离线 `scripts/migrate-policy.mjs --apply`（读取不改写）。
+
+### 修复与加固
+
+- 审批后的投递重验：屏蔽（新 `blocks` + 旧 `blockedSenders`）、配对到期/解除、`trustedSenders`/`receiveMode` 变化、agent 实例、地址/`team:role`/持有者任期/workspace 绑定（审批期间换人、删队重建、workspace 变化 ⇒ 拒绝原发送，不自动改投）；task 在信任写入后再查任期/权限。
+- 幂等重试先返回既有回执（含 `delivery=unknown`），不被权限/状态预检遮蔽；`watchdog-disarm` 读取/结构损坏一律 fail-closed（校验 `schema=1`、`teams` 为非空字符串数组）。
+- 信任变更延后到台账 `recorded` 后原子应用（S1）；`summon` 非法参数输出准确的 `[invalid-args]` 原因，`list scope=profile` 使用 resident 行模板；`roster get` 只读不受 resident 写拦截影响；compact 任务摘要改为有界尾部读。
+
+### 已知边界
+
+- **GC 未实现**：`team_agency_recover action=gc` 仅返回 `unsupported`；`status action=gc-preview` 未实现（列为 t-81 遗留项）。
+- **旧 settings 无跨进程 CAS**：旧 settings 提供方不保证多宿主无冲突并发写；文件后端有同目录锁与修订比对，建议单一写方。
+- **N-R2-1**：用户批准的信任变更（`rememberTargets`/`pairs`/`trustedSenders`）在最终复验之前原子落盘；若 apply 期间发生新 block/换人，消息 `refused` 但本次已点选的信任项保留，未做自动回滚。
+- **当前 workspace 可见即授权**：`workspaceRegistry`/lifecycle 对当前会话可见的 workspace 即作为可发现/授权范围；跨工作区 `scope=profile` 需人工确认，且仅限当前 profile；不提供跨 profile 访问。
+
 ## 0.9.0-agency.3 — 2026-12-30（Trusted Publishing 验证）
 
 - 无功能变更；通过 GitHub Actions OIDC Trusted Publishing 发布，用于验证免 2FA / 免 token 的发布链路，并刷新 npm 页面元数据。

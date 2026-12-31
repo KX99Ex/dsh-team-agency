@@ -6,7 +6,7 @@
 
 **双许可**：**fork additions/modifications**（本 fork 新增与修改部分）按 **MITNC-1.0**（MIT + No Claude，target Anthropic）授权，全文与版权署名见 [`LICENSE-MITNC`](LICENSE-MITNC)（`Copyright (c) 2026 KX99Ex`）；**upstream `dsh-team-link` parts** 仍按上游 **MIT** 授权，见 [`LICENSE`](LICENSE)。上游归属与版权声明保留不变。MITNC-1.0 正文取自 `the-shop/mitnc` 的 `versions/MITNC-1.0/LICENSE`，除版权行外保留原文。
 
-[![version](https://img.shields.io/badge/version-0.9.0--agency.3-blue)](package.json)
+[![version](https://img.shields.io/badge/version-0.10.0-blue)](package.json)
 [![upstream license: MIT](https://img.shields.io/badge/upstream%20license-MIT-green)](LICENSE)
 [![fork additions license: MITNC-1.0](https://img.shields.io/badge/fork%20additions-MITNC--1.0-orange)](LICENSE-MITNC)
 
@@ -34,20 +34,21 @@
 
 **本 fork 当前默认/差异（使用前先看）**：
 
-- **新标识**：包名 `dsh-team-agency`，版本 `0.9.0-agency.3`；loader id `team-agency`；13 个工具统一 `team_agency_*`；路由 `/team-agency/*`；新会话前缀 `team-agency-<team>-<role>-<uuid8>`；数据目录 `DSH_HOME/team-agency`；settings 命名空间 `team-agency`；客户端 loader id / export name 为 `dsh-team-agency`（DSH 契约要求与包名一致），CSS/dataset/locale/slot 使用 `team-agency`。
+- **新标识**：包名 `dsh-team-agency`，版本 `0.10.0`；loader id `team-agency`；13 个工具统一 `team_agency_*`；路由 `/team-agency/*`；新会话前缀 `team-agency-<team>-<role>-<uuid8>`；数据目录 `DSH_HOME/team-agency`；settings 命名空间 `team-agency`；客户端 loader id / export name 为 `dsh-team-agency`（DSH 契约要求与包名一致），CSS/dataset/locale/slot 使用 `team-agency`。
 - **旧数据自动导入**：首次启动自动从旧 `DSH_HOME/team-link/{policy.json,revive-consents.json,forensics}` 只读导入到 `DSH_HOME/team-agency/`，写 `legacy-import.json` marker，幂等，旧文件不删；导入时丢弃旧 `watchdogs`、并将 `sections.resources` 与 `autoWatchdog` 置为 `false`。导入的旧会话保留 `team-link-` 前缀并被新代码识别；新会话只铸造 `team-agency-` 前缀。
 - **`autoWatchdog=false`（默认）**：自动工作台看门狗不自动注册/续期/巡逻，工作台摘要与 `[workbench]`、`[idle-unassigned]`、`[pressure-warn]` 告警通道仅在显式 opt-in `autoWatchdog=true` 或手动 `team_agency_watch action=arm-team` 后生效；**手工 `action=register` 不受影响**（仍按自身 TTL）。
 - **`sections.resources=false`（默认）**：不注册动态运行时上下文通道，不再每回合向会话历史注入变化资源行；`team_agency_status` 的第 ⑧ 资源/预算段仍**始终按需可读**，不受该开关影响；仅显式 `sections.resources=true` 才走动态上下文注入。
-- **DSH 兼容**：目前只发布 `0.9.0-agency.3`，真机验证 **DSH 0.4.0-rc.1**；`engines.dsh` 为 `>=0.2.0-rc.1`，7 条 `@deepseek-ai/dsh-*` peer 区间包含 `^0.3.0-rc.1 || ^0.4.0-rc.1`（完整区间见下文）。旧宿主请使用上游 `dsh-team-link` 对应版本，或自行测试本 fork。
+- **DSH 兼容**：当前版本 `0.10.0`（尚未发布；最近已发布 `0.9.0-agency.3`），真机验证 **DSH 0.4.0-rc.1**；`engines.dsh` 为 `>=0.2.0-rc.1`，7 条 `@deepseek-ai/dsh-*` peer 区间包含 `^0.3.0-rc.1 || ^0.4.0-rc.1`（完整区间见下文）。旧宿主请使用上游 `dsh-team-link` 对应版本，或自行测试本 fork。
 
 ## 安装与迁移
 
 - **运行要求**：Node.js **>=22**；当前版本真机验证：**DSH 0.4.0-rc.1**（rc1 runtime evaluator 对当前 manifest 直接 PASS，无需 exemption）。`engines.dsh: ">=0.2.0-rc.1"`；7 条 `@deepseek-ai/dsh-*` peer 完整区间为 `^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.1 || ^0.4.0-rc.1`；`@deepseek-ai/cordis` 为 `^4.0.1`。
+- **发布状态**：`0.10.0` 为待发布版本（未打 tag、未发布 npm/GitHub）；发布前请使用已发布的 `0.9.0-agency.3`。
 - **先卸载/禁用原 `dsh-team-link`**：两者**不能并行启用**（功能重叠；同一 profile 只应启用一个团队插件），旧 `DSH_HOME/team-link` 数据目录保留不要删除。
-- **推荐安装**：`dsh plugin --profile web add dsh-team-agency@0.9.0-agency.3`。
-- **手动 profile 配置**：在 profile `package.json` 的 `dependencies` 写 `"dsh-team-agency": "0.9.0-agency.3"`（或本地包 `"file:vendor/dsh-team-agency-0.9.0-agency.3.tgz"`），在 `dsh.profile.bundles` 加入 `"dsh-team-agency"`，并移除 `dsh-team-link`；按 DSH 常规安装/重启生效。
-- **npm 24h 规则**：npm 上新发布未满 24h 的版本建议显式指定版本号（如 `@0.9.0-agency.3`）。
-- **备选下载**：GitHub Release `dsh-team-agency-0.9.0-agency.3.tgz`；包内含 `LICENSE`、`LICENSE-MITNC`、`README.md` 与 `scripts/import-legacy.mjs`。
+- **推荐安装**：`dsh plugin --profile web add dsh-team-agency@0.10.0`。
+- **手动 profile 配置**：在 profile `package.json` 的 `dependencies` 写 `"dsh-team-agency": "0.10.0"`（或本地包 `"file:vendor/dsh-team-agency-0.10.0.tgz"`），在 `dsh.profile.bundles` 加入 `"dsh-team-agency"`，并移除 `dsh-team-link`；按 DSH 常规安装/重启生效。
+- **npm 24h 规则**：npm 上新发布未满 24h 的版本建议显式指定版本号（如 `@0.10.0`）。
+- **备选下载**：GitHub Release `dsh-team-agency-0.10.0.tgz`；包内含 `LICENSE`、`LICENSE-MITNC`、`README.md` 与 `scripts/import-legacy.mjs`。
 - **首次启动自动导入**：读取 `DSH_HOME/team-link` 旧数据并写入 `DSH_HOME/team-agency`；旧目录只读、不删除。安装前也可手动查看导入计划：
   ```powershell
   node scripts/import-legacy.mjs --dry-run
@@ -240,7 +241,7 @@ team_agency_watch action=disarm-team team=night-shift
 
 ## 兼容与安全要点
 
-- **宿主兼容**：`engines.dsh: ">=0.2.0-rc.1"` 覆盖 DSH 0.4.0-rc.1；7 条 `@deepseek-ai/dsh-*` peer 含 `^0.3.0-rc.1 || ^0.4.0-rc.1`，`evaluatePluginCompatibility` 对当前 manifest 返回 `undefined`（直接 PASS，无豁免）。本 fork 仅发布 `0.9.0-agency.3`；旧宿主（0.3.x/0.2.x/0.1.x）请使用上游 `dsh-team-link` 对应版本或自测。
+- **宿主兼容**：`engines.dsh: ">=0.2.0-rc.1"` 覆盖 DSH 0.4.0-rc.1；7 条 `@deepseek-ai/dsh-*` peer 含 `^0.3.0-rc.1 || ^0.4.0-rc.1`，`evaluatePluginCompatibility` 对当前 manifest 返回 `undefined`（直接 PASS，无豁免）。本 fork 当前版本 `0.10.0`（尚未发布；最近已发布 `0.9.0-agency.3`）；旧宿主（0.3.x/0.2.x/0.1.x）请使用上游 `dsh-team-link` 对应版本或自测。
 - **安全纪律**：审批/配对/恢复/换届在确认服务缺席或超时时 fail-closed；工具只接受封闭枚举/白名单路径，不提供 shell/网络执行；消息与黑板文本统一经过 `wellFormed()` 处理（修复孤立代理项等不安全 Unicode）；令牌在回执中掩码；路由做鉴权且只读面板不写状态；默认不注册动态资源上下文，避免不必要的每回合快照增长。
 - **深链权限**：`dsh://session/<id>` 深链只注入目标会话的只读快照；协议注册脚本为 `register-protocol.ps1`，打开器为 `dsh-open.cmd`。
 
@@ -266,7 +267,7 @@ npm run test:all                        # 以上全部套件依次运行
 npm run test:fork                       # 仅 fork 专项
 ```
 
-当前读数（2026-12-31，`dsh-team-agency@0.9.0-agency.3`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **13/13**、`summon-recover-shell` **12/12**、`security-fixes` **30/30**、`lifecycle` **14/14**、`policy-migration` **15/15**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
+当前读数（2026-12-31，`dsh-team-agency@0.10.0`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **13/13**、`summon-recover-shell` **12/12**、`security-fixes` **30/30**、`lifecycle` **14/14**、`policy-migration` **15/15**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
 
 ## License & Credits
 
