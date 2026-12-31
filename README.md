@@ -267,7 +267,7 @@ npm run test:all                        # 以上全部套件依次运行
 npm run test:fork                       # 仅 fork 专项
 ```
 
-当前读数（2026-12-31，`dsh-team-agency@0.10.0`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **13/13**、`summon-recover-shell` **12/12**、`security-fixes` **30/30**、`lifecycle` **15/15**、`policy-migration` **15/15**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
+当前读数（2026-12-31，`dsh-team-agency@0.10.0`）：host 半边 **1859/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **8/8**、`status-watch-f5` **13/13**、`summon-recover-shell` **12/12**、`security-fixes` **30/30**、`lifecycle` **19/19**、`policy-migration` **15/15**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
 
 ## License & Credits
 

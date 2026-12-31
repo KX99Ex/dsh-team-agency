@@ -6202,3 +6202,10 @@ FINAL_EXIT=0
 - 13 套件隔离回归（`DSH_HOME=t-84\test-home-t91b`）：host 1859/0、client 379/0、adaptation-030 8/8、adaptation-040 5/5、agency-fork 30/30、ledger-io 10/10、addressing 7/7、task-flow 8/8、status-watch-f5 13/13、summon-recover-shell 12/12、security-fixes 30/30、lifecycle 15/15、policy-migration 15/15，全部 exit 0；临时 junction 已清、live 目标仍在。
 - 合规档：`lib/lifecycle.js` 21,309 → 22,515 字节；最大档仍 `lib/index.js` 248,457（余量 13,687）；README lifecycle 读数更新 15/15。版本仍 0.10.0（未发布、未 tag）。
 - 随后重建 `dsh-team-agency-0.10.0.tgz` 覆盖 vendor、live profile `pnpm install`、必要时恢复 `dsh-tool-picker` 1.4.1；仅改磁盘，未重启/未杀进程。
+
+## t-92 · rc.1 冷启动时等候工作区，区分外部激活与恢复失败（0.10.0）
+
+- 修前 `7b6e5a9`。旧 t-86 驱动把 workspaceRegistry 和 agentPresets 也列为前置，掩盖了真实启动窗口。新的临时 home 使用 rc.1 原 CLI、仅与生产相同的 4 个注入，旧候选只在 catch 增加诊断。依次 `node t-92/run.mjs create`、`node t-92/run.mjs redexternal`：首拍 workspaceRegistry=false，72ms 后就绪；捕获无 code 的 `cannot get property "workspaceRegistry" without inject`，栈从 `host-adapter.service` 到 `ensure`→`fence`，还未调用 observe/resume。随后宿主 `sessionController.resolveAgent` 成功，同 ID 为 idle/live-external，旧 failure 未清。原现场只有时间线、无调用者审计，不能把实际触发者断言为某一客户端。
+- 可选服务仅 `ctx.get`，在就绪回调外异步调度；有界兜底与 2/10/60/300 秒抖动退避，无 code 失败按阶段归类，日志不记异常原文。仅旧 `restore-failed/count=1/nextAt=null/无 stage` 重评一次，明确拒绝、退役、授权变更与重试耗尽不重开。宿主自行打开时按精确实例、登记代次、创建时间和工作区清暂时错误，不接管/销毁外部代理。
+- 同一隔离 home：`node t-92/run.mjs greenlegacy` 旧失败重启 → `idle/plugin`、failure 清、原 id/createdAt、0 回合；`node t-92/run.mjs externalfollow` 在模拟待重试记录上调用实际 Web `sessionController.follow({activate:true,…})` → snapshot、10ms 后 `agent/created`、`live-external/external`，failure 清，卸载插件后外部代理仍活；`node t-92/run.mjs restart` 再启 → `idle/plugin`，原 id/createdAt、0 回合。没有操作生产会话。
+- `node test/lifecycle.test.mjs` 修前缺就绪回调（`undefined` vs `function`）→ `lifecycle: 19/19 PASS`，新增 `T92 Cordis`、`T92 missing service`、`T92 external activation`、`T92 invalid post-publication state`，含并发幂等清理、拒绝分支不重试、仅释放本次取得的 handle。`node host-half.test.mjs` → `ALL PASS / assertion total: 1859 (failed: 0)`。

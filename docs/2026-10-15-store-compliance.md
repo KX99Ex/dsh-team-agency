@@ -97,14 +97,14 @@
 | `lib/policy-store.js` | 40,595 | `lib/task-flow.js` | 39,010 |
 | `lib/sections.js` | 35,952 | `lib/forensics.js` | 32,384 |
 | `lib/shared.js` | 33,026 | `lib/ledger.js` | 28,952 |
-| `lib/lifecycle.js` | 22,515 | `lib/team-ledger-tools.js` | 20,763 |
+| `lib/lifecycle.js` | 26,392 | `lib/team-ledger-tools.js` | 20,763 |
 | `lib/summon-tools.js` | 22,817 | `lib/sections-lifecycle.js` | 19,505 |
 | `lib/ledger-io.js` | 18,073 | `lib/legacy-import.js` | 15,849 |
 | `lib/block.js` | 14,958 | `lib/recover-shell.js` | 13,525 |
 | `lib/policy-store-lifecycle.js` | 13,686 | `lib/status-compact.js` | 12,059 |
-| `lib/host-adapter.js` | 10,491 | `lib/addressing.js` | 9,605 |
+| `lib/host-adapter.js` | 10,742 | `lib/addressing.js` | 9,605 |
 | `lib/revive-consents.js` | 6,574 | `lib/policy-migration.js` | 6,214 |
-| `lib/lifecycle-store.js` | 5,177 | `lib/watchdog-disarm.js` | 4,927 |
+| `lib/lifecycle-store.js` | 5,155 | `lib/watchdog-disarm.js` | 4,927 |
 | `lib/member-sync.js` | 2,485 | `lib/state-io.js` | 2,201 |
 
 **判据终态（2026-10-18 更正：`Rr4` 已绿，旧登记作废但保留为 as-of）**

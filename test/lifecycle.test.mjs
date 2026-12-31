@@ -68,18 +68,28 @@ async function startAgent(opts, creating) {
 		const before = await opts.setup({ on() {} }, agent);
 		await hooks.beforeCommit?.(id);
 		before.commit();
-		return makeHandle(agent);
+		const acquired = makeHandle(agent);
+		hooks.afterPublish?.(agent);
+		return acquired;
 	} finally { calls.active--; }
 }
 const ctx = {
 	on(name, handler) { assert(!events.has(name)); events.set(name, handler); return () => events.delete(name); },
-	get(name) { if (name === 'sessionTitle' && titles.unavailable) return undefined; return this[name]; },
+	get(name) {
+		if (name === 'sessionTitle' && titles.unavailable) return undefined;
+		if (name === 'workspaceRegistry' && hooks.cold) return undefined;
+		return this[name];
+	},
 	logger: { warn: message => warnings.push(String(message)) },
 	sessionTitle: { rename(session, title) {
 		if (titles.fail) throw new Error('injected rename failure');
 		titles.calls.push({ session, title, persisted: manager?.listResidents().some(r => r.id === session?.header?.id) === true });
 	} },
-	profileContext: { home, dir, name: 'fixture' }, workspaceRegistry: registry,
+	profileContext: { home, dir, name: 'fixture' },
+	get workspaceRegistry() {
+		if (hooks.cold) { hooks.unsafeRead = true; throw new Error('cannot get property "workspaceRegistry" without inject'); }
+		return registry;
+	},
 	workingDirectory: { get: s => hooks.cwd ?? s.header.cwd, host: () => undefined },
 	agents: { get: id => live.get(id), create: opts => startAgent(opts, true), resume: opts => startAgent(opts, false), turnBoundaryOf: () => ({ openTurnStartSeq: null }) },
 	agentDefaultModel: { currentSelection: () => hooks.defaultModel ?? route },
@@ -171,6 +181,59 @@ try {
 	assert.equal((await resume('lint')).actual, 'live-external'); delete hooks.observe;
 	await unload(); assert.equal(live.get(id), foreign); live.delete(id);
 	pass('A81-ui-owner-race / no foreign dispose');
+	const setFailure = failure => store.transact(null, draft => { draft.residents[0].failure = failure; });
+	const legacy = { count: 1, code: 'restore-failed', nextAt: null };
+	await setFailure(legacy);
+	hooks.cold = true;
+	let ready;
+	ctx.inject = (names, cb) => { assert(names.includes('workspaceRegistry')); ready = cb; };
+	boot(); await delay(15);
+	assert.equal(hooks.unsafeRead, undefined); assert(!live.has(id));
+	assert.equal(typeof ready, 'function');
+	hooks.cold = false; ready();
+	await until(() => live.has(id) && !store.peek().residents[0].failure);
+	assert.equal(manager.listResidents()[0].owner, 'plugin');
+	await unload(); delete ctx.inject;
+	pass('T92 Cordis: delayed workspace readiness retries the legacy plain-error row');
+	hooks.cold = true; boot();
+	await until(() => store.peek().residents[0].failure?.nextAt);
+	assert.equal(hooks.unsafeRead, undefined); assert.equal(store.peek().residents[0].failure.stage, 'preflight');
+	await unload(); hooks.cold = false;
+	await setFailure(undefined);
+	hooks.observe = () => { throw new Error('temporary startup, do not persist token=fixture-secret'); };
+	boot(); await until(() => store.peek().residents[0].failure?.nextAt);
+	const delayed = store.peek().residents[0].failure;
+	assert.equal(delayed.stage, 'observe'); assert(delayed.nextAt > Date.now());
+	assert(!readFileSync(file, 'utf8').includes('fixture-secret')); assert(!warnings.join('').includes('fixture-secret'));
+	delete hooks.observe; await unload();
+	await setFailure({ ...delayed, count: 4, nextAt: Date.now() - 1 });
+	hooks.observe = () => { throw new Error('not ready'); };
+	boot(); await until(() => store.peek().residents[0].failure?.count === 5);
+	assert.equal(store.peek().residents[0].failure.nextAt, null);
+	await unload(); delete hooks.observe;
+	boot(); await delay(15); assert(!live.has(id));
+	pass('T92 missing service and no-code failures back off, persist stage, stop at cap');
+	live.set(id, foreign);
+	events.get('agent/created')({ agent: foreign });
+	assert.equal(manager.listResidents()[0].error, undefined);
+	await until(() => !store.peek().residents[0].failure);
+	await setFailure(legacy);
+	assert.equal((await resume('lint')).actual, 'live-external');
+	assert.equal(store.peek().residents[0].failure, undefined);
+	await setFailure(legacy);
+	assert.equal((await retire('lint')).desired, 'retired');
+	assert.equal(store.peek().residents[0].failure, undefined);
+	assert.equal(live.get(id), foreign); assert.equal(manager.resolveResident('lint'), undefined);
+	await resume('lint'); await unload(); assert.equal(live.get(id), foreign); live.delete(id);
+	pass('T92 external activation, live resume and retire clear stale failure without taking ownership');
+	const disposedBefore = calls.disposed;
+	hooks.afterPublish = () => { hooks.permission = 'elevated'; };
+	boot(); await until(() => store.peek().residents[0].failure?.code === 'permission-unverified');
+	assert.equal(store.peek().residents[0].failure.nextAt, null);
+	assert.equal(calls.disposed, disposedBefore + 1); assert(!live.has(id));
+	delete hooks.afterPublish; delete hooks.permission; await unload();
+	await setFailure(undefined);
+	pass('T92 invalid post-publication state releases only the returned handle, no retry');
 	let entered = false, go;
 	const gate = new Promise(resolve => { go = resolve; });
 	hooks.beforeCommit = async () => { entered = true; await gate; };
