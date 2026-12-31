@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.10.0 — 2026-12-31（待发布：常驻 resident / lifecycle 恢复 / 显式 task 台账 / 单写策略）
+## 0.10.0 — 2026-12-31（已发布：常驻 resident / lifecycle 恢复 / 显式 task 台账 / 单写策略）
 
-**一句话**：0.10.0 引入独立 resident 与 lifecycle 恢复引擎、显式任务台账、轻量观测与策略单写；本条目为待发布版本，未打 tag、未发布 npm/GitHub。
+**一句话**：0.10.0 引入独立 resident 与 lifecycle 恢复引擎、显式任务台账、轻量观测与策略单写；本条目已于 2026-12-31 发布（annotated tag `v0.10.0`；npm latest `0.10.0`）。
 
 ### 新增
 

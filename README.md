@@ -38,12 +38,12 @@
 - **旧数据自动导入**：首次启动自动从旧 `DSH_HOME/team-link/{policy.json,revive-consents.json,forensics}` 只读导入到 `DSH_HOME/team-agency/`，写 `legacy-import.json` marker，幂等，旧文件不删；导入时丢弃旧 `watchdogs`、并将 `sections.resources` 与 `autoWatchdog` 置为 `false`。导入的旧会话保留 `team-link-` 前缀并被新代码识别；新会话只铸造 `team-agency-` 前缀。
 - **`autoWatchdog=false`（默认）**：自动工作台看门狗不自动注册/续期/巡逻，工作台摘要与 `[workbench]`、`[idle-unassigned]`、`[pressure-warn]` 告警通道仅在显式 opt-in `autoWatchdog=true` 或手动 `team_agency_watch action=arm-team` 后生效；**手工 `action=register` 不受影响**（仍按自身 TTL）。`/team_session` 建队成功后的工作台自动挂载同样遵守此开关：关闭时不注册、不挂定时器，回报如实说未开启并提示由本队现任执行 `team_agency_watch action=arm-team` 或设 `autoWatchdog=true` 开启。关闭时存量 `origin=auto` 且非显式挂出的行（无 `armedBy:"explicit"` 标记，含升级前旧行）保留数据但不再被调度/续期/巡逻投递摘要与告警/换届移交；显式 `arm-team` 挂出的行（持久标记 `armedBy:"explicit"`）照常；`autoWatchdog=true` 时两种 auto 行都照旧。**运行时切换语义（policy store 不订阅宿主设置变更）**：外部仅把 `autoWatchdog` 由 `false` 改为 `true` 不会自动触发 rearm/ensure——若只有旧 inert auto 行且无其他 watchdog timer，它们会保持休眠；请重载插件/重新 attach（onAttach 链会 rearm + ensure）、由本队现任执行 `team_agency_watch action=arm-team`（原地接管旧行并挂表），或触发一次 rearm（如清除一个注册等）后恢复。运行中 `true→false` 时旧行上的 timer 在下一次 rearm 时被停掉（此前 patrolOne 已按 inert 跳过续期/清理/投递/告警）；仅剩 inert 行（无活跃注册）时 forensics 兜底心跳照常 arm。**升级提示**：旧版本（行上无 `armedBy` 标记）曾用 `arm-team` 显式挂出的 auto 行升级后在 `autoWatchdog=false` 下与旧自动行不可区分，会按非显式 inert 处理——请重新执行一次 `team_agency_watch action=arm-team`（或设 `autoWatchdog=true` 后重载/attach）恢复。
 - **`sections.resources=false`（默认）**：不注册动态运行时上下文通道，不再每回合向会话历史注入变化资源行；`team_agency_status` 的第 ⑧ 资源/预算段仍**始终按需可读**，不受该开关影响；仅显式 `sections.resources=true` 才走动态上下文注入。
-- **DSH 兼容**：当前版本 `0.10.0`（尚未发布；最近已发布 `0.9.0-agency.3`），真机验证 **DSH 0.4.0-rc.1**；`engines.dsh` 为 `>=0.2.0-rc.1`，7 条 `@deepseek-ai/dsh-*` peer 区间包含 `^0.3.0-rc.1 || ^0.4.0-rc.1`（完整区间见下文）。旧宿主请使用上游 `dsh-team-link` 对应版本，或自行测试本 fork。
+- **DSH 兼容**：当前版本 `0.10.0`（已发布，2026-12-31；上一发布 `0.9.0-agency.3`），真机验证 **DSH 0.4.0-rc.1**；`engines.dsh` 为 `>=0.2.0-rc.1`，7 条 `@deepseek-ai/dsh-*` peer 区间包含 `^0.3.0-rc.1 || ^0.4.0-rc.1`（完整区间见下文）。旧宿主请使用上游 `dsh-team-link` 对应版本，或自行测试本 fork。
 
 ## 安装与迁移
 
 - **运行要求**：Node.js **>=22**；当前版本真机验证：**DSH 0.4.0-rc.1**（rc1 runtime evaluator 对当前 manifest 直接 PASS，无需 exemption）。`engines.dsh: ">=0.2.0-rc.1"`；7 条 `@deepseek-ai/dsh-*` peer 完整区间为 `^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.1 || ^0.4.0-rc.1`；`@deepseek-ai/cordis` 为 `^4.0.1`。
-- **发布状态**：`0.10.0` 为待发布版本（未打 tag、未发布 npm/GitHub）；发布前请使用已发布的 `0.9.0-agency.3`。
+- **发布状态**：`0.10.0` 已发布（2026-12-31，annotated tag `v0.10.0`；npm latest `0.10.0`，GitHub Actions Trusted Publishing）；上一发布为 `0.9.0-agency.3`。
 - **先卸载/禁用原 `dsh-team-link`**：两者**不能并行启用**（功能重叠；同一 profile 只应启用一个团队插件），旧 `DSH_HOME/team-link` 数据目录保留不要删除。
 - **推荐安装**：`dsh plugin --profile web add dsh-team-agency@0.10.0`。
 - **手动 profile 配置**：在 profile `package.json` 的 `dependencies` 写 `"dsh-team-agency": "0.10.0"`（或本地包 `"file:vendor/dsh-team-agency-0.10.0.tgz"`），在 `dsh.profile.bundles` 加入 `"dsh-team-agency"`，并移除 `dsh-team-link`；按 DSH 常规安装/重启生效。
@@ -241,7 +241,7 @@ team_agency_watch action=disarm-team team=night-shift
 
 ## 兼容与安全要点
 
-- **宿主兼容**：`engines.dsh: ">=0.2.0-rc.1"` 覆盖 DSH 0.4.0-rc.1；7 条 `@deepseek-ai/dsh-*` peer 含 `^0.3.0-rc.1 || ^0.4.0-rc.1`，`evaluatePluginCompatibility` 对当前 manifest 返回 `undefined`（直接 PASS，无豁免）。本 fork 当前版本 `0.10.0`（尚未发布；最近已发布 `0.9.0-agency.3`）；旧宿主（0.3.x/0.2.x/0.1.x）请使用上游 `dsh-team-link` 对应版本或自测。
+- **宿主兼容**：`engines.dsh: ">=0.2.0-rc.1"` 覆盖 DSH 0.4.0-rc.1；7 条 `@deepseek-ai/dsh-*` peer 含 `^0.3.0-rc.1 || ^0.4.0-rc.1`，`evaluatePluginCompatibility` 对当前 manifest 返回 `undefined`（直接 PASS，无豁免）。本 fork 当前版本 `0.10.0`（已发布，2026-12-31；上一发布 `0.9.0-agency.3`）；旧宿主（0.3.x/0.2.x/0.1.x）请使用上游 `dsh-team-link` 对应版本或自测。
 - **安全纪律**：审批/配对/恢复/换届在确认服务缺席或超时时 fail-closed；工具只接受封闭枚举/白名单路径，不提供 shell/网络执行；消息与黑板文本统一经过 `wellFormed()` 处理（修复孤立代理项等不安全 Unicode）；令牌在回执中掩码；路由做鉴权且只读面板不写状态；默认不注册动态资源上下文，避免不必要的每回合快照增长。
 - **深链权限**：`dsh://session/<id>` 深链只注入目标会话的只读快照；协议注册脚本为 `register-protocol.ps1`，打开器为 `dsh-open.cmd`。
 
