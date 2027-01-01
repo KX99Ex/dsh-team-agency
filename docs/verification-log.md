@@ -6323,3 +6323,27 @@ FINAL_EXIT=0
 - **版本/文档**：`package.json` version 0.10.1（新增 `test:release` 并把 release-0101 追加进 `test:all`）；README 更新版本/发布状态、建队三条路+resident 不可手动 set-role、roster/summon 职责、workspace、send target、revive/revive-batch、resident 跨工作区、面板分组/读数/措辞与测试读数；CHANGELOG 顶部新增 0.10.1 条目；`docs/2026-10-15-store-compliance.md` §六 按规范化 LF 字节刷新（42 档；最大 `lib/index.js` 249,541 字节，余量 12,603）。
 - **环境说明**：测试依赖的 `node_modules` 用目录链接指向 `D:/HarnessWorkspace/Team_Lanyi/t-86/runtime/node_modules/@deepseek-ai`、`zod` 与 `t-86/deps/node_modules/schemastery`（不入 git；未改依赖目标）。host 测试的 `watchdog-disarm` 写 `<DSH_HOME>/team-agency/watchdog-disarm.json`，多次复跑须用全新隔离 `DSH_HOME`（首轮未隔离时 `wd-opt-arm` 残留导致 t-99 失败，隔离后全绿）。
 - **未做**：未发布 npm、未打/移动 tag、未改 live 安装、未读取/修改 0.10.0 release 包；git 提交/报告见 `D:/HarnessWorkspace/Team_Lanyi/t-171/report.md`。
+
+## 2027-01-01 · t-171 · 0.10.1 二次修复（reviewer B1–B11 + verifier 4 项 + 补充实证）
+
+- **范围**：同分支 `fix/0.10.1-t171` 追加 commit（基于 0fe1df0）；0.10.0 tag、npm、live 均未动。报告 `D:/HarnessWorkspace/Team_Lanyi/t-171/report.md`。
+- **修复内容**：
+  - **B1（P1）summon create(team) 复用既有 resident 被误销毁**：`lib/summon-tools.js` 区分本次新建 vs `createResident` 幂等复用的既有 resident（按 `listResidents` 先查既有记录及 id）；预检按既有 resident id 查绑定/role；同座位重试幂等成功返回（不调用 create/不写/不滚）；已绑别处 `already-member` 拒绝；复用后名册写失败只报「未回滚/未注销既有 resident」，仅本次新建才 retire+remove 回滚。另修空 role 预检 `checkBindPreconditions` 把 vacant role 误判 already 的缺陷（`lib/resident-team.js`）。
+  - **B2（P1）事务内 TOCTOU**：`commitBindResident`/`commitUnbindResident` 接 `caller`/`writerGate`/`expectedCreatedAt`，事务内先复检 `createdAt` 与 gate 再写；roster assign/unassign 与 summon create 均传入；确认期间 coordinator 换任 → write-denied/不落座，删队重建（createdAt 变）→ team-changed/不落座，新建 resident 回滚（复用不回滚）。
+  - **B3**：unassign 按 `team+role` 在全部绑定中精确匹配（不再取全局第一个绑定），多角色/多队普通会话可正确解绑。
+  - **B4**：assign/unassign 走 `readRoleName`/`readSessionId`（role `*`/控制字符/超长拒绝；session id 含换行/`|` 拒绝），零写入。
+  - **B5**：assign/unassign 纳入 resident caller 守卫（与其它 roster 写动作同口径，`resident-independent` 拒绝）。
+  - **B6（裁定）**：`sessions` 默认仅当前工作区同 cwd 会话；跨工作区必须 `scope=profile` + 人类确认（`scope=workspace` 下跨区 `workspaceId` 报 `scope-denied`）；`workspaceId` 过滤按 `registry.resolveBySession` 归属（同 cwd 两工作区不互混）；同 session 多队按查询 team 只标注该 team 绑定（不筛时列多绑定）；`resident-list/get` 的显式 `workspaceId` 仅当等于当前工作区免确认，跨区同样确认（取消 `confirmation-denied`、不返回内容）；`sessions` 输出会话列表（id/live/offline/cwd/team-role/total/nextCursor），不再误走 resident 列表。
+  - **B7**：普通会话 assign/set-role 校验真实存在（活动 `agents.get` 或 `sessionQuery.listSessions`；两处不可读 fail-closed），不存在拒绝并指路 `team_agency_roster action=sessions`，零写入。
+  - **B8**：assign 按 name 解析先 `resolveResident`（active）后全量 `listResidents` 兜底（含 retired/pending）；非 active 对 name/sessionId 均给出 `desired=retired` + `team_agency_roster action=resident-resume name=/sessionId=…` 指路。
+  - **B9**：`test/release-0101.test.mjs` 补齐 summon create(team) 缺权限/role 占用/写失败回滚断言（现 38 条），CHANGELOG 归属文案已改准。
+  - **B10**：`revive-batch` 0 项计数拆分 `liveCurrent`（`memberIsLive`）与 `otherCurrent`（非活非 dead：live-external 以外 deleted/retired/非 active 等），不再把其它状态冒充已活；文案含「其它非活非 dead 状态 N 人」。
+  - **B11**：锁定 alert+k=0 字面（「· 0 人读数不可得」）；新增断言 `t171-B11-alert-k0`。
+  - **verifier 4 项**：`sessions` 输出/筛选、retired name→resume 指路、missing-session 拒绝、summon 确认期 coordinator 切换已全部覆盖；另外 `writer=any` 下 assign/unassign/summon 入队仍强制仅现任 coordinator（文案明确「即使 policy.writer=any 也不绕过」）；`set-role` 保持既有 writer gate（`writer=any` 可用）。
+- **测试读数**：
+  - `test/release-0101.test.mjs` 现 **38 条**（`t171-` 前缀）：基线 e6a190a 实测 **1/38 passed, 37 failed, exit 1**（`red-baseline-release-0101.log`）；修复后 **38/38 passed, exit 0**（`green-release-0101.log`）。
+  - `test/summon-recover-shell.test.mjs` **13/13**（F6；resident 跨区 workspaceId 成功路径补 confirm；仍含 summon create-only/roster 生命周期/recover 0 项计数）。
+  - `host-half.test.mjs` **1878/0**（U22 fixture 改用真实存在的会话 `u22-outside` 作为新增 worker；断言数不变）；`client-half` **379/0**。
+  - 全量 `npm run test:all`（隔离全新 `DSH_HOME=t-171/test-home-fix6`，log `test-all-fix6.log`）**exit 0**：host 1878/0、client 379/0、adaptation-030 8/8、adaptation-040 5/5、agency-fork 30/30、ledger-io 10/10、addressing 7/7、task-flow 9/9、status-watch-f5 13/13、summon-recover-shell 13/13、security-fixes 44/44、lifecycle 22/22、policy-migration 15/15、release-0101 38/38。
+  - verifier `cases.mjs` 在临时 recheck 副本（当前 lib，仅把 V-reads 期望改为新建 resident-list 跨区 workspaceId 会多 1 次确认）**exit 0**：`sessions` 输出会话格式、missing-session 拒绝（`V-missing undefined`）、coordinator 切换 `V-coordinator-changed-during-confirm other false undefined`（未落座）；log `recheck-cases.log`。未改 verifier 原件。
+- **文档/版本**：README 同步 38 条/当前读数、coordinator-only、B1/B2/B3/B4/B5/B6/B7/B8/B10/B11 口径；CHANGELOG 0.10.1 条目更新；`docs/2026-10-15-store-compliance.md` §六按最终规范化 LF 字节重刷（42 档，最大 `lib/index.js` 249,541 字节，余量 12,603）；版本仍 0.10.1，未 publish/tag/live。

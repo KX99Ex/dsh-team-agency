@@ -48,9 +48,10 @@ function makePolicy(teams) {
 	let view = normalizePolicy({ ...DEFAULT_POLICY, teams: JSON.parse(JSON.stringify(teams)) });
 	return { get: () => view, peek: () => view, snapshot: () => ({ view, health: "ok", backend: "memory", rev: 1 }), placementLine: () => "存储：进程内存（测试）", transact: async (_rev, mutate) => { const draft = JSON.parse(JSON.stringify(view)); mutate(draft); view = normalizePolicy(draft); return { view }; } };
 }
-function makeRosterTool({ policy, lifecycle, registry, confirmAnswer = "确认" }) {
+function makeRosterTool({ policy, lifecycle, registry, confirmAnswer = "确认", agents = {}, sessions = ["session-coord", "session-worker-x", "session-self", "session-intruder"], sessionQuery = undefined }) {
 	let def = null;
 	const sync = { calls: 0 };
+	const agentsMap = new Map(Object.entries(agents));
 	const ctx = {
 		effect(fn) { fn(); },
 		tools: { register(d) { def = d; return () => {}; } },
@@ -59,7 +60,8 @@ function makeRosterTool({ policy, lifecycle, registry, confirmAnswer = "确认" 
 			if (key === "userQuestions") return { ask: async (payload) => ({ answers: [{ id: payload.questions[0].id, selected: [confirmAnswer] }] }) };
 			return undefined;
 		},
-		agents: { get: () => undefined },
+		agents: { get: (id) => agentsMap.get(id) },
+		sessionQuery: sessionQuery ?? { listSessions: async () => sessions.map((id) => ({ header: { id, cwd: WS1, createdAt: 1 } })) },
 		logger: { warn() {} },
 	};
 	registerRosterTool(ctx, policy, { sweep: async () => ({ lines: [] }) }, { sync: () => { sync.calls += 1; } }, { lifecycle });
@@ -80,7 +82,8 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 	check("t171-A1-roster-description: roster description 顶部写明三条建队路径（/team_session、upsert-team+set-role 普通会话、resident 不可手动 set-role；入队走 summon create(team)/roster assign）",
 		description.includes("/team_session") && description.includes("upsert-team") && description.includes("set-role") && description.includes("普通会话")
 			&& description.includes("resident-independent") && description.includes("team_agency_summon action=create") && description.includes("action=assign")
-			&& description.includes("team_agency_roster action=get") && description.includes("resident-list"));
+			&& description.includes("team_agency_roster action=get") && description.includes("resident-list")
+			&& description.includes("policy.writer=any") && description.includes("强制仅该队现任 coordinator"));
 	check("t171-A6-roster-params: roster 参数面含 workspace（团队黑板工作区）、name/sessionId/scope/workspaceId/limit/cursor；action 闭集含 assign/unassign/resident-*/workspaces/sessions",
 		props.workspace !== undefined && props.workspace.description.includes("绝对路径") && props.workspace.description.includes("team.workspace")
 			&& props.name !== undefined && props.sessionId !== undefined && props.scope !== undefined && props.workspaceId !== undefined && props.limit !== undefined && props.cursor !== undefined
@@ -90,9 +93,11 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 		createTeamHelp.includes("topic=create-team") && createTeamHelp.includes("/team_session") && createTeamHelp.includes("upsert-team") && createTeamHelp.includes("set-role")
 			&& createTeamHelp.includes("resident-independent") && createTeamHelp.includes("team_agency_summon") && createTeamHelp.includes("action=assign")
 			&& createTeamHelp.includes("scope=profile") && createTeamHelp.includes("workspaceId")
+			&& createTeamHelp.includes("policy.writer=any") && createTeamHelp.includes("强制仅")
 			&& helpText("send").includes("没有 target 参数") && helpText("send").includes("targetSessionId") && helpText("send").includes("targets")
 			&& helpText("summon").includes("只有 create") && helpText("summon").includes("team_agency_roster")
-			&& helpText("roster").includes("assign") && helpText("roster").includes("unassign") && helpText("roster").includes("resident-list")
+			&& helpText("summon").includes("policy.writer=any")
+			&& helpText("roster").includes("assign") && helpText("roster").includes("unassign") && helpText("roster").includes("resident-list") && helpText("roster").includes("policy.writer=any")
 			&& helpText("recover").includes("有活动代理") && helpText("recover").includes("prepare") && helpText("recover").includes("返回 0 项"));
 	// send tool: no `target` parameter; passing target yields a readable hint pointing at targetSessionId/targets
 	const tools = {};
@@ -197,7 +202,7 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 	const rolesNow = JSON.stringify(policy.get().teams[0].roles.map((r) => [r.role, r.current]));
 	check("t171-B8-assign-guards: assign 遇 role 非空缺拒绝、非现任 coordinator 拒绝、desired!=active 的 resident 拒绝、resident 已绑别处拒绝并明确指向先 unassign；全部零写入",
 		occupied.includes("非空缺") && occupied.includes("现任 session-worker-x")
-			&& foreignAssign.includes("只有现任协调者会话 session-coord 可写")
+			&& foreignAssign.includes("只允许该队现任 coordinator 会话 session-coord") && foreignAssign.includes("policy.writer=any")
 			&& inactive.includes("只有 active resident") && inactive.includes("resident-resume")
 			&& already.includes("已绑定团队 alpha 的角色 l1") && already.includes("action=unassign")
 			&& rolesNow === JSON.stringify([["coordinator", "session-coord"], ["worker-a", "session-worker-x"], ["worker-b", null], ["l1", "team-agency-resident-l1"]]));
@@ -221,6 +226,290 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 		unassignOrd.includes("已解绑") && unassignL1.includes("已解绑") && retired.includes("resident 成功") && policy.get().teams[0].roles.find((r) => r.role === "worker-a")?.current === null);
 }
 // ---------------------------------------------------------------------------
+// t-171 verifier fixes (sessions output/filter, missing session, retired-name
+// hint, coordinator-only seating, confirm-time coordinator TOCTOU)
+// ---------------------------------------------------------------------------
+{
+	const sessPolicy = makePolicy([
+		teamRow({ name: "blue", roles: [
+			{ role: "coordinator", current: "session-coord", history: [] },
+			{ role: "reader", current: "session-worker-x", history: [] },
+		], alerting: undefined }),
+		teamRow({ name: "red", roles: [
+			{ role: "coordinator", current: "session-coord", history: [] },
+		], alerting: undefined }),
+	]);
+	const sessIds = ["session-coord", "session-worker-x", "session-other", "team-agency-resident-l1", "session-far"];
+	const memberships = new Map([["session-coord", "A"], ["session-worker-x", "B"], ["session-other", "A"], ["team-agency-resident-l1", "B"], ["session-far", "C"]]);
+	const registry = {
+		list: () => [{ id: "A", title: "A", mainDirectory: WS1 }, { id: "B", title: "B", mainDirectory: WS1 }],
+		environments: { mainDirectory: () => WS1 },
+		resolveBySession: (id) => { const wid = memberships.get(id); return wid === undefined ? undefined : { id: wid, defaultEnvironmentId: "env-" + wid, mainDirectory: WS1 }; },
+	};
+	const lifecycleSess = { listResidents: () => [{ id: "team-agency-resident-l1", name: "l1", workspaceId: "B", desired: "active", actual: "idle", owner: "plugin" }], resolveResident: (n) => n === "l1" ? "team-agency-resident-l1" : undefined };
+	const { def: sessDef } = makeRosterTool({
+		policy: sessPolicy, lifecycle: lifecycleSess, registry,
+		agents: { "session-coord": { id: "session-coord", status: "idle", session: { header: { id: "session-coord", cwd: WS1 } } } },
+		sessionQuery: { listSessions: async () => sessIds.map((id) => ({ header: { id, cwd: id === "session-far" ? "/far" : WS1, createdAt: 1, title: id === "session-other" ? "Other" : "" } })) },
+	});
+	const blue = await safeText(() => sessDef.execute({ action: "sessions", team: "blue" }, execFor("session-coord")));
+	const red = await safeText(() => sessDef.execute({ action: "sessions", team: "red" }, execFor("session-coord")));
+	const allSess = await safeText(() => sessDef.execute({ action: "sessions" }, execFor("session-coord")));
+	const pageSess = await safeText(() => sessDef.execute({ action: "sessions", limit: 1, cursor: 1 }, execFor("session-coord")));
+	const wsA = await safeText(() => sessDef.execute({ action: "sessions", workspaceId: "A" }, execFor("session-coord")));
+	const wsB = await safeText(() => sessDef.execute({ action: "sessions", workspaceId: "B", scope: "profile" }, execFor("session-coord")));
+	const wsBNoScope = await safeText(() => sessDef.execute({ action: "sessions", workspaceId: "B" }, execFor("session-coord")));
+	const profileAll = await safeText(() => sessDef.execute({ action: "sessions", scope: "profile" }, execFor("session-coord")));
+	const { def: denySessDef } = makeRosterTool({
+		policy: sessPolicy, lifecycle: lifecycleSess, registry, confirmAnswer: "取消",
+		agents: { "session-coord": { id: "session-coord", status: "idle", session: { header: { id: "session-coord", cwd: WS1 } } } },
+		sessionQuery: { listSessions: async () => sessIds.map((id) => ({ header: { id, cwd: id === "session-far" ? "/far" : WS1, createdAt: 1 } })) },
+	});
+	const profileDenied = await safeText(() => denySessDef.execute({ action: "sessions", scope: "profile" }, execFor("session-coord")));
+	check("t171-D-sessions-format-filter: roster sessions 输出会话列表（非 resident 模板），含 id/live|cwd、live agents、total/nextCursor；team=blue 2 人、team=red 同一 session 标 red/coordinator（不标 blue）；无 team 时列出多绑定；workspaceId 按 registry.resolveBySession 归属过滤（同 cwd 的 A=2、B=2 不互混），分页 total 保持过滤后总数",
+		blue.includes("会话列表（本页 2 条 / 总计 2 条）") && !blue.includes("resident 列表") && blue.includes("session-coord") && blue.includes("session-worker-x") && blue.includes("live") && blue.includes("offline") && blue.includes("cwd=") && blue.includes("blue/coordinator") && blue.includes("blue/reader")
+			&& red.includes("会话列表（本页 1 条 / 总计 1 条）") && red.includes("session-coord") && red.includes("red/coordinator") && !red.includes("blue/coordinator")
+			&& allSess.includes("会话列表（本页 4 条 / 总计 4 条）") && allSess.includes("blue/coordinator、red/coordinator")
+		&& pageSess.includes("本页 1 条 / 总计 4 条") && pageSess.includes("下一页：cursor=2")
+		&& wsA.includes("会话列表（本页 2 条 / 总计 2 条）") && wsA.includes("session-coord") && wsA.includes("session-other") && !wsA.includes("session-worker-x")
+		&& wsB.includes("会话列表（本页 2 条 / 总计 2 条）") && wsB.includes("session-worker-x") && wsB.includes("team-agency-resident-l1") && !wsB.includes("session-other")
+		&& wsBNoScope.includes("scope-denied") && wsBNoScope.includes("scope=profile") && wsBNoScope.includes("当前工作区 A")
+		&& profileAll.includes("会话列表（本页 5 条 / 总计 5 条）") && profileAll.includes("session-far")
+		&& profileDenied.includes("confirmation-denied") && !profileDenied.includes("session-other"));
+	check("t171-B6-isolation: sessions 默认只列当前工作区同 cwd 会话（session-far 不在默认结果）；跨 workspaceId 在 scope=workspace 下报 scope-denied，scope=profile 需确认（确认后 A/B 归属按 registry 过滤；取消报 confirmation-denied 不泄露会话）",
+		allSess.includes("会话列表（本页 4 条 / 总计 4 条）") && !allSess.includes("session-far")
+			&& wsA.includes("总计 2 条") && !wsA.includes("session-worker-x")
+			&& wsB.includes("总计 2 条") && !wsB.includes("session-other") && wsB.includes("team-agency-resident-l1")
+			&& wsBNoScope.includes("scope-denied")
+			&& profileAll.includes("总计 5 条") && profileAll.includes("session-far")
+			&& profileDenied.includes("confirmation-denied") && !profileDenied.includes("session-other"));
+
+	const mp = makePolicy([teamRow({ roles: [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "worker-a", current: null, history: [] },
+	] })]);
+	const { def: mdef } = makeRosterTool({ policy: mp, lifecycle: { listResidents: () => [] }, sessions: ["session-coord"] });
+	const badAssign = await safeText(() => mdef.execute({ action: "assign", session: "missing-session", team: "alpha", role: "ghost" }, execFor("session-coord")));
+	const badSetRole = await safeText(() => mdef.execute({ action: "set-role", team: "alpha", role: "ghost2", session: "missing-session" }, execFor("session-coord")));
+	check("t171-B8-missing-session: assign 与 set-role 都校验普通会话真实存在（活动 agents 或 sessionQuery.listSessions）；missing-session 被拒并指路 team_agency_roster action=sessions，零写入（不建 ghost/ghost2 角色）",
+		badAssign.includes("不存在") && badAssign.includes("team_agency_roster action=sessions") && badSetRole.includes("不存在") && badSetRole.includes("team_agency_roster action=sessions")
+			&& !mp.get().teams[0].roles.some((r) => r.role === "ghost" || r.role === "ghost2"));
+
+	const rp = makePolicy([teamRow({ roles: [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "worker-a", current: null, history: [] },
+	] })]);
+	const retiredLifecycle = { listResidents: () => [{ id: "team-agency-resident-r1", name: "iris", workspaceId: "ws-a", desired: "retired", actual: "offline", owner: "none" }], resolveResident: () => undefined };
+	const { def: rdef } = makeRosterTool({ policy: rp, lifecycle: retiredLifecycle });
+	const byName = await safeText(() => rdef.execute({ action: "assign", team: "alpha", name: "iris", role: "worker-a" }, execFor("session-coord")));
+	const byId = await safeText(() => rdef.execute({ action: "assign", team: "alpha", sessionId: "team-agency-resident-r1", role: "worker-a" }, execFor("session-coord")));
+	check("t171-B8-retired-name-hint: retired resident 按 name 与 sessionId 指派都给出同一指路（desired=retired、只有 active resident 可入队、先 team_agency_roster action=resident-resume name=/sessionId=），name 路径不再只说去 list；零写入",
+		byName.includes("desired=retired") && byName.includes("team_agency_roster action=resident-resume name=iris") && byName.includes("只有 active resident")
+			&& byId.includes("desired=retired") && byId.includes("team_agency_roster action=resident-resume sessionId=team-agency-resident-r1") && byId.includes("只有 active resident")
+			&& rp.get().teams[0].roles.every((r) => r.role === "coordinator" || r.current === null));
+
+	const anyTeam = teamRow({ policy: { writer: "any" }, roles: [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "worker-a", current: null, history: [] },
+		{ role: "worker-b", current: "session-worker-x", history: [{ session: "session-worker-x", from: 1, until: null }] },
+	] });
+	const ap = makePolicy([anyTeam]);
+	const { def: adef } = makeRosterTool({ policy: ap, lifecycle: { listResidents: () => [] }, sessions: ["session-coord", "session-worker-x"] });
+	const anyAssign = await safeText(() => adef.execute({ action: "assign", team: "alpha", session: "session-worker-x", role: "worker-a" }, execFor("session-worker-x")));
+	const anyUnassign = await safeText(() => adef.execute({ action: "unassign", team: "alpha", session: "session-worker-x" }, execFor("session-worker-x")));
+	const anyLifecycle = { createResident: async () => ({ id: "team-agency-resident-nope", name: "nope", workspaceId: "ws-a", desired: "active", actual: "idle", owner: "plugin" }), retireResident: async () => ({}), removeResident: async () => ({}) };
+	const anySummon = await runSummonAction({ args: { action: "create", name: "nope", workspaceId: "ws-a", team: "alpha", role: "new-seat" }, policy: ap, lifecycle: anyLifecycle, exec: execFor("session-worker-x"), confirm: async () => true, roster: { writeRosterMirror: async () => ({ ok: true }), sections: { sync() {} } } });
+	check("t171-B-gate-coordinator-only: 即使 policy.writer=any，assign/unassign/summon create(team) 仍强制仅该队现任 coordinator 可调用（非 coordinator 被拒，文案含 policy.writer=any；summon 为 write-denied 且零建会话/零入队），零写入",
+		anyAssign.includes("只允许该队现任 coordinator 会话 session-coord") && anyAssign.includes("policy.writer=any")
+			&& anyUnassign.includes("只允许该队现任 coordinator 会话 session-coord")
+			&& anySummon.ok === false && anySummon.error.code === "write-denied" && anySummon.error.message.includes("只允许该队现任 coordinator")
+			&& ap.get().teams[0].roles.find((r) => r.role === "worker-a").current === null
+			&& ap.get().teams[0].roles.find((r) => r.role === "worker-b").current === "session-worker-x"
+			&& !ap.get().teams[0].roles.some((r) => r.role === "new-seat"));
+
+	const tp = makePolicy([teamRow({ roles: [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "worker", current: null, history: [] },
+	] })]);
+	const tCalls = [];
+	const tl = {
+		createResident: async (args, exec, confirm) => { tCalls.push("create"); const ok = await confirm({ action: "create", name: args.name, workspaceId: args.workspaceId, desired: "active" }); if (!ok) throw Object.assign(new Error("拒绝"), { code: "confirmation-denied" }); return { id: "team-agency-resident-toctou", name: args.name, workspaceId: args.workspaceId, desired: "active", actual: "idle", owner: "plugin" }; },
+		retireResident: async (args) => { tCalls.push("retire:" + args.name); return { id: "team-agency-resident-toctou", name: args.name, desired: "retired" }; },
+		removeResident: async (args) => { tCalls.push("remove:" + args.name); return { removed: true }; },
+	};
+	const tRes = await runSummonAction({
+		args: { action: "create", name: "fern", workspaceId: "ws-a", team: "alpha", role: "newseat" }, policy: tp, lifecycle: tl, exec: execFor("session-coord"),
+		confirm: async () => { await tp.transact(undefined, (draft) => { draft.teams.find((t) => t.name === "alpha").roles.find((r) => r.role === "coordinator").current = "session-other"; }); return true; },
+		roster: { writeRosterMirror: async () => ({ ok: true }), sections: { sync() {} } },
+	});
+	check("t171-B7-toctou-coordinator-change: summon create(team) 确认期间 coordinator 从 session-coord 换成 session-other ⇒ 确认返回后事务内 writerGate 复检失败（write-denied），不落座；新 resident fern 被回滚 retire+remove，不留半成品/不建 newseat 角色",
+		tRes.ok === false && tRes.error.code === "roster-write-failed" && tRes.error.message.includes("已回滚") && tRes.error.message.includes("写前复检")
+			&& tCalls.join(",") === "create,retire:fern,remove:fern"
+			&& tp.get().teams[0].roles.find((r) => r.role === "coordinator").current === "session-other"
+			&& !tp.get().teams[0].roles.some((r) => r.role === "newseat"));
+}
+// ---------------------------------------------------------------------------
+// t-171 reviewer B1/B2/B3/B4/B5/B6 (existing-resident rollback safety, TOCTOU,
+// multi-binding unassign, validation, resident caller guard, cross-workspace gate)
+// ---------------------------------------------------------------------------
+{
+	// B1: a pre-existing (idempotent createResident) resident must never be rolled back / destroyed.
+	const teamId = "team-agency-resident-l1";
+	const p1 = makePolicy([
+		teamRow({ name: "alpha", roles: [
+			{ role: "coordinator", current: "session-coord", history: [] },
+			{ role: "l1", current: teamId, history: [{ session: teamId, from: 1, until: null }] },
+		] }),
+		teamRow({ name: "beta", roles: [{ role: "coordinator", current: "session-coord", history: [] }] }),
+	]);
+	let residents1 = [{ id: teamId, name: "l1", workspaceId: "ws-b", desired: "active", actual: "idle", owner: "plugin" }];
+	const calls1 = [];
+	const lc1 = {
+		listResidents: () => residents1.map((r) => ({ ...r })),
+		resolveResident: (name) => residents1.find((r) => r.name === name && r.desired === "active")?.id,
+		createResident: async (args) => { calls1.push("create:" + args.name); const existing = residents1.find((r) => r.name === args.name && r.desired === "active"); return existing === undefined ? null : { ...existing }; },
+		retireResident: async (args) => { calls1.push("retire:" + args.name); residents1 = residents1.map((r) => r.name === args.name ? { ...r, desired: "retired", actual: "offline" } : r); return { name: args.name, desired: "retired" }; },
+		removeResident: async (args) => { calls1.push("remove:" + args.name); residents1 = residents1.filter((r) => r.name !== args.name); return { removed: true }; },
+	};
+	const roster1 = { writeRosterMirror: async () => ({ ok: true }), sections: { sync() {} } };
+	const createWith = (name, team, role) => runSummonAction({ args: { action: "create", name, workspaceId: "ws-b", team, role }, policy: p1, lifecycle: lc1, exec: execFor("session-coord"), confirm: async () => true, roster: roster1 });
+	const crossBind = await createWith("l1", "beta", "l1");
+	const afterCross = { calls: calls1.length, residents: residents1.length, alpha: p1.get().teams.find((t) => t.name === "alpha").roles.find((r) => r.role === "l1")?.current };
+	const sameSeat = await createWith("l1", "alpha", "l1");
+	const afterSame = { calls: calls1.length, residents: residents1.length };
+	check("t171-B1-reuse-no-destroy: 既有 resident l1 已绑 alpha/l1，再 create(team=beta,role=l1) 预检按既有 resident id 发现已绑别处 ⇒ already-member 拒绝，create/retire/remove 全未调用、l1 仍在生命周期且 alpha/l1 现任保持；同座位重试 create(team=alpha,role=l1) 按幂等成功返回（不调用 create、不写、不滚）",
+		crossBind.ok === false && crossBind.error.code === "already-member" && afterCross.calls === 0 && afterCross.residents === 1 && afterCross.alpha === teamId
+			&& sameSeat.ok === true && sameSeat.idempotent === true && sameSeat.message.includes("幂等") && afterSame.calls === 0 && afterSame.residents === 1);
+
+	const p2 = makePolicy([teamRow({ name: "alpha", roles: [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "r2", current: null, history: [] },
+	] })]);
+	let residents2 = [{ id: "team-agency-resident-l2", name: "l2", workspaceId: "ws-b", desired: "active", actual: "idle", owner: "plugin" }];
+	const calls2 = [];
+	const lc2 = {
+		listResidents: () => residents2.map((r) => ({ ...r })),
+		resolveResident: (name) => residents2.find((r) => r.name === name && r.desired === "active")?.id,
+		createResident: async (args, exec, confirm) => { calls2.push("create:" + args.name); await confirm({ action: "create", name: args.name, workspaceId: args.workspaceId, desired: "active" }); return { ...residents2.find((r) => r.name === args.name) }; },
+		retireResident: async (args) => { calls2.push("retire:" + args.name); return { desired: "retired" }; },
+		removeResident: async (args) => { calls2.push("remove:" + args.name); return { removed: true }; },
+	};
+	const failReuse = await runSummonAction({
+		args: { action: "create", name: "l2", workspaceId: "ws-b", team: "alpha", role: "r2" }, policy: p2, lifecycle: lc2, exec: execFor("session-coord"),
+		confirm: async () => { await p2.transact(undefined, (draft) => { draft.teams.find((t) => t.name === "alpha").roles.find((r) => r.role === "coordinator").current = "session-other"; }); return true; },
+		roster: { writeRosterMirror: async () => ({ ok: true }), sections: { sync() {} } },
+	});
+	check("t171-B1-reuse-failure-no-rollback: 既有未绑定 resident l2 经 create(team) 复用后遇名册写失败：只报「未回滚/未注销既有 resident」，不调用 retire/remove、l2 仍在生命周期、role r2 未落座（仅本次新建才回滚）",
+		failReuse.ok === false && failReuse.error.code === "roster-write-failed" && failReuse.error.message.includes("未回滚") && failReuse.error.message.includes("既有 resident")
+			&& calls2.join(",") === "create:l2" && residents2.length === 1 && p2.get().teams[0].roles.find((r) => r.role === "r2")?.current === null);
+
+	// B2: team deleted/recreated (createdAt changed) during the create confirmation.
+	const p3 = makePolicy([teamRow({ roles: [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "worker", current: null, history: [] },
+	] })]);
+	const calls3 = [];
+	const lc3 = {
+		listResidents: () => [],
+		createResident: async (args, exec, confirm) => { calls3.push("create"); await confirm({ action: "create", name: args.name, desired: "active" }); return { id: "team-agency-resident-recreated", name: args.name, workspaceId: args.workspaceId, desired: "active", actual: "idle", owner: "plugin" }; },
+		retireResident: async () => { calls3.push("retire"); return { desired: "retired" }; },
+		removeResident: async () => { calls3.push("remove"); return { removed: true }; },
+	};
+	const recreated = await runSummonAction({
+		args: { action: "create", name: "reed", workspaceId: "ws-a", team: "alpha", role: "newseat" }, policy: p3, lifecycle: lc3, exec: execFor("session-coord"),
+		confirm: async () => { await p3.transact(undefined, (draft) => { const old = draft.teams.find((t) => t.name === "alpha"); draft.teams = draft.teams.map((t) => t.name === "alpha" ? { ...JSON.parse(JSON.stringify(old)), createdAt: old.createdAt + 5000 } : t); }); return true; },
+		roster: { writeRosterMirror: async () => ({ ok: true }), sections: { sync() {} } },
+	});
+	check("t171-B2-toctou-team-recreated: summon create(team) 确认期间团队被删队重建（同名但 createdAt 变化）⇒ 事务内 createdAt 复检失败，不落座并回滚本次新建 resident（retire+remove），重建后的团队无 newseat 角色",
+		recreated.ok === false && recreated.error.code === "roster-write-failed" && recreated.error.message.includes("createdAt")
+			&& calls3.join(",") === "create,retire,remove" && !p3.get().teams.find((t) => t.name === "alpha").roles.some((r) => r.role === "newseat"));
+
+	// B3: unassign a non-first binding of a multi-team ordinary session.
+	const bp3 = makePolicy([
+		teamRow({ name: "alpha", roles: [
+			{ role: "coordinator", current: "session-coord", history: [] },
+			{ role: "worker-a", current: "session-worker-x", history: [{ session: "session-worker-x", from: 1, until: null }] },
+		] }),
+		teamRow({ name: "beta", roles: [
+			{ role: "coordinator", current: "session-coord", history: [] },
+			{ role: "worker-b", current: "session-worker-x", history: [{ session: "session-worker-x", from: 2, until: null }] },
+		] }),
+	]);
+	const { def: bdef } = makeRosterTool({ policy: bp3, lifecycle: { listResidents: () => [] }, sessions: ["session-coord", "session-worker-x"] });
+	const unBeta = await safeText(() => bdef.execute({ action: "unassign", team: "beta", session: "session-worker-x" }, execFor("session-coord")));
+	check("t171-B3-unassign-nonfirst-binding: 普通会话 session-worker-x 同时为 alpha/worker-a（全局第一个绑定）与 beta/worker-b 现任：unassign team=beta（role 省略按本队唯一现任推断）成功解绑 beta/worker-b，alpha/worker-a 保持（不再用全局第一个绑定报 not-member）",
+		unBeta.includes("已解绑") && bp3.get().teams.find((t) => t.name === "beta").roles.find((r) => r.role === "worker-b").current === null
+			&& bp3.get().teams.find((t) => t.name === "alpha").roles.find((r) => r.role === "worker-a").current === "session-worker-x");
+
+	// B4: validation parity with set-role.
+	const vp4 = makePolicy([teamRow({ roles: [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "worker-a", current: null, history: [] },
+	] })]);
+	const { def: vdef } = makeRosterTool({ policy: vp4, lifecycle: { listResidents: () => [] }, sessions: ["session-coord", "session-worker-x"] });
+	const starRole = await safeText(() => vdef.execute({ action: "assign", team: "alpha", session: "session-worker-x", role: "*" }, execFor("session-coord")));
+	const weirdSid = await safeText(() => vdef.execute({ action: "assign", team: "alpha", session: "weird|id", role: "worker-a" }, execFor("session-coord")));
+	const controlRole = await safeText(() => vdef.execute({ action: "unassign", team: "alpha", session: "session-worker-x", role: "bad\nrole" }, execFor("session-coord")));
+	check("t171-B4-assign-unassign-validation: assign/unassign 走 readRoleName/readSessionId 校验：role='*' 拒绝、含换行控制字符的 role 拒绝、含 | 的 session id 拒绝，全部零写入（不留非法角色/现任）",
+		starRole.includes("角色名不能是 *") && weirdSid.includes("session 不能包含换行或 | 字符") && controlRole.includes("角色名不能包含控制字符或换行")
+			&& vp4.get().teams[0].roles.every((r) => r.role === "coordinator" || r.current === null));
+
+	// B5: resident caller cannot call assign/unassign (same guard as other roster writes).
+	const rp5 = makePolicy([teamRow({ roles: [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "worker-a", current: null, history: [] },
+	] })]);
+	const { def: resCallerDef } = makeRosterTool({ policy: rp5, lifecycle: { listResidents: () => [], assertNotResident(id) { if (id.startsWith("team-agency-resident-")) throw Object.assign(new Error("resident-independent"), { code: "resident-independent" }); } }, sessions: ["session-coord", "session-worker-x"] });
+	const residentCallerAssign = await safeText(() => resCallerDef.execute({ action: "assign", team: "alpha", session: "session-worker-x", role: "worker-a" }, execFor("team-agency-resident-coord")));
+	const residentCallerUnassign = await safeText(() => resCallerDef.execute({ action: "unassign", team: "alpha", session: "session-worker-x", role: "worker-a" }, execFor("team-agency-resident-coord")));
+	check("t171-B5-resident-caller-guard: resident 会话调用 assign/unassign 被与其它名册写动作相同的 resident 守卫拒绝（文案含 resident 会话不能作为团队成员/协调者 + resident-independent），零写入",
+		residentCallerAssign.includes("resident 会话不能作为团队成员/协调者执行该操作") && residentCallerAssign.includes("resident-independent")
+			&& residentCallerUnassign.includes("resident 会话不能作为团队成员/协调者执行该操作")
+			&& rp5.get().teams[0].roles.find((r) => r.role === "worker-a").current === null);
+
+	// B6: cross-workspace workspaceId must go through confirmation for resident-list/get.
+	const rp6 = makePolicy([teamRow({ roles: [{ role: "coordinator", current: "session-coord", history: [] }] })]);
+	const rec6 = [{ id: "team-agency-resident-rb", name: "rb", workspaceId: "ws-b", desired: "active", actual: "idle", owner: "plugin" }];
+	const lc6 = { listResidents: () => rec6, resolveResident: (n) => n === "rb" ? "team-agency-resident-rb" : undefined };
+	const reg6 = { list: () => [{ id: "ws-a", mainDirectory: WS1 }, { id: "ws-b", mainDirectory: WS2 }], resolveBySession: () => ({ id: "ws-a" }) };
+	const { def: allowDef6 } = makeRosterTool({ policy: rp6, lifecycle: lc6, registry: reg6 });
+	const { def: denyDef6 } = makeRosterTool({ policy: rp6, lifecycle: lc6, registry: reg6, confirmAnswer: "取消" });
+	const listCross = await safeText(() => allowDef6.execute({ action: "resident-list", workspaceId: "ws-b" }, execFor("session-coord")));
+	const getCross = await safeText(() => allowDef6.execute({ action: "resident-get", name: "rb", workspaceId: "ws-b" }, execFor("session-coord")));
+	const listCrossDenied = await safeText(() => denyDef6.execute({ action: "resident-list", workspaceId: "ws-b" }, execFor("session-coord")));
+	const getCrossDenied = await safeText(() => denyDef6.execute({ action: "resident-get", name: "rb", workspaceId: "ws-b" }, execFor("session-coord")));
+	check("t171-B6-resident-workspaceId-confirm: resident-list/get 显式 workspaceId=ws-b ≠ 当前 ws-a 时走人类确认：确认后可读；取消返回 confirmation-denied 且不返回 resident 记录内容（不再零弹窗读别区）",
+		listCross.includes("name=rb") && getCross.includes("name=rb")
+			&& listCrossDenied.includes("confirmation-denied") && !listCrossDenied.includes("name=rb")
+			&& getCrossDenied.includes("confirmation-denied") && !getCrossDenied.includes("desired=active"));
+
+	// B7/B9: summon create(team) non-coordinator / occupied role / rollback guards live in release-0101 too.
+	const gp7 = makePolicy([teamRow({ roles: [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "worker-a", current: "session-worker-x", history: [{ session: "session-worker-x", from: 1, until: null }] },
+		{ role: "worker-b", current: null, history: [] },
+	] })]);
+	const gCalls = [];
+	let gResidents = [];
+	const gl7 = {
+		listResidents: () => gResidents.map((r) => ({ ...r })),
+		createResident: async (args, exec, confirm) => { gCalls.push("create:" + args.name); const ok = await confirm({ action: "create", name: args.name, workspaceId: args.workspaceId, desired: "active" }); if (!ok) throw Object.assign(new Error("拒绝"), { code: "confirmation-denied" }); const rec = { id: "team-agency-resident-g1", name: args.name, workspaceId: args.workspaceId, desired: "active", actual: "idle", owner: "plugin" }; gResidents.push(rec); return rec; },
+		retireResident: async (args) => { gCalls.push("retire:" + args.name); gResidents = gResidents.map((r) => r.name === args.name ? { ...r, desired: "retired" } : r); return { name: args.name, desired: "retired" }; },
+		removeResident: async (args) => { gCalls.push("remove:" + args.name); gResidents = gResidents.filter((r) => r.name !== args.name); return { removed: true }; },
+	};
+	const gRoster = { writeRosterMirror: async () => ({ ok: true }), sections: { sync() {} } };
+	const foreignCreate = await runSummonAction({ args: { action: "create", name: "g1", workspaceId: "ws-a", team: "alpha", role: "worker-b" }, policy: gp7, lifecycle: gl7, exec: execFor("session-intruder"), confirm: async () => true, roster: gRoster });
+	const occupiedCreate = await runSummonAction({ args: { action: "create", name: "g2", workspaceId: "ws-a", team: "alpha", role: "worker-a" }, policy: gp7, lifecycle: gl7, exec: execFor("session-coord"), confirm: async () => true, roster: gRoster });
+	const callsBeforeRollback = gCalls.slice();
+	const failingPolicy = { get: () => gp7.get(), transact: async () => { throw Object.assign(new Error("simulated roster write failure"), { code: "write-failed" }); } };
+	const rollbackCreate = await runSummonAction({ args: { action: "create", name: "g3", workspaceId: "ws-a", team: "alpha", role: "worker-b" }, policy: failingPolicy, lifecycle: gl7, exec: execFor("session-coord"), confirm: async () => true, roster: gRoster });
+	check("t171-B7-summon-create-team-guards: release-0101 覆盖 summon create(team) 缺权限（非 coordinator → write-denied，createResident 0 次）、role 占用（role-occupied，createResident 0 次）与名册写失败回滚（retire+remove，resident 不残留、role 未落座，createResident 1 次）",
+		foreignCreate.ok === false && foreignCreate.error.code === "write-denied" && occupiedCreate.ok === false && occupiedCreate.error.code === "role-occupied"
+			&& callsBeforeRollback.length === 0 && rollbackCreate.ok === false && rollbackCreate.error.code === "roster-write-failed" && rollbackCreate.error.message.includes("已回滚")
+			&& gCalls.join(",") === "create:g3,retire:g3,remove:g3" && gResidents.length === 0
+			&& !gp7.get().teams[0].roles.some((r) => r.role === "worker-b" && r.current !== null));
+}
+// ---------------------------------------------------------------------------
 // A: neutral team hints (no biased "先用 upsert-team 建队" left in lib)
 // ---------------------------------------------------------------------------
 {
@@ -237,7 +526,8 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 		README.includes("0.10.1") && README.includes("/team_session") && README.includes("resident-independent") && README.includes("team_agency_roster action=assign")
 			&& README.includes("team_agency_summon action=create") && README.includes("workspace") && README.includes("targetSessionId") && README.includes("没有 `target` 参数")
 			&& README.includes("dead/unloaded") && README.includes("team_agency_rotate action=prepare") && README.includes("revive-batch")
-			&& README.includes("scope=profile") && README.includes("workspaceId") && README.includes("按当前会话所属") && README.includes("session id"));
+			&& README.includes("scope=profile") && README.includes("workspaceId") && README.includes("按当前会话所属") && README.includes("session id")
+			&& README.includes("policy.writer=any") && README.includes("强制仅该队现任 coordinator") && README.includes("scope-denied") && README.includes("confirmation-denied"));
 }
 // ---------------------------------------------------------------------------
 // C: read-surface per-member liveness by own session id (cross-cwd + self)
@@ -357,9 +647,11 @@ const summaryOf = (items, team) => items.find((i) => i.id === "team-agency-roste
 		s0.includes("全员正常（6 人）") && s1.includes("已读 5 人正常 · 1 人读数不可得") && s5.includes("已读 1 人正常 · 5 人读数不可得") && s6.includes("全员读数不可得（6 人）"));
 	const alertUnknown = sum(1, { deadOne: true });
 	const pendingUnknown = sum(1, { pending: true });
+	const alertNoUnknown = sum(0, { deadOne: true });
 	check("t171-C12-alert-pending: 有告警+未知 →「{n} 人需关注（另 {m−n−k} 人已读正常）· {k} 人读数不可得」；有 pending+未知 → n 计待确认人、另计已读正常与未知；保证 m≥n+k（m=6：n=1,k=1,ok=4；pending：n=1,k=1,ok=4 且含待你确认换届 1 项）",
 		alertUnknown.includes("alpha：1 人需关注（另 4 人已读正常）· 1 人读数不可得") && pendingUnknown.includes("alpha：1 人需关注（另 4 人已读正常）· 1 人读数不可得 · 待你确认换届 1 项")
 			&& pendingUnknown.includes("静音 否"));
+	check("t171-B11-alert-k0: 有告警且 k=0 时汇总按模板保留「· 0 人读数不可得」（m=6：n=1、ok=5、k=0），锁定当前字面行为", alertNoUnknown.includes("alpha：1 人需关注（另 5 人已读正常）· 0 人读数不可得"));
 	// i18n templates exist in both dictionaries
 	check("t171-C12-i18n: client.js 中英文两套字典均含新模板 activitiesRosterTeamLine / activitiesRosterParams / activitiesRosterParamsUnknown / activitiesRosterOkSome / activitiesRosterAllUnknown / activitiesRosterSummary(带 {ok}/{k}) / activitiesRosterPendingCount / activitiesRosterMutedYes|No",
 		(SOURCE.match(/activitiesRosterTeamLine:/gu) ?? []).length === 2 && (SOURCE.match(/activitiesRosterParams:/gu) ?? []).length === 2

@@ -11309,7 +11309,7 @@ check("U22 描述面（模型可见）: 新动词进 action 枚举，描述正�
 // ensure 只在 attach 与 arm-team 两处跑，新队因此没人跑过它，正是「建队早于 auto 功能的老团队」那个
 // 零注册态。判据仍是「该队此刻零注册」，守的还是原来那件事：否则「新增一条」会被别处补挂的旧行顶替。
 const U22_ARM = "u22-arm-fresh";
-const U22_ARM_WORKER = "u22-worker-c";
+const U22_ARM_WORKER = U22_OUTSIDE;
 const u22Roster = u22Env.tool("team_agency_roster");
 await u22Roster.execute({ action: "upsert-team", team: U22_ARM }, execFor(u22Env.senderAgent));
 await u22Roster.execute({ action: "set-role", team: U22_ARM, role: "worker-a", session: U22_ARM_WORKER }, execFor(u22Env.senderAgent));
