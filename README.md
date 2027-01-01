@@ -157,7 +157,7 @@ team_agency_recover action=reappoint team=night-shift role=builder
 
 - `rotate prepare` 发一次性令牌（30 分钟有效）并广播冻结；继任者用 `claim` 认领；`prepare-batch` 只能由该队现任协调者发起，整批令牌 2 小时有效。
 - `recover revive` **只用于「现任无活动代理（dead/unloaded）」**：复活当前现任会话本身（仅插件自建且符合 `team-agency-...`（或导入的 `team-link-...`）id 规则，身份不变、roster 不动）；**现任还有活动代理时拒绝**——它本来就不需要恢复，**换人请走 `team_agency_rotate action=prepare`**（或 `team_agency_recover action=reappoint`）。首次弹窗提供“执行恢复 / 对此会话不再询问 / 取消”，选免问并成功后写入 `revive-consents.json`，同 team+role+session 后续自动跳过确认框。
-- `recover revive-batch` 只批量恢复本队 dead 现任（`mode=resume|auto`；`live-external` 视为活、`deleted`/`retired` 不入选；非现任成员只读候选不恢复）；**返回 0 项时说明原因与计数**（生命周期成员数/当前角色现任数/其中已活/dead 现任/roles 过滤/最终候选），不是只丢一句空结果。
+- `recover revive-batch` 只批量恢复本队 dead 现任。**roster 是团队成员事实源**：候选 = 本队 roster 当前角色现任（`team.roles[].current`）∩ **全量 lifecycle 记录**（`listResidents()` resident 池 + `listMembers()` 成员行，均不按 team 过滤）按 session id 匹配，role 取自 roster 角色。`roster assign` 入队的 resident 的生命周期 `team` 字段保持空/旧值也照样计入；普通会话现任（如 coordinator，不在生命周期池）单列为非生命周期、不可由生命周期恢复；候选只来自生命周期记录，dead 判定沿用 `isDeadCandidate`（`live-external` 视为活、`deleted`/`retired`/`removed` 不入选）。`mode=resume|auto`：resident 候选经 `lifecycle.resumeResident({sessionId})` 立即恢复（`desired=active` 的 resident 本就带启动恢复授权 `autoRevive=true`），生命周期成员行按 `mode` 走 `resumeMember` 或 `setMemberAuto(enabled:true)`；非现任成员只读候选、不弹框不恢复。**返回 0 项时说明原因与分列计数**：roster 现任 N 人 / 其中生命周期 resident 成员 M 条（已活 / dead 现任 / 其它非活非 dead）/ 非生命周期现任（普通会话，不可由生命周期恢复）/ roles 过滤 / 最终候选 C，不是只丢一句空结果。
 - 没有确认服务、超时、取消、模型/preset 组装不全或写前复检失败时全部 fail-closed；`reappoint` 必须由人类确认。
 
 ### 6. 招 resident 与名册 / resident 管理
@@ -232,7 +232,7 @@ team_agency_watch action=disarm-team team=night-shift
 | `team_agency_team_append` | `team`、`file=decisions|discipline|tasks`、`line`、`baseHash?`、`kind?`、`task?` | 写黑板：decisions 只追加；discipline 整文件替换带乐观锁；tasks 追加任务主张 |
 | `team_agency_team_archive` | `team`、`file=decisions|tasks`、`keepTail?`（默认 200） | 显式归档旧行到 `archive/`（只搬不删，号不回卷） |
 | `team_agency_rotate` | `action=prepare|prepare-batch|claim`；`team`、`role`、`successor`、`handoff`、`token`、`note` | 两阶段换届：一次性令牌 + 信任迁移/吊销；批量仅现任协调者 |
-| `team_agency_recover` | `action=revive|reappoint|revive-batch|auto|gc`；`team`、`role`、`roles`、`mode`、`scope`、`expectedRevision`、`sessionId` | `revive` **只用于现任无活动代理（dead/unloaded）**；现任有活动代理时拒绝，换人走 `team_agency_rotate action=prepare`（或 `reappoint`）。批量恢复 dead 现任（live-external 视为活、deleted 不入选；**0 项时说明原因/计数**）、成员启动恢复授权查询/启停；`gc` 未实现（GC 后端尚未接线，仅返回 unsupported，列为 t-81 遗留项） |
+| `team_agency_recover` | `action=revive|reappoint|revive-batch|auto|gc`；`team`、`role`、`roles`、`mode`、`scope`、`expectedRevision`、`sessionId` | `revive` **只用于现任无活动代理（dead/unloaded）**；现任有活动代理时拒绝，换人走 `team_agency_rotate action=prepare`（或 `reappoint`）。批量恢复 dead 现任：roster 当前角色现任 ∩ 全量 lifecycle 记录（`listResidents` resident 池 + `listMembers` 成员行，均不按 team 过滤）按 session id 匹配，role 用 roster 角色；assigned resident 的 team 字段为空/旧值仍计入，普通会话现任（coordinator 等）不算候选；resident 经 `resumeResident`、成员行按 mode 走 `resumeMember`/`setMemberAuto`（live-external 视为活、deleted/retired 不入选；**0 项时说明原因与分列计数**）；成员启动恢复授权查询/启停；`gc` 未实现（GC 后端尚未接线，仅返回 unsupported，列为 t-81 遗留项） |
 | `team_agency_summon` | `action=create`（唯一动作）；`name`、`workspaceId`、`preset`、`provider`、`model`、`team?`、`role?` | 招人（新建 resident 会话）：新建后可选 `team`/`role` 直接入队（`role` 默认=`name`；不指定 `team`=无队；指定 `team` 须已存在、调用者=该队现任 coordinator、role 须空缺）；不迁移 pairs/信任，名册写失败回滚/明确报未入队；查询/管理 resident、assign/unassign、workspaces/sessions 全部在 `team_agency_roster` |
 
 ## 配置
@@ -297,7 +297,7 @@ node test/summon-recover-shell.test.mjs # F6 summon 壳层 + recover lifecycle �
 node test/security-fixes.test.mjs       # t-85 B2/B3/S1 + R2：B3-R 地址任期绑定、幂等重试、权威快照
 node test/lifecycle.test.mjs            # A2 lifecycle 引擎（隔离 profile 桩）
 node test/policy-migration.test.mjs     # A1 单写策略/离线迁移
-node test/release-0101.test.mjs         # t-171 0.10.1：名册/招人/面板读数/文本与复核修复回归（42 条）
+node test/release-0101.test.mjs         # t-171/t-173 0.10.1：名册/招人/面板读数/文本与复核修复 + revive-batch 回归（44 条）
 npm run test:refactor                   # 仅以上新增重构定向测试
 npm run test:lifecycle                  # lifecycle + policy-migration
 npm run test:all                        # 以上全部套件依次运行
@@ -305,7 +305,7 @@ npm run test:fork                       # 仅 fork 专项
 npm run test:release                    # 仅 0.10.1 回归套件
 ```
 
-当前读数（2027-01-01，`dsh-team-agency@0.10.1`，隔离 `DSH_HOME` 下跑 `npm run test:all`，exit 0）：host 半边 **1878/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **9/9**、`status-watch-f5` **13/13**、`summon-recover-shell` **13/13**、`security-fixes` **44/44**、`lifecycle` **22/22**、`policy-migration` **15/15**、`release-0101` **42/42**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
+当前读数（2027-01-01，`dsh-team-agency@0.10.1`，隔离 `DSH_HOME` 下跑 `npm run test:all`，exit 0）：host 半边 **1878/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **9/9**、`status-watch-f5` **13/13**、`summon-recover-shell` **13/13**、`security-fixes` **44/44**、`lifecycle` **22/22**、`policy-migration` **15/15**、`release-0101` **44/44**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
 
 ## License & Credits
 

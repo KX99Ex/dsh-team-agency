@@ -4,6 +4,14 @@
 
 **一句话**：把建队、招 resident、查成员/角色/现任、resident 生命周期统一收口到正确的工具面；修复名册面板按 team 分组与成员活性读数（跨 cwd、含当前会话自己）；补全工作区指定与各处误导性提示。**未打 tag、未发布 npm、未改 0.10.0 release/live 安装。**
 
+### t-173 · revive-batch 漏掉 roster assign 的 resident（2027-01-01）
+
+- **根因**：`lib/recover-shell.js` 的 `revive-batch` 原用 `lifecycle.listMembers(teamName)`（按生命周期 `team` 字段过滤）；t-171 的 `roster assign` 只写 roster 绑定、不改 resident 生命周期记录的 `team` 字段（缺失/为空或旧值），故被 assign 的 resident 不在该 team 的 lifecycle 列表；roster 有 9 个现任却显示「生命周期成员 0 条 / 当前角色现任 0 人」，真正 dead 的已分配 resident 会被漏掉。
+- **修复**：roster 改为团队成员事实源；候选 = 本队 roster 当前角色现任（`team.roles[].current`）∩ 全量 lifecycle 记录（`listResidents()` resident 池 + `listMembers()` 成员行，两者均不按 team 过滤）按 session id 匹配，role 用 roster 角色；普通会话现任（如 coordinator，不在生命周期池）不进入候选。dead 判定沿用 `isDeadCandidate`。resident 候选经 `lifecycle.resumeResident({sessionId})` 恢复（`mode=resume|auto` 均立即恢复；`desired=active` 的 resident 本就 `autoRevive=true`）；既有 lifecycle member 行仍按 `mode` 走 `resumeMember` / `setMemberAuto(enabled:true)`。非现任成员仍只读候选、不弹框不恢复。
+- **计数分列**（0 项文案与结果 `counts`）：`rosterCurrent`（roster 现任 N 人）、`lifecycleMembers`（其中匹配到的生命周期成员 M 条；细分 `lifecycleResidentMembers`/`lifecycleMemberRows`）、`liveCurrent`、`deadCurrent`、`otherCurrent`、`nonLifecycleCurrent`（普通会话，不可由生命周期恢复）、`filteredOutByRoles`、`candidates`（最终候选 C）、`lifecyclePool`（全量生命周期记录数）；不再用「生命周期成员 0 条 / 现任 0 人」误导。
+- **测试**：`test/release-0101.test.mjs` 增加 t-173 两条回归（现 **44 条**）：assigned resident 的 lifecycle `team=""`/旧 team 仍计入并由 `resumeResident` 恢复、coordinator 普通会话单列、roles 过滤/none 文案；`listMembers` 携带 resident id 的异常记录按 resident 处理、lifecycle member 行 auto 走 `setMemberAuto`。`test/summon-recover-shell.test.mjs` 既有 13 条保持全过。
+- **范围**：未发布 npm、未打 tag、未重装 live（t-172 已装 aec9938 磁盘版；本修复待协调者确认后再装回 live 供复测）。
+
 ### 建队与工作流说明
 
 - `team_agency_roster` description 顶部加入三条建队路径：① 批量建 worker 根会话只走 `/team_session`（唯一自动建 worker 会话+登记 roster+建 pairs+挂看门狗）；② 只登记已有**普通**会话：`upsert-team`（播种调用会话为 coordinator）→ `set-role`；③ `team-agency-resident-*` 是独立 resident，不能手动 `set-role` 入队（报 `resident-independent`），入队只能走 `team_agency_summon action=create team=<name> role=<r>` 或 `team_agency_roster action=assign name=<resident> team=<name> role=<r>`，解绑用 `unassign`。
@@ -29,7 +37,7 @@
 
 ### 测试与兼容
 
-- 新增 `test/release-0101.test.mjs`（**42 条**断言）：多 team 同工作区（5+1）各自只算自己；0/1/5/6 未知、有告警+未知、有 pending+未知、有告警+k=0（观察项 B11 锁定字面）；面板分组/参数/汇总/i18n；summon create team/role（成功、缺权限、role 占用、失败回滚、既有 resident 跨队被拒不再被销毁/同座位幂等/复用失败不回滚、确认期间 coordinator 换任与删队重建 TOCTOU）；roster assign/unassign 已有 resident 与普通会话、role 占用/非 coordinator（`writer=any` 也不绕过）/inactive/已绑别处/still-member 守卫；missing-session 普通会话 assign 与 set-role 均拒绝；retired resident 按 name/sessionId 均指路 `resident-resume`；assign/unassign 多角色/多队非首绑定解绑；role=`*`/控制字符/`|` session 校验；resident caller 守卫；sessions 输出/真实工作区归属（默认只回 A、不含同 cwd 的 B；显式 A 只回 A；跨区 scope=workspace 拒绝、scope=profile 确认后只回 B）/共享目录多 id 无调用者绑定时不猜（ambiguous 拒绝、不返回 B）/绑定 A 后只回 A/loose 未绑定会话不重复归入 A/B/R3b 未注册 team 目录回退 cwd 映射（共享→ambiguous，绑定 A→只 A，唯一 C→只 C）/R9 多队不同目录=全部当前（A+B 都进默认，C 跨区拒绝）/多队 team 绑定标注/分页/scope 确认；resident-list/get 跨区 workspaceId 确认、给错 workspaceId 不泄露真实 B ID/记录、scope=profile+workspaceId=A 严格只过滤 A；set-role resident 指路；`send target` 提示；`workspace` 参数；roster/help/README 文案；`buildPanelPayload` 跨 cwd/自己读数。
+- 新增 `test/release-0101.test.mjs`（**44 条**断言）：多 team 同工作区（5+1）各自只算自己；0/1/5/6 未知、有告警+未知、有 pending+未知、有告警+k=0（观察项 B11 锁定字面）；面板分组/参数/汇总/i18n；summon create team/role（成功、缺权限、role 占用、失败回滚、既有 resident 跨队被拒不再被销毁/同座位幂等/复用失败不回滚、确认期间 coordinator 换任与删队重建 TOCTOU）；roster assign/unassign 已有 resident 与普通会话、role 占用/非 coordinator（`writer=any` 也不绕过）/inactive/已绑别处/still-member 守卫；missing-session 普通会话 assign 与 set-role 均拒绝；retired resident 按 name/sessionId 均指路 `resident-resume`；assign/unassign 多角色/多队非首绑定解绑；role=`*`/控制字符/`|` session 校验；resident caller 守卫；sessions 输出/真实工作区归属（默认只回 A、不含同 cwd 的 B；显式 A 只回 A；跨区 scope=workspace 拒绝、scope=profile 确认后只回 B）/共享目录多 id 无调用者绑定时不猜（ambiguous 拒绝、不返回 B）/绑定 A 后只回 A/loose 未绑定会话不重复归入 A/B/R3b 未注册 team 目录回退 cwd 映射（共享→ambiguous，绑定 A→只 A，唯一 C→只 C）/R9 多队不同目录=全部当前（A+B 都进默认，C 跨区拒绝）/多队 team 绑定标注/分页/scope 确认；resident-list/get 跨区 workspaceId 确认、给错 workspaceId 不泄露真实 B ID/记录、scope=profile+workspaceId=A 严格只过滤 A；set-role resident 指路；`send target` 提示；`workspace` 参数；roster/help/README 文案；`buildPanelPayload` 跨 cwd/自己读数。
 - 更新 `test/summon-recover-shell.test.mjs`（13 条）覆盖 summon create-only、roster resident 查询/生命周期、revive-batch 0 项原因/计数。
 - 全套回归（host/client + 12 个既有定向测试 + 新测试）读数见 `README.md` 测试章节与 `docs/verification-log.md` 的 t-171 记录；版本 `package.json` 0.10.1，未发布 npm、未动 `v0.10.0` tag/release、未改 live 安装。
 

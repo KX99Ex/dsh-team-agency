@@ -14,6 +14,7 @@ import { __testing } from "../lib/index.js";
 import { buildPanelPayload } from "../lib/read-surface.js";
 import { registerTools } from "../lib/registration.js";
 import { helpText } from "../lib/status-compact.js";
+import { runRecoverShellAction, formatRecoverShellResult } from "../lib/recover-shell.js";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const checks = [];
@@ -768,6 +769,89 @@ const summaryOf = (items, team) => items.find((i) => i.id === "team-agency-roste
 	check("t171-B7-summon-create-team: summon create 带 team（role 默认=name）经受控路径写入该队 roster；结果文本显示已入队且未迁移 pairs/信任；不指定 team 的 create 仍为无队",
 		result.ok === true && worker?.current === "team-agency-resident-new" && formatSummonResult(result).includes("已入队：团队 alpha · 角色 new")
 			&& formatSummonResult(result).includes("未迁移 pairs/信任") && createdPolicy.get().pairs.length === 0);
+}
+
+// ---------------------------------------------------------------------------
+// t-173: revive-batch uses roster current holders ∩ the full lifecycle pool
+// (assigned residents keep a lifecycle row with no/old team field)
+// ---------------------------------------------------------------------------
+{
+	const rid = (n) => `team-agency-resident-00000000-0000-4000-8000-00000000000${n}`;
+	const r1 = rid(1), r2 = rid(2), r3 = rid(3), r4 = rid(4), orphan = rid(9);
+	const roles = [
+		{ role: "coordinator", current: "session-coord-live", history: [] },
+		{ role: "lushi-1", current: r1, history: [] },
+		{ role: "lushi-2", current: r2, history: [] },
+		{ role: "lushi-3", current: r3, history: [] },
+		{ role: "lushi-4", current: r4, history: [] },
+	];
+	const policy = makePolicy([teamRow({ name: "shuangli", workspace: WS1, roles, alerting: undefined })]);
+	const calls = [];
+	let previews = 0;
+	const residentRows = [
+		{ id: r1, name: "lushi-1", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none", team: "" },
+		{ id: r2, name: "lushi-2", workspaceId: "ws-a", desired: "active", actual: "idle", owner: "plugin", team: "old-team" },
+		{ id: r3, name: "lushi-3", workspaceId: "ws-b", desired: "active", actual: "offline", owner: "none", team: "old-team" },
+		{ id: r4, name: "lushi-4", workspaceId: "ws-a", desired: "deleted", actual: "offline", owner: "none", team: "" },
+		{ id: orphan, name: "orphan", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none", team: "" },
+	];
+	const lifecycle = {
+		listResidents: () => residentRows,
+		listMembers: () => [],
+		resumeResident: async (args) => { calls.push(["resumeResident", args]); return { id: args.sessionId, desired: "active", actual: "idle" }; },
+		resumeMember: async (req) => { calls.push(["resumeMember", req]); return { id: req.sessionId }; },
+		setMemberAuto: async (req) => { calls.push(["setMemberAuto", req]); return { ...req }; },
+	};
+	const outsider = await runRecoverShellAction({ action: "revive-batch", args: { team: "shuangli" }, policy, lifecycle, exec: { agent: { id: "session-outsider" } }, confirm: async () => { previews += 1; return true; } });
+	const callsAfterOutsider = calls.length;
+	const previewsAfterOutsider = previews;
+	const previewsSeen = [];
+	const all = await runRecoverShellAction({ action: "revive-batch", args: { team: "shuangli" }, policy, lifecycle, exec: { agent: { id: "session-coord-live" } }, confirm: async (p) => { previewsSeen.push(p); previews += 1; return true; } });
+	const callsAfterAll = calls.length;
+	const none = await runRecoverShellAction({ action: "revive-batch", args: { team: "shuangli", roles: ["lushi-9"] }, policy, lifecycle, exec: { agent: { id: "session-coord-live" } }, confirm: async () => { previews += 1; return true; } });
+	const noneText = formatRecoverShellResult(none);
+	const callsAfterNone = calls.length;
+	const one = await runRecoverShellAction({ action: "revive-batch", args: { team: "shuangli", roles: ["lushi-3"] }, policy, lifecycle, exec: { agent: { id: "session-coord-live" } }, confirm: async () => true });
+	const h = all.counts ?? {};
+	check("t173-revive-batch-assigned-resident: roster 现任(5) 与全量 lifecycle resident 池按 session id 匹配——team 字段为空/旧 team 的已分配 resident 仍计入；coordinator 普通会话单列非生命周期不可恢复；dead resident 经 resumeResident 按纯 sessionId 恢复，live/deleted/orphan 不入候选；roles 过滤与 0 项分列计数/文案正确",
+		outsider.ok === true && outsider.readOnly === true && outsider.candidates.length === 2 && outsider.candidates.map((c) => c.id).join(",") === `${r1},${r3}` && outsider.candidates.every((c) => c.kind === "resident") && callsAfterOutsider === 0 && previewsAfterOutsider === 0
+			&& all.ok === true && all.results.length === 2 && all.results.every((r) => r.ok === true && r.kind === "resident") && previewsSeen.length === 1
+			&& previewsSeen[0].candidates.map((c) => `${c.role}:${c.id}`).join("|") === `lushi-1:${r1}|lushi-3:${r3}`
+			&& h.rosterCurrent === 5 && h.lifecycleMembers === 4 && h.lifecycleResidentMembers === 4 && h.lifecycleMemberRows === 0 && h.lifecyclePool === 5 && h.liveCurrent === 1 && h.deadCurrent === 2 && h.otherCurrent === 1 && h.nonLifecycleCurrent === 1 && h.filteredOutByRoles === 0 && h.candidates === 2
+			&& calls.slice(callsAfterOutsider, callsAfterAll).length === 2 && calls.slice(callsAfterOutsider, callsAfterAll).every(([n]) => n === "resumeResident")
+			&& calls.slice(callsAfterOutsider, callsAfterAll).every(([, a]) => Object.keys(a).join(",") === "sessionId")
+			&& calls.slice(callsAfterOutsider, callsAfterAll).map(([, a]) => a.sessionId).join(",") === `${r1},${r3}`
+			&& none.ok === true && none.candidates.length === 0 && none.results.length === 0 && none.counts.filteredOutByRoles === 2 && callsAfterAll === callsAfterNone && previews === 1
+			&& noneText.includes("0 项") && noneText.includes("没有符合条件的 dead") && noneText.includes("roster 现任 5 人") && noneText.includes("生命周期 resident 成员 4 条") && noneText.includes("已活 1 人") && noneText.includes("dead 现任 2 人") && noneText.includes("roles=lushi-9 过滤掉 2 个 dead 现任") && noneText.includes("其它非活非 dead 状态 1 人") && noneText.includes("非生命周期现任（普通会话，不可由生命周期恢复）1 人") && noneText.includes("最终候选 0 人")
+			&& one.ok === true && one.candidates.length === 1 && one.candidates[0].id === r3 && one.results.length === 1 && one.results[0].ok === true && calls.length === callsAfterNone + 1 && calls[callsAfterNone][0] === "resumeResident" && calls[callsAfterNone][1].sessionId === r3);
+}
+{
+	const rid = (n) => `team-agency-resident-00000000-0000-4000-8000-00000000000${n}`;
+	const r5 = rid(5);
+	const memberId = "session-worker-m";
+	const policy = makePolicy([teamRow({ name: "shuangli2", workspace: WS1, roles: [
+		{ role: "coordinator", current: "session-coord-2", history: [] },
+		{ role: "lushi-5", current: r5, history: [] },
+		{ role: "worker-m", current: memberId, history: [] },
+	], alerting: undefined })]);
+	const calls = [];
+	const lifecycle = {
+		listResidents: () => [{ id: r5, name: "lushi-5", workspaceId: "ws-a", desired: "active", actual: "offline", team: "" }],
+		listMembers: () => [
+			{ team: "", role: "", id: r5, desired: "active", actual: "offline" },
+			{ team: "old-team", role: "worker-m", id: memberId, desired: "manual", actual: "offline" },
+		],
+		resumeResident: async (args) => { calls.push(["resumeResident", args]); return { id: args.sessionId, actual: "idle" }; },
+		setMemberAuto: async (req) => { calls.push(["setMemberAuto", req]); return { ...req, autoRevive: req.enabled }; },
+		resumeMember: async (req) => { calls.push(["resumeMember", req]); return { id: req.sessionId }; },
+	};
+	const auto = await runRecoverShellAction({ action: "revive-batch", args: { team: "shuangli2", mode: "auto", roles: ["worker-m", "lushi-5"] }, policy, lifecycle, exec: { agent: { id: "session-coord-2" } }, confirm: async () => true });
+	const g = auto.counts ?? {};
+	check("t173-revive-batch-resident-in-members: listMembers 中携带 resident id 的旧/异常记录按 resident 处理（resumeResident）；lifecycle member 行 mode=auto 走 setMemberAuto(enabled:true, roster role/sessionId)；计数分列 resident/member 行；普通 coordinator 仍单列非生命周期",
+		auto.ok === true && auto.results.length === 2 && auto.results.every((r) => r.ok === true) && auto.candidates.map((c) => `${c.role}:${c.kind}`).join("|") === "lushi-5:resident|worker-m:member"
+			&& calls.length === 2 && calls[0][0] === "resumeResident" && calls[0][1].sessionId === r5 && Object.keys(calls[0][1]).join(",") === "sessionId"
+			&& calls[1][0] === "setMemberAuto" && calls[1][1].team === "shuangli2" && calls[1][1].role === "worker-m" && calls[1][1].sessionId === memberId && calls[1][1].enabled === true
+			&& g.rosterCurrent === 3 && g.lifecycleMembers === 2 && g.lifecycleResidentMembers === 1 && g.lifecycleMemberRows === 1 && g.lifecyclePool === 2 && g.liveCurrent === 0 && g.deadCurrent === 2 && g.otherCurrent === 0 && g.nonLifecycleCurrent === 1 && g.candidates === 2);
 }
 
 const failed = checks.filter((entry) => !entry.ok);

@@ -74,11 +74,11 @@
 ## 六、达标状态（原「未达标项」；批 R 收口后逐条改准）
 
 **商城口径**：单文件 **≤ 262,144 字节**（自动审查上限）。
-**最大单档字节 = 249,541**（`lib/index.js`；**现行值 = 2026-01-01 dsh-team-agency 0.10.1（t-171）按规范化 LF 字节全表实测**；仍 < 262,144，余量 **12,603 字节**。Rr1/Rr7 改用规范化 LF 字节，避免 CRLF/LF 工作树误红；fork 新增 `lib/legacy-import.js`、`lib/revive-consents.js`、`lib/ledger-io.js`、`lib/addressing.js`、`lib/task-flow.js`、`lib/status-compact.js`、`lib/watchdog-disarm.js`、`lib/summon-tools.js`、`lib/recover-shell.js`、`lib/member-sync.js`、`lib/resident-team.js`、`lib/resident-tools.js`，A1/A2 新增 `lib/policy-migration.js`、`lib/state-io.js`、`lib/lifecycle.js`、`lib/lifecycle-store.js`、`lib/host-adapter.js`，并把 turn/start 同步钩子移入 `lib/sections-lifecycle.js`，入口保持低于上限；下表 42 档全部按本轮实测刷新。历史值见 upstream 0.9.0 版本文档。）
+**最大单档字节 = 250,725**（`lib/index.js`；**现行值 = 2026-01-01 dsh-team-agency 0.10.1（t-171/t-173）按规范化 LF 字节全表实测**；仍 < 262,144，余量 **11,419 字节**。Rr1/Rr7 改用规范化 LF 字节，避免 CRLF/LF 工作树误红；fork 新增 `lib/legacy-import.js`、`lib/revive-consents.js`、`lib/ledger-io.js`、`lib/addressing.js`、`lib/task-flow.js`、`lib/status-compact.js`、`lib/watchdog-disarm.js`、`lib/summon-tools.js`、`lib/recover-shell.js`、`lib/member-sync.js`、`lib/resident-team.js`、`lib/resident-tools.js`，A1/A2 新增 `lib/policy-migration.js`、`lib/state-io.js`、`lib/lifecycle.js`、`lib/lifecycle-store.js`、`lib/host-adapter.js`，并把 turn/start 同步钩子移入 `lib/sections-lifecycle.js`，入口保持低于上限；下表 42 档全部按本轮实测刷新。历史值见 upstream 0.9.0 版本文档。）
 
 | # | 商城口径 | 现状 | 判据 / 说明 |
 | --- | --- | --- | --- |
-| 1 | 单文件 **≤ 262,144 字节** | **已达标**：`lib/` 共 **42** 个 `.js` —— 宿主半边 **41 档**（入口 `lib/index.js` **249,541 字节** ＋ **40** 个域档，逐档见下表）＋ 浏览器半边 `lib/client.js`（**228,680 字节**） | 判据 `Rr1`（遍历 `lib/*.js`、按规范化 LF 字节逐档打印）；域档清单见设计档 §5/§6 |
+| 1 | 单文件 **≤ 262,144 字节** | **已达标**：`lib/` 共 **42** 个 `.js` —— 宿主半边 **41 档**（入口 `lib/index.js` **250,725 字节** ＋ **40** 个域档，逐档见下表）＋ 浏览器半边 `lib/client.js`（**228,680 字节**） | 判据 `Rr1`（遍历 `lib/*.js`、按规范化 LF 字节逐档打印）；域档清单见设计档 §5/§6 |
 | 2 | 「固定源扫描不完整」/「未观察的能力信号未知」 | 很可能是 #1 的**连带结果**（单文件过大 ⇒ 自动扫描做不完）；#1 已达标，等商城复检判定 | 本档**不猜死**：复检结论按新开单另行跟进 |
 | 3 | 「运行时或可选依赖需要单独的供应链审查」 | 运行时依赖**恰 1 个** `schemastery`（已在 §二声明用途 / 许可 / 不内联的理由） | 若商城仍要求单独审查材料，按 §二扩写（固定版本 + 完整性哈希） |
 
@@ -86,7 +86,7 @@
 
 | 档 | 字节 | 档 | 字节 |
 | --- | --- | --- | --- |
-| `lib/index.js` | 249,541 | `lib/client.js` | 228,680 |
+| `lib/index.js` | 250,725 | `lib/client.js` | 228,680 |
 | `lib/rotation.js` | 169,481 | `lib/read-surface.js` | 104,711 |
 | `lib/team-registration.js` | 81,293 | `lib/messaging.js` | 77,911 |
 | `lib/registration.js` | 76,852 | `lib/team-session-surface.js` | 66,879 |
@@ -99,9 +99,9 @@
 | `lib/shared.js` | 33,026 | `lib/lifecycle.js` | 32,737 |
 | `lib/forensics.js` | 32,384 | `lib/ledger.js` | 28,952 |
 | `lib/team-ledger-tools.js` | 21,139 | `lib/summon-tools.js` | 19,614 |
-| `lib/sections-lifecycle.js` | 19,505 | `lib/ledger-io.js` | 18,073 |
-| `lib/legacy-import.js` | 15,849 | `lib/status-compact.js` | 15,623 |
-| `lib/block.js` | 14,958 | `lib/recover-shell.js` | 14,817 |
+| `lib/sections-lifecycle.js` | 19,505 | `lib/recover-shell.js` | 18,084 |
+| `lib/ledger-io.js` | 18,073 | `lib/status-compact.js` | 16,132 |
+| `lib/legacy-import.js` | 15,849 | `lib/block.js` | 14,958 |
 | `lib/policy-store-lifecycle.js` | 13,686 | `lib/resident-team.js` | 11,451 |
 | `lib/host-adapter.js` | 10,742 | `lib/addressing.js` | 9,814 |
 | `lib/revive-consents.js` | 6,574 | `lib/policy-migration.js` | 6,214 |
