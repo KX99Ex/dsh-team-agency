@@ -6361,3 +6361,17 @@ FINAL_EXIT=0
   - 全量（隔离全新 `DSH_HOME=t-171/test-home-b6final`）`npm run test:all` **exit 0**：host 1878/0、client 379/0、adaptation-030 8/8、adaptation-040 5/5、agency-fork 30/30、ledger-io 10/10、addressing 7/7、task-flow 9/9、status-watch-f5 13/13、summon-recover-shell 13/13、security-fixes 44/44、lifecycle 22/22、policy-migration 15/15、release-0101 39/39（`test-all-b6final.log`）；提交后最终复跑读数见 `test-all-b6final2.log`。
   - verifier 二轮报告（`t-171/verifier.md:42`，SHA `bc7ebd6d…`）确认 B1–B5、B7–B11 通过，仅 B6 的 19:05:58 真实归属裁定阻塞；本提交按裁定修复后请其复验。
 - **文档/版本**：README（sessions 真实归属/同 cwd 不合并/不猜、resident get 错 workspaceId 不泄露、39 条/当前读数）、CHANGELOG 0.10.1（B6 裁定段、39 条测试）、compliance §六重刷（42 档，index 249,541；team-registration 80,885、resident-tools 38,932 等）；版本仍 0.10.1；未 publish/tag/live；未触碰 `C:\Users`、未清理用户目录；临时夹具均在 `D:\HarnessWorkspace\Team_Lanyi\t-171` 下。
+
+## 2027-01-01 · t-171 · 0.10.1 四次修复（B6 第三轮：cwd 映射多 workspace 不再全算归属）
+
+- **范围**：同分支 `fix/0.10.1-t171` 追加 commit（基于 5cbe9fc）；0.10.0 tag、npm、live 均未动；未触碰/清理 C:\Users。报告 `D:/HarnessWorkspace/Team_Lanyi/t-171/report.md` §8。
+- **修复**（`lib/resident-tools.js` `callerWorkspaceContext` + `runSessionsQuery`；description/README/CHANGELOG 同步）：
+  - 逐目录解析 team（或 cwd）→ workspace id：一个目录映射出多个 workspace id 时，**只有调用者自身 `registry.resolveBySession` 绑定能唯一确定其中一个才采用该 id**；否则该目录不加入当前归属并置 `ambiguous=true`（若最终 `ids` 为空，默认 sessions/resident-list/resident-get 按 `workspace-unavailable`/ambiguous 拒绝，要求显式 workspaceId/team 或 scope=profile+确认；不把 A+B 全算当前）。
+  - 目标会话（sessions）：先 `resolveBySession`；无绑定会话 cwd 映射到多个 workspace 时**不归入任一 workspace**，从全部 sessions 视图排除（默认 A、确认后的 B、以及 `scope=profile` 无过滤视图），不会在 A/B 重复出现；无绑定 cwd 唯一映射到某 workspace 且等于过滤目标时才纳入。
+  - 原有 B6 反例保持：绑定 A 时默认 sessions 只回 A、显式 B 需 scope=profile+确认且只回 B；错 workspaceId 的 resident-get 不泄露真实 B ID/记录；scope=profile+workspaceId=A 只过滤 A。
+- **新增回归**：`t171-B6-shared-dir-ambiguous`（`test/release-0101.test.mjs`，现 **40 条**）：共享目录 A/B + 只加 red 队（workspace=该目录）且 caller 无 registry 绑定时，默认 sessions/resident-list/resident-get 皆 `workspace-unavailable`/ambiguous 拒绝且不返回 B 的 session-b/rb；恢复 caller 绑定 A 后默认 sessions 只回 A（session-coord 1 条），confirmed B 只回 session-b 1 条；unbound `loose`（共享 cwd）在默认 A、confirmed B、无过滤 profile 视图均被排除（不重复归入两区）。
+- **读数**：
+  - 基线 e6a190a 对 40 条套件：**1/40 passed, 39 failed, exit 1**（`red-baseline-release-0101.log`）；修复后：**40/40 passed, exit 0**（`green-release-0101.log`）。
+  - 全量 `npm run test:all`（隔离全新 `DSH_HOME=t-171/test-home-b6t2`）**exit 0**：host 1878/0、client 379/0、adaptation-030 8/8、adaptation-040 5/5、agency-fork 30/30、ledger-io 10/10、addressing 7/7、task-flow 9/9、status-watch-f5 13/13、summon-recover-shell 13/13、security-fixes 44/44、lifecycle 22/22、policy-migration 15/15、release-0101 40/40（`test-all-b6t2.log`；提交后最终复跑见 `test-all-b6t3.log`）。
+  - verifier 三轮（`t-171/verifier.md:78`，SHA `ac59e1b2ab452128ac76b593762ffc5e3d11e5313fc6b12b2bdc2bf7b8416d4d`）：5cbe9fc 39/39+全量 exit0、已绑定 A 时原 B6 全过；阻塞仅剩未绑定调用者+单队路径映射 A/B 免确认合并、unbound loose 同时出现在两区（`scope.log:11–17`）；本提交按 19:12 裁定修复并待复验。
+- **文档/版本**：README（sessions 逐目录解析/多 id 无绑定不猜/unbound cwd 歧义排除规则、40 条/当前读数）；CHANGELOG 0.10.1（B6 第三轮、40 条）；compliance §六重刷（42 档，index 249,541；team-registration 81,077、resident-tools 40,148 等）；版本仍 0.10.1；未 publish/npm/tag/装 live。

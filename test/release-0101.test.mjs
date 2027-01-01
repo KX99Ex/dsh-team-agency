@@ -286,6 +286,36 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 			&& profileAll.includes("总计 5 条") && profileAll.includes("session-far")
 			&& profileDenied.includes("confirmation-denied") && !profileDenied.includes("session-other"));
 
+	// B6 third-round (coordinator 19:12 ruling): a team workspace directory that maps to
+	// multiple workspace ids must not make all of them "current"; unbound loose session
+	// at the shared cwd must not be attributed to either workspace.
+	{
+		const sharedPolicy = makePolicy([teamRow({ name: "red", roles: [{ role: "coordinator", current: "session-coord", history: [] }], alerting: undefined })]);
+		const sharedReg = { list: () => [{ id: "A", title: "A", mainDirectory: WS1 }, { id: "B", title: "B", mainDirectory: WS1 }], environments: { mainDirectory: () => WS1 }, resolveBySession: () => undefined };
+		const sharedSessions = { listSessions: async () => ["session-coord", "session-b", "loose"].map((id) => ({ header: { id, cwd: WS1, createdAt: 1 } })) };
+		const sharedLifecycle = { listResidents: () => [{ id: "team-agency-resident-rb", name: "rb", workspaceId: "B", desired: "active", actual: "idle", owner: "plugin" }], resolveResident: (n) => n === "rb" ? "team-agency-resident-rb" : undefined };
+		const { def: sharedDef } = makeRosterTool({ policy: sharedPolicy, lifecycle: sharedLifecycle, registry: sharedReg, sessionQuery: sharedSessions });
+		const noBindSess = await safeText(() => sharedDef.execute({ action: "sessions" }, execFor("session-coord")));
+		const noBindList = await safeText(() => sharedDef.execute({ action: "resident-list" }, execFor("session-coord")));
+		const noBindGet = await safeText(() => sharedDef.execute({ action: "resident-get", name: "rb" }, execFor("session-coord")));
+		sharedReg.resolveBySession = (id) => id === "session-coord" ? { id: "A", defaultEnvironmentId: "env-A", mainDirectory: WS1 } : id === "session-b" ? { id: "B", defaultEnvironmentId: "env-B", mainDirectory: WS1 } : undefined;
+		const { def: boundDef } = makeRosterTool({ policy: sharedPolicy, lifecycle: sharedLifecycle, registry: sharedReg, sessionQuery: sharedSessions });
+		const bindSess = await safeText(() => boundDef.execute({ action: "sessions" }, execFor("session-coord")));
+		const bindB = await safeText(() => boundDef.execute({ action: "sessions", workspaceId: "B", scope: "profile" }, execFor("session-coord")));
+		const bindList = await safeText(() => boundDef.execute({ action: "resident-list" }, execFor("session-coord")));
+		const bindGet = await safeText(() => boundDef.execute({ action: "resident-get", name: "rb" }, execFor("session-coord")));
+		const profAll = await safeText(() => boundDef.execute({ action: "sessions", scope: "profile" }, execFor("session-coord")));
+		check("t171-B6-shared-dir-ambiguous (third-round verifier): 共享目录 A/B + red 队 workspace=该目录、caller 无 registry 绑定时：单路径映射多 id 不全算归属 → sessions/resident-list/resident-get 默认按 ambiguous/unavailable 拒绝（不返回 B 的 session-b/rb）；恢复 caller 绑定 A 后默认只回 A（session-coord 1 条），confirmed B 只回 session-b 1 条；unbound loose（共享 cwd）排除于 A/B/无过滤 profile 视图（不重复归入两区）",
+			noBindSess.includes("workspace-unavailable") && noBindSess.includes("无法确定归属") && !noBindSess.includes("session-b") && !noBindSess.includes("loose")
+				&& noBindList.includes("workspace-unavailable") && noBindList.includes("无法确定归属") && !noBindList.includes("name=rb")
+				&& noBindGet.includes("workspace-unavailable") && noBindGet.includes("无法确定归属") && !noBindGet.includes("desired=active")
+				&& bindSess.includes("会话列表（本页 1 条 / 总计 1 条）") && bindSess.includes("session-coord") && !bindSess.includes("session-b") && !bindSess.includes("loose")
+				&& bindB.includes("会话列表（本页 1 条 / 总计 1 条）") && bindB.includes("session-b") && !bindB.includes("session-coord") && !bindB.includes("loose")
+				&& bindList.includes("当前工作区 A 无 resident") && !bindList.includes("name=rb")
+				&& bindGet.includes("scope-denied") && !bindGet.includes("team-agency-resident-rb") && !bindGet.includes("ws-b") && !bindGet.includes("workspaceId=B")
+				&& profAll.includes("会话列表（本页 2 条 / 总计 2 条）") && profAll.includes("session-coord") && profAll.includes("session-b") && !profAll.includes("loose"));
+	}
+
 	const mp = makePolicy([teamRow({ roles: [
 		{ role: "coordinator", current: "session-coord", history: [] },
 		{ role: "worker-a", current: null, history: [] },
