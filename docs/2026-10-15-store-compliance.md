@@ -88,14 +88,14 @@
 | --- | --- | --- | --- |
 | `lib/index.js` | 249,541 | `lib/client.js` | 228,680 |
 | `lib/rotation.js` | 169,481 | `lib/read-surface.js` | 104,711 |
-| `lib/team-registration.js` | 80,488 | `lib/messaging.js` | 77,911 |
+| `lib/team-registration.js` | 80,885 | `lib/messaging.js` | 77,911 |
 | `lib/registration.js` | 76,852 | `lib/team-session-surface.js` | 66,879 |
 | `lib/handover.js` | 66,197 | `lib/watchdog-helpers.js` | 65,131 |
 | `lib/team-session-creation.js` | 63,106 | `lib/recovery.js` | 62,484 |
 | `lib/team-tools.js` | 61,244 | `lib/watchdog.js` | 58,350 |
 | `lib/roster-write.js` | 55,792 | `lib/team-session-command.js` | 51,274 |
 | `lib/policy-store.js` | 40,841 | `lib/task-flow.js` | 40,405 |
-| `lib/sections.js` | 35,952 | `lib/resident-tools.js` | 35,006 |
+| `lib/resident-tools.js` | 38,932 | `lib/sections.js` | 35,952 |
 | `lib/shared.js` | 33,026 | `lib/lifecycle.js` | 32,737 |
 | `lib/forensics.js` | 32,384 | `lib/ledger.js` | 28,952 |
 | `lib/team-ledger-tools.js` | 21,139 | `lib/summon-tools.js` | 19,614 |

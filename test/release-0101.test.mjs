@@ -256,6 +256,7 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 	const red = await safeText(() => sessDef.execute({ action: "sessions", team: "red" }, execFor("session-coord")));
 	const allSess = await safeText(() => sessDef.execute({ action: "sessions" }, execFor("session-coord")));
 	const pageSess = await safeText(() => sessDef.execute({ action: "sessions", limit: 1, cursor: 1 }, execFor("session-coord")));
+	const profilePage = await safeText(() => sessDef.execute({ action: "sessions", scope: "profile", limit: 1, cursor: 1 }, execFor("session-coord")));
 	const wsA = await safeText(() => sessDef.execute({ action: "sessions", workspaceId: "A" }, execFor("session-coord")));
 	const wsB = await safeText(() => sessDef.execute({ action: "sessions", workspaceId: "B", scope: "profile" }, execFor("session-coord")));
 	const wsBNoScope = await safeText(() => sessDef.execute({ action: "sessions", workspaceId: "B" }, execFor("session-coord")));
@@ -266,20 +267,21 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 		sessionQuery: { listSessions: async () => sessIds.map((id) => ({ header: { id, cwd: id === "session-far" ? "/far" : WS1, createdAt: 1 } })) },
 	});
 	const profileDenied = await safeText(() => denySessDef.execute({ action: "sessions", scope: "profile" }, execFor("session-coord")));
-	check("t171-D-sessions-format-filter: roster sessions 输出会话列表（非 resident 模板），含 id/live|cwd、live agents、total/nextCursor；team=blue 2 人、team=red 同一 session 标 red/coordinator（不标 blue）；无 team 时列出多绑定；workspaceId 按 registry.resolveBySession 归属过滤（同 cwd 的 A=2、B=2 不互混），分页 total 保持过滤后总数",
-		blue.includes("会话列表（本页 2 条 / 总计 2 条）") && !blue.includes("resident 列表") && blue.includes("session-coord") && blue.includes("session-worker-x") && blue.includes("live") && blue.includes("offline") && blue.includes("cwd=") && blue.includes("blue/coordinator") && blue.includes("blue/reader")
+	check("t171-D-sessions-format-filter: roster sessions 输出会话列表（非 resident 模板），含 id/live|cwd、total/nextCursor；默认从 A 只返回 A 真实归属（session-coord、session-other；blue 的 worker-x 在 B 被排除，team=blue 也只剩 1 条 blue/coordinator）；team=red 同一 session 标 red/coordinator（不标 blue）；不筛 team 时列出多绑定；显式 workspaceId=A 只回 A、scope=profile+workspaceId=B 只回 B；分页 total 保持过滤后总数",
+		blue.includes("会话列表（本页 1 条 / 总计 1 条）") && !blue.includes("resident 列表") && blue.includes("session-coord") && !blue.includes("session-worker-x") && blue.includes("blue/coordinator") && blue.includes("cwd=")
 			&& red.includes("会话列表（本页 1 条 / 总计 1 条）") && red.includes("session-coord") && red.includes("red/coordinator") && !red.includes("blue/coordinator")
-			&& allSess.includes("会话列表（本页 4 条 / 总计 4 条）") && allSess.includes("blue/coordinator、red/coordinator")
-		&& pageSess.includes("本页 1 条 / 总计 4 条") && pageSess.includes("下一页：cursor=2")
+			&& allSess.includes("会话列表（本页 2 条 / 总计 2 条）") && allSess.includes("blue/coordinator、red/coordinator") && allSess.includes("live") && allSess.includes("offline") && allSess.includes("session-other") && !allSess.includes("session-worker-x") && !allSess.includes("team-agency-resident-l1") && !allSess.includes("session-far")
+		&& pageSess.includes("本页 1 条 / 总计 2 条") && !pageSess.includes("下一页")
+		&& profilePage.includes("本页 1 条 / 总计 5 条") && profilePage.includes("下一页：cursor=2")
 		&& wsA.includes("会话列表（本页 2 条 / 总计 2 条）") && wsA.includes("session-coord") && wsA.includes("session-other") && !wsA.includes("session-worker-x")
 		&& wsB.includes("会话列表（本页 2 条 / 总计 2 条）") && wsB.includes("session-worker-x") && wsB.includes("team-agency-resident-l1") && !wsB.includes("session-other")
 		&& wsBNoScope.includes("scope-denied") && wsBNoScope.includes("scope=profile") && wsBNoScope.includes("当前工作区 A")
 		&& profileAll.includes("会话列表（本页 5 条 / 总计 5 条）") && profileAll.includes("session-far")
 		&& profileDenied.includes("confirmation-denied") && !profileDenied.includes("session-other"));
-	check("t171-B6-isolation: sessions 默认只列当前工作区同 cwd 会话（session-far 不在默认结果）；跨 workspaceId 在 scope=workspace 下报 scope-denied，scope=profile 需确认（确认后 A/B 归属按 registry 过滤；取消报 confirmation-denied 不泄露会话）",
-		allSess.includes("会话列表（本页 4 条 / 总计 4 条）") && !allSess.includes("session-far")
-			&& wsA.includes("总计 2 条") && !wsA.includes("session-worker-x")
-			&& wsB.includes("总计 2 条") && !wsB.includes("session-other") && wsB.includes("team-agency-resident-l1")
+	check("t171-B6-isolation (coordinator 19:05 ruling replay): 同 cwd 两 workspace A/B 归属明确时，从 A 默认 sessions 只回 A（2 条：session-coord、session-other；不混 B 的 worker-x/resident）；显式 workspaceId=A 只回 A（2 条）；显式 workspaceId=B 在 scope=workspace 下 scope-denied，scope=profile 确认后只回 B（worker-x、resident l1 两条，不混 A）；取消 confirmation-denied 不泄露内容",
+		allSess.includes("会话列表（本页 2 条 / 总计 2 条）") && !allSess.includes("session-worker-x") && !allSess.includes("team-agency-resident-l1") && !allSess.includes("session-far")
+			&& wsA.includes("总计 2 条") && !wsA.includes("session-worker-x") && !wsA.includes("team-agency-resident-l1")
+			&& wsB.includes("总计 2 条") && !wsB.includes("session-other") && !wsB.includes("session-coord") && wsB.includes("team-agency-resident-l1")
 			&& wsBNoScope.includes("scope-denied")
 			&& profileAll.includes("总计 5 条") && profileAll.includes("session-far")
 			&& profileDenied.includes("confirmation-denied") && !profileDenied.includes("session-other"));
@@ -478,10 +480,18 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 	const getCross = await safeText(() => allowDef6.execute({ action: "resident-get", name: "rb", workspaceId: "ws-b" }, execFor("session-coord")));
 	const listCrossDenied = await safeText(() => denyDef6.execute({ action: "resident-list", workspaceId: "ws-b" }, execFor("session-coord")));
 	const getCrossDenied = await safeText(() => denyDef6.execute({ action: "resident-get", name: "rb", workspaceId: "ws-b" }, execFor("session-coord")));
+	const getWrongWs = await safeText(() => allowDef6.execute({ action: "resident-get", name: "rb", workspaceId: "ws-a" }, execFor("session-coord")));
+	const getProfileWrong = await safeText(() => allowDef6.execute({ action: "resident-get", name: "rb", scope: "profile", workspaceId: "ws-a" }, execFor("session-coord")));
+	const listProfileA = await safeText(() => allowDef6.execute({ action: "resident-list", scope: "profile", workspaceId: "ws-a" }, execFor("session-coord")));
 	check("t171-B6-resident-workspaceId-confirm: resident-list/get 显式 workspaceId=ws-b ≠ 当前 ws-a 时走人类确认：确认后可读；取消返回 confirmation-denied 且不返回 resident 记录内容（不再零弹窗读别区）",
 		listCross.includes("name=rb") && getCross.includes("name=rb")
 			&& listCrossDenied.includes("confirmation-denied") && !listCrossDenied.includes("name=rb")
 			&& getCrossDenied.includes("confirmation-denied") && !getCrossDenied.includes("desired=active"));
+	check("t171-B6-resident-strict-workspace: 给错 workspaceId=ws-a（resident 实际在 ws-b）直接按 ws-a not-found/拒绝，不弹确认、不泄露 ws-b 或真实 resident id；scope=profile+workspaceId=ws-a 确认后也只严格过滤 ws-a（not-found / 0 条，不返回 B 记录）；scope=profile 不指定 workspaceId 确认后才可跨区读",
+		getWrongWs.includes("not-found") && getWrongWs.includes("ws-a") && !getWrongWs.includes("ws-b") && !getWrongWs.includes("team-agency-resident-rb")
+			&& getProfileWrong.includes("not-found") && !getProfileWrong.includes("ws-b") && !getProfileWrong.includes("team-agency-resident-rb") && !getProfileWrong.includes("desired=active")
+			&& listProfileA.includes("0 条") && !listProfileA.includes("name=rb") && !listProfileA.includes("team-agency-resident-rb")
+			&& getCross.includes("name=rb"));
 
 	// B7/B9: summon create(team) non-coordinator / occupied role / rollback guards live in release-0101 too.
 	const gp7 = makePolicy([teamRow({ roles: [
