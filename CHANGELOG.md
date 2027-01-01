@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.10.1 — 2027-01-01（待发布：t-171 建队/名册/面板读数修复批）
+
+**一句话**：把建队、招 resident、查成员/角色/现任、resident 生命周期统一收口到正确的工具面；修复名册面板按 team 分组与成员活性读数（跨 cwd、含当前会话自己）；补全工作区指定与各处误导性提示。**未打 tag、未发布 npm、未改 0.10.0 release/live 安装。**
+
+### 建队与工作流说明
+
+- `team_agency_roster` description 顶部加入三条建队路径：① 批量建 worker 根会话只走 `/team_session`（唯一自动建 worker 会话+登记 roster+建 pairs+挂看门狗）；② 只登记已有**普通**会话：`upsert-team`（播种调用会话为 coordinator）→ `set-role`；③ `team-agency-resident-*` 是独立 resident，不能手动 `set-role` 入队（报 `resident-independent`），入队只能走 `team_agency_summon action=create team=<name> role=<r>` 或 `team_agency_roster action=assign name=<resident> team=<name> role=<r>`，解绑用 `unassign`。
+- `lib` 内所有「无团队/团队不存在 → 先用 upsert-team 建队」提示改为不带偏版本（同时说明 `/team_session`、`upsert-team` 与 resident `create(team)`/`assign`）。`team_agency_status action=help` 新增 `topic=create-team`；`send`/`roster`/`summon`/`recover` 主题同步更新。
+- `team_agency_send` 说明与参数写明：寻址串（`resident:<name>`/`team:<队>/<角色>`/`team:<队>/*`/`id:<id>`/裸 session id）放 `targetSessionId`（单目标）或 `targets` 数组（≤8）；**没有 `target` 参数**；传了 `target` 会报错并提示改用 `targetSessionId`。
+- `team_agency_recover action=revive` 描述/README 写明前提：只用于「现任无活动代理（dead/unloaded）」；现任有活动代理时拒绝，换人走 `team_agency_rotate action=prepare`（或 `reappoint`）。`revive-batch` 返回 0 项时说明原因与计数（生命周期成员数/当前角色现任数/其中已活/dead 现任/roles 过滤/最终候选）。
+- **队 workspace**：`team_agency_roster action=upsert-team` 新增可选 `workspace`（必须是指向现有目录的绝对路径）；创建时显式指定，或由该队现任 coordinator 对已有队更新（写 `decisions.md` 审计 `workspace | caller | old → new` 并重写 `roster.md`）；非现任/非法路径/相对路径/非目录均拒绝且零写入；不传时保持原行为（创建从 `agentCwd` 捕获、已有队仅空值时补记）。README 写明黑板/任务文件按 `team.workspace` 落盘，协调者会话 cwd 应与目标工作区一致或显式传 `workspace`。
+
+### resident：summon 只招人，管理归 roster
+
+- `team_agency_summon` **只保留 `action=create`**：在原有参数（`name`、现有 `workspaceId`、可选 `preset` 或完整 `provider+model`）上增加可选 `team`、`role`（`role` 默认=`name`；`role` 不能脱离 `team`）；不指定 `team` = 无队。指定 `team` 时必须已存在团队、调用者是该队现任 coordinator（writer gate）、`role` 须空缺；resident 建好后经受控名册路径写入该 team roster 对应角色（绕过仅给手动 `set-role` 用的 `resident-independent`）；resident 仍保持独立记忆/身份；入队不迁移 pairs/信任；若名册写入失败则回滚清理（retire+remove）或明确报「已建但未入队」，不留半成品。
+- `team_agency_summon` 的 `list`/`get`/`retire`/`resume`/`remove`/`workspaces` 全部移出（传入其他 action 报 `invalid-action` 并指路 roster）；`create` 成功后允许创建者向该 resident 发送一条首发消息（一次性；不建立配对/长期信任）保持不变。
+- `team_agency_roster` 新增动作：`assign`（把已有 active resident **或已有普通会话**加入本队指定 role；调用者须该队现任 coordinator；role 须空缺；resident 必须 `desired=active`；一个 resident 同时只能占一个团队角色，已绑别处先 `unassign` 或拒绝并指路）、`unassign`（清现任+关闭版本史，不动 session/resident 本身、不迁移 pairs/信任）、`resident-list`/`resident-get`/`resident-retire`/`resident-resume`/`resident-remove`（resident 生命周期管理；`remove` 只清生命周期登记，不删 session 文件；`resident-retire`/`remove` 若 resident 仍是某角色现任则拒绝 `still-member` 并指路先 `unassign`/退役角色；均需人类确认）、`workspaces`（只读发现，供 summon create 取 workspaceId 或建队选 workspace）、`sessions`（只读列出全部会话，可按 `workspaceId`/`team` 筛）。`roster get` 只读不弹窗，并显示各队提醒参数（`silentMinutes`/`nearRatio`/`remindEveryMinutes`/`muted`/`hiddenMembers`）。
+- 职责收敛：**`team_agency_roster action=get` 是团队成员/角色/现任查询入口**；`team_agency_summon` 只负责招人（新建 resident 会话）；`team_agency_roster action=resident-list/get` 只查 resident 个体及其绑定。当前工作区无 resident 时明确说「当前工作区 X 无 resident」，并提示找团队成员用 `team_agency_roster action=get`、其它工作区可用 `scope=profile`（会弹确认框）或指定 `workspaceId`；`scope-denied`/`confirmation-denied` 给出可操作提示。
+- `set-role` 对 resident 的报错改为可读指路：不能手动 `set-role`，由该队现任 coordinator 用 `team_agency_roster action=assign name=<resident> team=<team> role=<role>`（或新建时用 `team_agency_summon action=create team=<team> role=<role>`）入队，或改用普通会话 id；`(code: resident-independent)`。
+- 生命周期引擎配合：resident 可以占 roster 角色（`assertDeliverable`/`ensure` 不再用 `independent` 拒绝已入队 resident；成员行的 `seat` 校验仅对生命周期成员行生效）；创建确认文案在带 `team` 时说明直接入队。
+
+### 名册面板与读数
+
+- `lib/client.js panelRosterItems`：只显示**当前 session 所属的 team**，按 team 分组（多队多组）；每队单独汇总本队成员数（本队角色现任按 session 去重）、已读正常/读数不可得/告警/待你确认换届，并显示本队自己的提醒参数（`silentMinutes`/`nearRatio`/`remindEveryMinutes`/`muted`/`hiddenMembers`）；不再跨队合计人数/未知数。隐藏成员按本队 `hiddenMembers` 生效。
+- 汇总措辞（i18n 中英文模板同步）：k=0 且无告警 →「全员正常（m 人）」；k>0 且无告警 →「已读 {m−k} 人正常 · {k} 人读数不可得」（m−k=0 →「全员读数不可得（m 人）」）；有告警 →「{n} 人需关注（另 {m−n−k} 人已读正常）· {k} 人读数不可得」；保证 m≥n+k（已计入待办/告警的人不重复计未知）。新增 `activitiesRosterOkSome` / `activitiesRosterAllUnknown` / `activitiesRosterTeamLine` / `activitiesRosterParams` / `activitiesRosterParamsUnknown` / `activitiesRosterMutedYes` / `activitiesRosterMutedNo` / `activitiesRosterPendingCount`。
+- `lib/read-surface.js buildPanelPayload`：名册成员活性读数按**每位成员的 session id 单独读取**（`ctx.sessionQuery.readSurface(memberId)`；跨 cwd、包含当前会话自己），不再从「同 cwd 其它会话、前 12 行」pool join；真取不到才 unknown；当前会话的读取失败不二次重试（不重复计数）。`unknownCount` 由客户端按 team 内 session 去重。
+
+### 测试与兼容
+
+- 新增 `test/release-0101.test.mjs`（23 条断言）：多 team 同工作区（5+1）各自只算自己；0/1/5/6 未知、有告警+未知、有 pending+未知；面板分组/参数/汇总/i18n；summon create team/role（成功/缺权限/role 占用/失败回滚）；roster assign/unassign 已有 resident 与普通会话、role 占用/非 coordinator/inactive/已绑别处/still-member 守卫；set-role resident 指路；`send target` 提示；`workspace` 参数；roster/help/README 文案；`buildPanelPayload` 跨 cwd/自己读数。
+- 更新 `test/summon-recover-shell.test.mjs`（13 条）覆盖 summon create-only、roster resident 查询/生命周期、revive-batch 0 项原因/计数。
+- 全套回归（host/client + 12 个既有定向测试 + 新测试）读数见 `README.md` 测试章节与 `docs/verification-log.md` 的 t-171 记录；版本 `package.json` 0.10.1，未发布 npm、未动 `v0.10.0` tag/release、未改 live 安装。
+
+### 已知边界
+
+- `team_agency_summon` 只招人，不再提供列表/工作区查询；旧调用方请改用 `team_agency_roster` 的 `resident-list`/`resident-get`/`resident-retire`/`resident-resume`/`resident-remove`/`workspaces`。
+- 一个 resident 同时只能占一个团队角色（`assign`/`create(team)` 强制）；解绑用 `unassign`。普通会话仍可像原 `set-role` 一样出现在多个角色。
+- `resident-remove` 只清理生命周期登记，不删除会话/消息文件（平台没有删 session 原语）。
+
 ## 0.10.0 — 2026-12-31（已发布：常驻 resident / lifecycle 恢复 / 显式 task 台账 / 单写策略）
 
 **一句话**：0.10.0 引入独立 resident 与 lifecycle 恢复引擎、显式任务台账、轻量观测与策略单写；本条目已于 2026-12-31 发布（annotated tag `v0.10.0`；npm latest `0.10.0`）。

@@ -85,7 +85,7 @@ try {
 		check("A81-compact-task-summary: 任务摘要给出未结/争议/最近变更（只读活跃 tasks.md 最近 500 行），最近变更带 seq 与时间", joined.includes("任务：未结 2 · 争议 1 · 最近变更 tasks #5（2026-12-31T00:00:05.000Z）") && joined.includes("待恢复：未索引"));
 		const sendHelp = helpText("send");
 		const unknownHelp = helpText("nope");
-		check("A81-status-help-topics: help topic 返回对应主题子集（send 不夹带 status 的 view=compact）；未知 topic 给出可用 topic 列表", sendHelp.includes("team_agency_send") && !sendHelp.includes("view=compact") && unknownHelp.includes("未知 topic=nope") && unknownHelp.includes("status / send / tasks / roster / rotate / recover / watch / block / summon / defaults") && unknownHelp.includes("team_agency_summon"));
+		check("A81-status-help-topics: help topic 返回对应主题子集（send 不夹带 status 的 view=compact）；未知 topic 给出可用 topic 列表（含 t-171 新增 create-team）", sendHelp.includes("team_agency_send") && !sendHelp.includes("view=compact") && unknownHelp.includes("未知 topic=nope") && unknownHelp.includes("status / send / tasks / roster / rotate / recover / watch / block / summon / create-team / defaults") && unknownHelp.includes("team_agency_summon"));
 	}
 	// 7) 损坏的 disarm 文件：disarmTeam fail-closed（不覆盖）；读取面报错；ensure/arm-team/compact 全部 fail-closed
 	{

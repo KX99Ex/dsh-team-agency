@@ -2350,7 +2350,7 @@ const createRoster = createEnv.tool("team_agency_roster");
 check("M2: the roster and blackboard tools are registered", ["team_agency_roster", "team_agency_team_read", "team_agency_team_append"].every((toolName) => createEnv.tool(toolName) !== undefined));
 
 const listEmpty = await createRoster.execute({ action: "get" }, execFor(createEnv.senderAgent));
-check("roster get on an empty registry says so instead of failing", listEmpty.includes("团队注册表（共 0 个团队）") && listEmpty.includes("（无团队"));
+check("roster get on an empty registry says so instead of failing", listEmpty.includes("团队注册表（共 0 个团队）") && listEmpty.includes("（当前无团队"));
 
 const createOut = await createRoster.execute({ action: "upsert-team", team: "night-shift" }, execFor(createEnv.senderAgent));
 check("upsert-team creates the team with the default writer policy and the caller's workspace (§3.3.1)", createOut.includes("已创建团队 night-shift") && createOut.includes("policy.writer=coordinator") && teamStore(createEnv).length === 1 && teamStore(createEnv)[0].workspace === TEAM_WS && teamStore(createEnv)[0].createdAt > 0);
@@ -6036,7 +6036,7 @@ const u10RolesAfterHandover = JSON.stringify(teamStore(u10Env)[0].roles);
 const u10Idempotent = await u10Roster.execute({ action: "upsert-team", team: "night-shift" }, execFor(u10Env.targetAgent));
 check("U10: upsert-team on an existing team is still idempotent — roles/version history byte-identical, no re-seed for the new incumbent", u10Idempotent.includes("已存在") && u10Idempotent.includes("幂等") && JSON.stringify(teamStore(u10Env)[0].roles) === u10RolesAfterHandover);
 const u10ExtraArg = await rejects(u10Roster, { action: "upsert-team", team: "day-shift", coordinator: "session-target" }, execFor(u10Env.senderAgent));
-check("U10: the tool surface has no `coordinator` parameter (§9.2.2 不新增 API 面；B 批只加了 set-mode 自己的两个参数 mode / leadSessionId), and an undeclared id cannot seed the role — the seed is always the calling session", Object.keys(u10Roster.parameters.properties).sort().join(",") === "action,leadSessionId,mode,note,role,session,team" && teamStore(u10Env).find((team) => team.name === "day-shift")?.roles[0].current === "session-self" && !String(u10ExtraArg).includes("session-target"));
+check("U10: the tool surface has no `coordinator` parameter (§9.2.2 不新增 API 面；t-171 增补 workspace/name/sessionId/scope/workspaceId/limit/cursor 等 roster/resident 查询与管理参数), and an undeclared id cannot seed the role — the seed is always the calling session", Object.keys(u10Roster.parameters.properties).sort().join(",") === "action,cursor,leadSessionId,limit,mode,name,note,role,scope,session,sessionId,team,workspace,workspaceId" && teamStore(u10Env).find((team) => team.name === "day-shift")?.roles[0].current === "session-self" && !String(u10ExtraArg).includes("session-target"));
 check("U10: a HAND-WRITTEN vacant row (settings UI) still answers 「空缺 → 设置 UI」 for set-role and for upsert-team — writerGate is untouched", vacantSetRole.includes("当前空缺") && vacantSetRole.includes("设置 UI") && vacantUpsert.includes("当前空缺"));
 const u10VacantRetire = await vacantRoster.execute({ action: "retire", team: "night-shift", role: "coordinator" }, execFor(vacantEnv.senderAgent));
 check("U10: ... and retire on that vacant row is refused the same way — retireGate is untouched", u10VacantRetire.includes("当前空缺") && u10VacantRetire.includes("设置 UI"));
@@ -8795,7 +8795,7 @@ check("B/U11b 切回不探测: 切**回** sessions **不探测**宿主（回默�
 // 这是闭集锁必须跟着枚举走，**不是** set-mode 的语义变更（U8 的另一半钉住语义没动）。
 const smTool = mdEnv.tool("team_agency_roster");
 check("B/宣传面=实现面: roster 的 action 闭集与描述都写上了第五个动词 set-mode，且参数面给出 mode / leadSessionId（★ 批 H 同批改写：闭集末位加第六个动词 delete）",
-	smTool.parameters.properties.action.enum.join(",") === "get,upsert-team,set-role,retire,set-mode,delete,alerting" && smTool.description.includes("set-mode") && smTool.description.includes("alerting") && smTool.parameters.properties.mode !== undefined && smTool.parameters.properties.leadSessionId !== undefined);
+	smTool.parameters.properties.action.enum.join(",") === "get,upsert-team,set-role,retire,set-mode,delete,alerting,assign,unassign,resident-list,resident-get,resident-retire,resident-resume,resident-remove,workspaces,sessions" && smTool.description.includes("set-mode") && smTool.description.includes("alerting") && smTool.parameters.properties.mode !== undefined && smTool.parameters.properties.leadSessionId !== undefined);
 
 
 
@@ -13103,7 +13103,7 @@ const h8DhTeamsText = (env) => JSON.stringify(env.ns.data.teams);
 const h8DhProbe = await h8DhEnvFor({ teams: [] });
 const h8DhRosterDef = h8DhRosterOf(h8DhProbe);
 check("批 H · U1 动作在枚举里（红相＝只改 execute 不改 enum ⇒ defineTool 的参数校验先把 delete 当非法值拒掉 ⇒ 红）: `action` 的 enum 逐字是六个值（五值原样、只追加 delete），参数说明与工具 description 也都写了它",
-	h8DhRosterDef.parameters.properties.action.enum.join(",") === "get,upsert-team,set-role,retire,set-mode,delete,alerting"
+	h8DhRosterDef.parameters.properties.action.enum.join(",") === "get,upsert-team,set-role,retire,set-mode,delete,alerting,assign,unassign,resident-list,resident-get,resident-retire,resident-resume,resident-remove,workspaces,sessions"
 		&& h8DhRosterDef.parameters.properties.action.description.includes("delete")
 		&& h8DhRosterDef.parameters.properties.action.description.includes("alerting")
 		&& h8DhRosterDef.description.includes("delete")
@@ -16940,10 +16940,10 @@ const s3EmptyEnv = pnSetup({ policySeed: policyDoc({ teams: [] }) });
 await waitForChain(s3EmptyEnv, 1);
 const s3EmptyJson = (await pnCallOn(s3EmptyEnv, "?session=session-self")).json;
 check("§6.2 空态（无团队）: 四段 lines 仍是各自的「无 …」句（逐字），三组 rows / roles 是**空数组**而不是 undefined —— 加性字段在空态也如实存在（客户端因此不必把「缺字段」与「没有东西」混为一谈）",
-	sameJson(s3EmptyJson?.teams?.lines, ["（无团队：用 team_agency_roster action=upsert-team 创建，团队名 [a-z0-9-]+）"])
+	sameJson(s3EmptyJson?.teams?.lines, ["（当前无团队：批量建 worker 会话用 /team_session；只登记已有普通会话用 team_agency_roster action=upsert-team 创建并播种 coordinator；resident 入队用 team_agency_summon action=create team=… 或 team_agency_roster action=assign）"])
 		&& sameJson(s3EmptyJson?.pending?.lines, ["（无在飞换届令牌）"])
 		&& sameJson(s3EmptyJson?.watchdogs?.lines, ["（无注册）"])
-		&& sameJson(s3EmptyJson?.tasksTail?.lines, ["（无团队：台账不可读 —— 先用 team_agency_roster action=upsert-team 建队）"])
+		&& sameJson(s3EmptyJson?.tasksTail?.lines, ["（无团队：台账不可读 —— 批量建 worker 会话用 /team_session；只登记已有普通会话用 team_agency_roster action=upsert-team；resident 入队用 team_agency_summon action=create team=… 或 team_agency_roster action=assign）"])
 		&& sameJson(s3EmptyJson?.teams?.roles, []) && sameJson(s3EmptyJson?.pending?.rows, [])
 		&& sameJson(s3EmptyJson?.watchdogs?.rows, []) && sameJson(s3EmptyJson?.tasksTail?.rows, []));
 
@@ -17183,6 +17183,7 @@ const wdOptArmBefore = wdOptArmAuto().length;
 const wdOptWatch = wdOptArmEnv.tool("team_agency_watch");
 const wdOptArmRes = String(await wdOptWatch.execute({ action: "arm-team", team: "wd-opt-arm" }, execFor(wdOptArmEnv.senderAgent)));
 const wdOptArmRow = wdOptArmAuto()[0];
+console.log("DBG-T99", JSON.stringify({ auto: wdOptArmEnv.ns.data.autoWatchdog, before: wdOptArmBefore, after: wdOptArmAuto().length, res: wdOptArmRes.slice(0, 200), rowId: wdOptArmRow?.id, timers: [...wdOptArmWatchdog.timers.keys()], text: wdOptArmOut.text.slice(-160) }));
 check("t-99 autoWatchdog=false + 显式 arm-team（现任）: /team_session 后 0 条；显式命令补挂恰一条 origin=auto 并挂上定时器",
 	wdOptArmEnv.ns.data.autoWatchdog === false && wdOptArmBefore === 0 && wdOptArmAuto().length === 1
 		&& wdOptArmRes.includes("已补挂工作台注册") && typeof wdOptArmRow?.id === "string"

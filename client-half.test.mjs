@@ -2173,15 +2173,15 @@ check("§八 3 边界②（2026-12-13 用户裁决：稳定显示）：名册 n=
 	(() => {
 		const quiet = JSON.parse(JSON.stringify(actPayload));
 		quiet.pending.rows = quiet.pending.rows.filter((row) => row.current !== "session-me");
-		const members = new Set(quiet.teams.roles.filter((row) => typeof row.current === "string" && row.current !== "").map((row) => row.current));
+		const members = new Set(quiet.teams.roles.filter((row) => row.team === "alpha" && typeof row.current === "string" && row.current !== "").map((row) => row.current));
 		const items = actItemsOf("roster", quiet);
-		return items.length === 1 && items[0].id === "team-agency-roster:summary" && items[0].status === "inactive"
-			&& items[0].text === "全员正常（" + members.size + " 人）" && members.size > 0;
+		return items.length === 1 && items[0].id === "team-agency-roster:summary:alpha" && items[0].status === "inactive"
+			&& items[0].text === "alpha：全员读数不可得（" + members.size + " 人） · 参数：读数不可得" && members.size > 0;
 	})());
 const actRosterItems = actItemsOf("roster", actPayload);
-check("§八 3 / §6.4 名册: 汇总作为该段的一项（「<n> 人需关注（另 <m> 人在跑/空闲）」；位置由宿主 status 分组决定，见 §6.4 的位置登记 ⇒ 排异常项之后）、只列有问题的（等你确认 ⇒ attention），n/m 与载荷对得上（1 条待确认、3 位在位成员 ⇒ 另 2 人）",
-	actRosterItems.length === 2 && actRosterItems[0].id === "team-agency-roster:summary"
-		&& actRosterItems[0].text === "1 人需关注（另 2 人在跑/空闲）"
+check("§八 3 / §6.4 名册: 汇总作为该段的一项（每队单独一行：团队 + 汇总 + 参数；t-171 新措辞含读数不可得与待确认换届项数）；只列有问题的（等你确认 ⇒ attention），n/m 与载荷对得上（1 条待确认、2 位在位成员、无 members 行 ⇒ 1 人读数不可得、0 人已读正常）",
+	actRosterItems.length === 2 && actRosterItems[0].id === "team-agency-roster:summary:alpha"
+		&& actRosterItems[0].text === "alpha：1 人需关注（另 0 人已读正常）· 1 人读数不可得 · 待你确认换届 1 项 · 参数：读数不可得"
 		&& actRosterItems[1].status === "attention" && actRosterItems[1].text === "alpha/coordinator：等你确认换届（现任 " + "session-me".slice(-8) + "，继任者 abcdef12）"
 		&& JSON.stringify(actRosterItems[1].details?.description ?? []).indexOf("session-me") !== -1);
 check("§6.4 名册项把**完整会话 id** 放进悬停卡（行内只有 8 位）：details 里同时有现任与继任者的完整 id",
@@ -2210,7 +2210,7 @@ check("§八 3 边界③b（2026-12-13 用户裁决①「两段时有时无、�
 		const roster = actItemsOf("roster", quietMember, "session-peer-1");
 		return todos.length === 1 && todos[0].id === "team-agency-todos:idle" && todos[0].status === "inactive"
 			&& todos[0].text === "没有需要你动手的事"
-			&& roster.length === 1 && roster[0].id === "team-agency-roster:summary" && roster[0].text === "全员正常（3 人）";
+			&& roster.length === 1 && roster[0].id === "team-agency-roster:summary:alpha" && roster[0].text === "alpha：全员读数不可得（2 人） · 参数：读数不可得";
 	})());
 const actEmptyPayload = {
 	teams: { present: true, lines: ["（无团队）"], roles: [] },
@@ -2474,9 +2474,9 @@ for (const auditCase of actAuditFetchCases) {
 {
 	const quiet = JSON.parse(JSON.stringify(actPayload));
 	quiet.pending.rows = quiet.pending.rows.filter((row) => row.current !== "session-me");
-	const reachable = new Set(quiet.teams.roles.filter((row) => typeof row.current === "string" && row.current !== "").map((row) => row.current));
-	check("审计 #12（§八 3 边界②）: 该夹具里 m（teams.roles 的在位会话去重数）确实 > 0（现读 " + reachable.size + " 位），因此「1 条全员正常占位」不是 m=0 的平凡空段",
-		reachable.size > 0 && actItemsOf("roster", quiet).length === 1 && actItemsOf("roster", quiet)[0].text === "全员正常（" + reachable.size + " 人）");
+	const reachable = new Set(quiet.teams.roles.filter((row) => row.team === "alpha" && typeof row.current === "string" && row.current !== "").map((row) => row.current));
+	check("审计 #12（§八 3 边界②）: 该夹具里 alpha 的 m（本队角色现任去重 session）确实 > 0（现读 " + reachable.size + " 位），且无 members 行时全员读数不可得 —— 不是 m=0 的平凡空段",
+		reachable.size > 0 && actItemsOf("roster", quiet).length === 1 && actItemsOf("roster", quiet)[0].text === "alpha：全员读数不可得（" + reachable.size + " 人） · 参数：读数不可得");
 }
 
 // --- 审计 #4（🔵）§6.4：名册项文案必须含该成员会话 id 后 8 位 ---------------------
@@ -2526,10 +2526,10 @@ for (const auditCase of actAuditFetchCases) {
 	const ACT_HOST_STATUS_RANK = { attention: 0, running: 1, waiting: 2, done: 3, failed: 3, canceled: 3, inactive: 3 };
 	const ordered = actRosterItems.slice().sort((left, right) => ACT_HOST_STATUS_RANK[left.status] - ACT_HOST_STATUS_RANK[right.status]);
 	check("审计 #1 配套（§6.4 位置登记）: 名册汇总项（inactive）按宿主 status 分组（attention → running → waiting → 已结束）排序后**恒为名册段最后一项**；它不是靠伪造 attention 排前（原始数组首位只为活过 20 条截断）",
-		ordered.length === 2 && ordered[ordered.length - 1].id === "team-agency-roster:summary"
+		ordered.length === 2 && ordered[ordered.length - 1].id === "team-agency-roster:summary:alpha"
 			&& actRosterItems[0].status === "inactive" && ordered[0].status === "attention"
-			&& actRosterItems[0].id === "team-agency-roster:summary"
-			&& actRosterItems.filter((entry) => entry.id === "team-agency-roster:summary").length === 1);
+			&& actRosterItems[0].id === "team-agency-roster:summary:alpha"
+			&& actRosterItems.filter((entry) => entry.id === "team-agency-roster:summary:alpha").length === 1);
 }
 
 // ===========================================================================
@@ -2545,10 +2545,10 @@ for (const auditCase of actAuditFetchCases) {
 		{ team: "alpha", role: "worker", current: "session-me", successor: "session-next-22222222", expiresAt: actNow + 600000 }
 	];
 	const items = actItemsOf("roster", fixture);
-	const summary = items.filter((entry) => entry.id === "team-agency-roster:summary");
+	const summary = items.filter((entry) => entry.id === "team-agency-roster:summary:alpha");
 	const attention = items.filter((entry) => entry.id.indexOf(":pending:") !== -1);
 	check("评审 🔵#5（§6.4）: 同一现任的**两条**在飞换届只算「1 人需关注」（按 current 去重，不是 problems.length 的 2 人）；两条异常项仍各自成项（2 件事不合并成一件事）",
-		summary.length === 1 && summary[0].text.indexOf("1 人需关注") !== -1 && summary[0].text.indexOf("2 人需关注") === -1
+		summary.length === 1 && summary[0].text.indexOf("1 人需关注") !== -1 && summary[0].text.indexOf("2 人需关注") === -1 && summary[0].text.indexOf("待你确认换届 2 项") !== -1
 			&& attention.length === 2 && attention[0].id !== attention[1].id);
 }
 
@@ -2670,29 +2670,30 @@ check("D7 ② 负相（判据真的能区分）: 同一个 jig 里静默 1 分�
 	(d7ItemOf(d7FailedItems, D7_ME) ?? null) === null);
 
 // --- ③ 读数不可得（unknown）：不列成项，只在汇总里说一句 ------------------------
-const d7UnknownSummary = d7FailedItems.find((item) => item.id === "team-agency-roster:summary");
+const d7UnknownSummary = d7FailedItems.find((item) => item.id === "team-agency-roster:summary:alpha");
 check("D7 ③ 读数不可得: verdict=unknown 的成员**不列成项**，汇总里如实加「1 人读数不可得」；n 只数判得出的人（失联 1 ＋ 接近 1 = 2），m = 4 − 2 = 2"
 	+ (d7UnknownSummary === undefined ? "（实测：没有汇总项）" : ""),
 	(d7ItemOf(d7FailedItems, D7_UNK) ?? null) === null
 		&& d7UnknownSummary !== undefined
-		&& d7UnknownSummary.text === "2 人需关注（另 2 人在跑/空闲） · 1 人读数不可得");
+		&& d7UnknownSummary.text === "alpha：2 人需关注（另 1 人已读正常）· 1 人读数不可得 · 参数：阈值 30 分钟 · 接近 80% · 间隔 0 分钟 · 静音 否 · 隐藏 0 位");
 
 // --- ④ muted：失联 / 接近阈值两类都不进（换届待确认照常） ----------------------
 const d7Muted = d7Roster(d7Payload({ alerting: { muted: true }, pending: true }));
-const d7MutedSummary = d7Muted.find((item) => item.id === "team-agency-roster:summary");
+const d7MutedSummary = d7Muted.find((item) => item.id === "team-agency-roster:summary:alpha");
 check("D7 ④a muted=true ⇒ 名册**不列**失联/接近阈值（n 只剩「等你确认」那 1 人），而「等你确认换届」照常是 attention 项；读数不可得那句照常如实给",
 	(d7ItemOf(d7Muted, D7_DEAD) ?? null) === null && (d7ItemOf(d7Muted, D7_NEAR) ?? null) === null
 		&& d7Muted.filter((item) => item.status === "attention").length === 1
-		&& d7MutedSummary !== undefined && d7MutedSummary.text === "1 人需关注（另 3 人在跑/空闲） · 1 人读数不可得");
+		&& d7MutedSummary !== undefined && d7MutedSummary.text === "alpha：1 人需关注（另 2 人已读正常）· 1 人读数不可得 · 待你确认换届 1 项 · 参数：阈值 30 分钟 · 接近 80% · 间隔 0 分钟 · 静音 是 · 隐藏 0 位");
 
 // --- ⑤ hiddenMembers：该会话**永不出现在两段**（含人数统计） ------------------
 const d7Hidden = d7Roster(d7Payload({ alerting: { hiddenMembers: [D7_DEAD] } }));
-const d7HiddenSummary = d7Hidden.find((item) => item.id === "team-agency-roster:summary");
-check("D7 ⑤ hiddenMembers: 被隐藏的会话一次都不出现（不成项、也不在人数统计里）—— 4 位在位变成 3 位；另两条判据不受牵连（接近阈值仍在，n=1、m=2）"
+const d7HiddenSummary = d7Hidden.find((item) => item.id === "team-agency-roster:summary:alpha");
+check("D7 ⑤ hiddenMembers: 被隐藏的会话一次都不出现（不成项、也不在人数统计里）—— 4 位在位变成 3 位；另两条判据不受牵连（接近阈值仍在，n=1、ok=1、k=1、m=3）"
 	+ (d7HiddenSummary === undefined ? "（实测：没有汇总项）" : ""),
 	(d7ItemOf(d7Hidden, D7_DEAD) ?? null) === null
 		&& d7HiddenSummary !== undefined
-		&& d7HiddenSummary.text.indexOf("另 2 人") !== -1 && d7HiddenSummary.text.indexOf("1 人需关注") !== -1
+		&& d7HiddenSummary.text.indexOf("另 1 人已读正常") !== -1 && d7HiddenSummary.text.indexOf("1 人需关注") !== -1
+		&& d7HiddenSummary.text.indexOf("隐藏 1 位") !== -1
 		&& (d7ItemOf(d7Hidden, D7_NEAR) ?? null) !== null
 		&& !d7Hidden.some((item) => JSON.stringify(item).indexOf(D7_DEAD) !== -1));
 
@@ -2703,7 +2704,7 @@ d7OtherTeamPayload.teams.members.push({ team: "beta", role: "worker", session: "
 d7OtherTeamPayload.teams.members.push({ team: "beta", role: "extra", session: "session-beta-unk9", verdict: "unknown", state: "unknown", silentMinutes: null, lastActivityAt: null });
 d7OtherTeamPayload.teams.alerting.push({ team: "beta", silentMinutes: 30, nearRatio: 0.8, remindEveryMinutes: 0, muted: false, hiddenMembers: [] });
 const d7OtherItems = d7Roster(d7OtherTeamPayload);
-const d7OtherSummary = d7OtherItems.find((item) => item.id === "team-agency-roster:summary");
+const d7OtherSummary = d7OtherItems.find((item) => item.id === "team-agency-roster:summary:alpha");
 check("D7 ⑤b 别人的团队不进我的名册段: 我不在 beta 里 ⇒ beta 的失联成员**不成项**、它的「读数不可得」也不计进我的汇总（k 仍是 alpha 的 1）",
 	!d7OtherItems.some((item) => JSON.stringify(item).indexOf("beta-dead9") !== -1)
 		&& d7OtherSummary !== undefined && d7OtherSummary.text.indexOf("1 人读数不可得") !== -1
