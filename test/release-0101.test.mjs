@@ -316,6 +316,54 @@ const README = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
 				&& profAll.includes("会话列表（本页 2 条 / 总计 2 条）") && profAll.includes("session-coord") && profAll.includes("session-b") && !profAll.includes("loose"));
 	}
 
+	// B6-R3b (reviewer final): team workspace dir maps to ZERO registry ids and caller
+	// has no binding → cwd mapping shared by A/B must be ambiguous, NOT raw cwd fallback
+	// that lets bound A/B sessions in.
+	{
+		const r3bPolicy = makePolicy([teamRow({ name: "red", workspace: "/unregistered-team-dir", roles: [{ role: "coordinator", current: "session-coord", history: [] }], alerting: undefined })]);
+		const r3bReg = { list: () => [{ id: "A", title: "A", mainDirectory: WS1 }, { id: "B", title: "B", mainDirectory: WS1 }], environments: { mainDirectory: () => WS1 }, resolveBySession: (id) => id === "sa" ? { id: "A", mainDirectory: WS1 } : id === "sb" ? { id: "B", mainDirectory: WS1 } : undefined };
+		const r3bSessions = { listSessions: async () => ["sa", "sb", "loose", "session-coord"].map((id) => ({ header: { id, cwd: WS1, createdAt: 1 } })) };
+		const r3bLifecycle = { listResidents: () => [{ id: "team-agency-resident-rb", name: "rb", workspaceId: "B", desired: "active", actual: "idle", owner: "plugin" }], resolveResident: () => undefined };
+		const { def: r3bDef } = makeRosterTool({ policy: r3bPolicy, lifecycle: r3bLifecycle, registry: r3bReg, sessionQuery: r3bSessions });
+		const r3bSess = await safeText(() => r3bDef.execute({ action: "sessions" }, execFor("session-coord")));
+		const r3bList = await safeText(() => r3bDef.execute({ action: "resident-list" }, execFor("session-coord")));
+		// restore caller binding A: team dir still unregistered → caller binding wins; only A-bound sessions appear, loose excluded.
+		r3bReg.resolveBySession = (id) => id === "session-coord" || id === "sa" ? { id: "A", mainDirectory: WS1 } : id === "sb" ? { id: "B", mainDirectory: WS1 } : undefined;
+		const { def: r3bBoundDef } = makeRosterTool({ policy: r3bPolicy, lifecycle: r3bLifecycle, registry: r3bReg, sessionQuery: r3bSessions });
+		const r3bRestored = await safeText(() => r3bBoundDef.execute({ action: "sessions" }, execFor("session-coord")));
+		// unique cwd mapping fallback: registry only maps caller cwd uniquely to C.
+		const r3bUniqueReg = { list: () => [{ id: "C", title: "C", mainDirectory: WS1 }], environments: { mainDirectory: () => WS1 }, resolveBySession: (id) => id === "sc" ? { id: "C", mainDirectory: WS1 } : undefined };
+		const r3bUniqueSessions = { listSessions: async () => [{ header: { id: "sc", cwd: WS1, createdAt: 1 } }, { header: { id: "sb", cwd: "/other", createdAt: 1 } }] };
+		const { def: r3bUniqueDef } = makeRosterTool({ policy: r3bPolicy, lifecycle: r3bLifecycle, registry: r3bUniqueReg, sessionQuery: r3bUniqueSessions });
+		const r3bUnique = await safeText(() => r3bUniqueDef.execute({ action: "sessions" }, execFor("session-coord")));
+		check("t171-B6-R3b-unregistered-team-dir: 团队 workspace=未注册目录且 caller 无绑定时按 cwd 映射回退（A/B 共享→ambiguous 拒绝，不让已绑定 sa/sb 凭 cwd 进入默认结果；resident-list 同样不泄）; 恢复 caller 绑定 A 后只回 A-bound（sa 1 条，排除 sb/loose）; caller cwd 唯一映射 C 时回退只回 C-bound（sc）",
+			r3bSess.includes("workspace-unavailable") && r3bSess.includes("无法确定归属") && !r3bSess.includes("sa") && !r3bSess.includes("sb") && !r3bSess.includes("loose")
+				&& r3bList.includes("workspace-unavailable") && r3bList.includes("无法确定归属") && !r3bList.includes("name=rb")
+				&& r3bRestored.includes("会话列表（本页 2 条 / 总计 2 条）") && r3bRestored.includes("sa") && r3bRestored.includes("session-coord") && !r3bRestored.includes("sb") && !r3bRestored.includes("loose")
+				&& r3bUnique.includes("会话列表（本页 1 条 / 总计 1 条）") && r3bUnique.includes("sc") && !r3bUnique.includes("sb"));
+	}
+
+	// B6-R9: multi-team different directories, each uniquely mapped → ALL those workspaces are current;
+	// the caller's own binding only disambiguates a single directory that maps to multiple ids.
+	{
+		const r9Policy = makePolicy([
+			teamRow({ name: "team-a", workspace: "/ws-a", roles: [{ role: "coordinator", current: "session-coord", history: [] }], alerting: undefined }),
+			teamRow({ name: "team-b", workspace: "/ws-b", roles: [{ role: "coordinator", current: "session-coord", history: [] }], alerting: undefined }),
+		]);
+		const r9Reg = { list: () => [{ id: "A", title: "A", mainDirectory: "/ws-a" }, { id: "B", title: "B", mainDirectory: "/ws-b" }, { id: "C", title: "C", mainDirectory: "/ws-c" }], environments: { mainDirectory: () => "" }, resolveBySession: (id) => id === "session-coord" || id === "sa" ? { id: "A", mainDirectory: "/ws-a" } : id === "sb" ? { id: "B", mainDirectory: "/ws-b" } : id === "sc" ? { id: "C", mainDirectory: "/ws-c" } : undefined };
+		const r9Sessions = { listSessions: async () => ["sa", "sb", "sc"].map((id) => ({ header: { id, cwd: id === "sa" ? "/ws-a" : id === "sb" ? "/ws-b" : "/ws-c", createdAt: 1 } })) };
+		const { def: r9Def } = makeRosterTool({ policy: r9Policy, lifecycle: { listResidents: () => [] }, registry: r9Reg, sessionQuery: r9Sessions });
+		const r9Default = await safeText(() => r9Def.execute({ action: "sessions" }, execFor("session-coord")));
+		const r9A = await safeText(() => r9Def.execute({ action: "sessions", workspaceId: "A" }, execFor("session-coord")));
+		const r9B = await safeText(() => r9Def.execute({ action: "sessions", workspaceId: "B" }, execFor("session-coord")));
+		const r9C = await safeText(() => r9Def.execute({ action: "sessions", workspaceId: "C" }, execFor("session-coord")));
+		check("t171-B6-R9-multiteam-different-dirs: 多队不同目录各有唯一映射（A、B）→ 全部算当前：默认 sessions 回 A+B（sa/sb 共 2 条，排除 C 的 sc）；显式 workspaceId=A 只回 sa、workspaceId=B 只回 sb（都属当前，无需确认）；跨区 workspaceId=C 在 scope=workspace 报 scope-denied；说明「同目录多 id 才用自身绑定消歧」",
+			r9Default.includes("会话列表（本页 2 条 / 总计 2 条）") && r9Default.includes("sa") && r9Default.includes("sb") && !r9Default.includes("sc")
+				&& r9A.includes("会话列表（本页 1 条 / 总计 1 条）") && r9A.includes("sa") && !r9A.includes("sb")
+				&& r9B.includes("会话列表（本页 1 条 / 总计 1 条）") && r9B.includes("sb") && !r9B.includes("sa")
+				&& r9C.includes("scope-denied") && r9C.includes("scope=profile"));
+	}
+
 	const mp = makePolicy([teamRow({ roles: [
 		{ role: "coordinator", current: "session-coord", history: [] },
 		{ role: "worker-a", current: null, history: [] },

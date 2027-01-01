@@ -6375,3 +6375,17 @@ FINAL_EXIT=0
   - 全量 `npm run test:all`（隔离全新 `DSH_HOME=t-171/test-home-b6t2`）**exit 0**：host 1878/0、client 379/0、adaptation-030 8/8、adaptation-040 5/5、agency-fork 30/30、ledger-io 10/10、addressing 7/7、task-flow 9/9、status-watch-f5 13/13、summon-recover-shell 13/13、security-fixes 44/44、lifecycle 22/22、policy-migration 15/15、release-0101 40/40（`test-all-b6t2.log`；提交后最终复跑见 `test-all-b6t3.log`）。
   - verifier 三轮（`t-171/verifier.md:78`，SHA `ac59e1b2ab452128ac76b593762ffc5e3d11e5313fc6b12b2bdc2bf7b8416d4d`）：5cbe9fc 39/39+全量 exit0、已绑定 A 时原 B6 全过；阻塞仅剩未绑定调用者+单队路径映射 A/B 免确认合并、unbound loose 同时出现在两区（`scope.log:11–17`）；本提交按 19:12 裁定修复并待复验。
 - **文档/版本**：README（sessions 逐目录解析/多 id 无绑定不猜/unbound cwd 歧义排除规则、40 条/当前读数）；CHANGELOG 0.10.1（B6 第三轮、40 条）；compliance §六重刷（42 档，index 249,541；team-registration 81,077、resident-tools 40,148 等）；版本仍 0.10.1；未 publish/npm/tag/装 live。
+
+## 2027-01-01 · t-171 · 0.10.1 五次修复（B6-R3b + R9 + R10）
+
+- **范围**：同分支 `fix/0.10.1-t171` 追加 commit（基于 975b465）；0.10.0 tag、npm、live 未动；未触碰/清理 C:\Users。报告 `D:/HarnessWorkspace/Team_Lanyi/t-171/report.md` §9。
+- **B6-R3b（reviewer 终审残余窄边界）**（`lib/resident-tools.js`）：
+  - `callerWorkspaceContext` team 分支：team.workspace 目录在 registry 映射 0 个 id 且 caller 无自身绑定时，不再直接 `ids=[] ambiguous=false` 落到 `useCwdFilter`；改为回退 `idsForDir(callerCwd)`（唯一 id 采用；多个 → `ambiguous=true`，ids 空）；若另有 unresolvedAmbiguous（同目录多 id 无绑定消歧）也保持 ambiguous。
+  - `runSessionsQuery`：`currentIds` 空且 scope=workspace 且 list 存在时，若 caller cwd 映射多个 workspace id，判 ambiguous 并拒绝（返回 `workspace-unavailable`），**不让已绑定 A/B 会话凭 `cwd===callerCwd` 进入默认结果**；不会使用 cwd fallback 合并共享目录的已绑定会话。
+  - 恢复绑定/唯一映射回归：team workspace 未注册目录（/unregistered-team-dir）+ caller 无绑定 + A/B 共享 cwd 各有已绑定 sa/sb → 默认 sessions/resident-list 均 ambiguous/unavailable、不含 sa/sb/loose/name=rb；恢复 caller 绑定 A → 默认只回 A-bound（session-coord + sa，2 条；排除 sb/loose）；caller cwd 唯一映射 C → 回退只回 C-bound（sc）。
+- **R9**：多队不同目录各有唯一映射（A、B）时 **全部算当前**（README 明确「多队不同目录=全部当前；同一目录映射多 id 才用调用者自身绑定消歧」）；默认 sessions 回 sa/sb（2 条）排除 C 的 sc；显式 workspaceId=A 只回 sa、workspaceId=B 只回 sb（均属当前，免确认）；跨区 workspaceId=C 在 scope=workspace 报 scope-denied。新增 `t171-B6-R9-multiteam-different-dirs`。
+- **R10**：sessions `scope=profile` 确认框 detail 已对齐——写明「宿主记录 N 条；工作区归属不明（无 registry 绑定且 cwd 对应多个 workspace）的会话会被排除，不归入任一工作区」，与 loose 排除结果一致。
+- **测试**：`test/release-0101.test.mjs` 现 **42 条**（新增 `t171-B6-R3b-unregistered-team-dir`、`t171-B6-R9-multiteam-different-dirs`）：基线 e6a190a **1/42 passed, 41 failed, exit 1**（`red-baseline-release-0101.log`）；修复后 **42/42 passed, exit 0**（`green-release-0101.log`）。
+  - 全量 `npm run test:all`（隔离全新 `DSH_HOME=t-171/test-home-r3bfinal`）**exit 0**：host 1878/0、client 379/0、adaptation-030 8/8、adaptation-040 5/5、agency-fork 30/30、ledger-io 10/10、addressing 7/7、task-flow 9/9、status-watch-f5 13/13、summon-recover-shell 13/13、security-fixes 44/44、lifecycle 22/22、policy-migration 15/15、release-0101 42/42（`test-all-r3bfinal.log`；post-commit 最终复跑见 `test-all-r3bfinal2.log`）。
+  - verifier 四轮（`t-171/verifier.md:103`，SHA `1d9834f79a4d904034dc37544d774b19cd3d50d75e3a451ca6501d38850e03a6`）已对 975b465 给出 PASS、无剩余阻塞；本提交为 reviewer 终审后的零例外补项（R3b/R9/R10），请其复验本提交。
+- **文档/版本**：README（R3b 未注册 team 目录回退 cwd 映射；R9 多队不同目录=全部当前、同目录多 id 才用自身绑定消歧；42 条/当前读数）；CHANGELOG 0.10.1（B6 五轮 R3b/R9/R10、42 条）；compliance §六重刷（42 档；team-registration 81,293、resident-tools 41,321、task-flow 40,405 等；index 249,541）；版本仍 0.10.1；未 publish/npm/tag/装 live。
