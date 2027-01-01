@@ -1008,6 +1008,78 @@ const summaryOf = (items, team) => items.find((i) => i.id === "team-agency-roste
 		res.ok === true && res.candidates.length === 2 && res.results.length === 2 && res.results[0].ok === true && res.results[1].ok === false && res.results[1].error.code === "seat-changed" && res.counts.candidates === 2 && res.counts.recovered === 1 && res.counts.succeeded === 1 && res.counts.failed === 1 && res.recovered === 1 && res.succeeded === 1 && res.failed === 1 && res.partial === true && res.counts.staleSeatCurrent === 0 && text.includes("部分失败") && text.includes("已处理") && text.includes("失败 [seat-changed]"));
 }
 
+// ---------------------------------------------------------------------------
+// t-176: only non-provisional current holders are formal members/operators
+// (mirrors lifecycle seat(row, operator); another formal role stays valid).
+// ---------------------------------------------------------------------------
+{
+	const rid = (n) => `team-agency-resident-00000000-0000-4000-8000-00000000000${n}`;
+	const teamName = "provop";
+	const r1 = rid(1);
+	const worker = "team-agency-provop-worker-00000001";
+	const roles = [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "lushi-1", current: r1, history: [] },
+		{ role: "worker", current: worker, history: [] },
+		{ role: "prov-helper", current: "session-prov-only", provisional: { at: 1, expiresAt: 4102444800000, session: "session-prov-only" }, history: [] },
+		{ role: "dual-prov", current: "session-dual", provisional: { at: 1, expiresAt: 4102444800000, session: "session-dual" }, history: [] },
+		{ role: "deputy", current: "session-dual", history: [] },
+	];
+	const policy = makePolicy([teamRow({ name: teamName, workspace: WS1, roles, alerting: undefined })]);
+	const team = policy.get().teams[0];
+	const residents = [{ id: r1, name: "lushi-1", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none", team: "" }];
+	const slot = team.roles.find((entry) => entry.role === "worker");
+	const workerInc = revision([team.createdAt, team.workspace, slot.role, slot.current, slot.history]);
+	const memberRows = [{ team: teamName, role: "worker", id: worker, desired: "manual", actual: "offline", incarnation: workerInc }];
+	const calls = [];
+	let asks = 0;
+	const formalOperator = (operator) => team.roles.some((entry) => entry.current === operator && !entry.provisional);
+	const seatOk = (row, operator) => {
+		if (row.team !== teamName) return false;
+		const s = team.roles.find((entry) => entry.role === row.role);
+		if (s === undefined || s.current !== row.id || team.mode !== "sessions" || s.provisional || team.roles.some((entry) => entry.pending)) return false;
+		if (row.incarnation && row.incarnation !== revision([team.createdAt, team.workspace, s.role, s.current, s.history])) return false;
+		return formalOperator(operator);
+	};
+	const lifecycle = {
+		listResidents: () => residents,
+		listMembers: () => memberRows,
+		resumeResident: async (args, exec) => { calls.push(["resumeResident", args, exec?.agent?.id]); return { id: args.sessionId, actual: "idle" }; },
+		resumeMember: async (req, exec) => {
+			calls.push(["resumeMember", req, exec?.agent?.id]);
+			const row = memberRows.find((entry) => entry.team === req.team && entry.role === req.role && entry.id === req.sessionId);
+			if (!row) throw Object.assign(new Error("creation-unverified"), { code: "creation-unverified" });
+			if (!seatOk(row, exec?.agent?.id)) throw Object.assign(new Error("not-member"), { code: "not-member" });
+			return { id: row.id, actual: "idle" };
+		},
+		setMemberAuto: async (req, exec) => {
+			calls.push(["setMemberAuto", req, exec?.agent?.id]);
+			const row = memberRows.find((entry) => entry.team === req.team && entry.role === req.role && entry.id === req.sessionId);
+			if (!row) throw Object.assign(new Error("creation-unverified"), { code: "creation-unverified" });
+			if (!seatOk(row, exec?.agent?.id)) throw Object.assign(new Error("not-member"), { code: "not-member" });
+			return { ...req, autoRevive: req.enabled, actual: "idle" };
+		},
+	};
+	const ask = async () => { asks += 1; return true; };
+	const provWorker = await runRecoverShellAction({ action: "revive-batch", args: { team: teamName, mode: "resume", roles: ["worker"] }, policy, lifecycle, exec: { agent: { id: "session-prov-only" } }, confirm: ask });
+	const provResident = await runRecoverShellAction({ action: "revive-batch", args: { team: teamName, mode: "resume", roles: ["lushi-1"] }, policy, lifecycle, exec: { agent: { id: "session-prov-only" } }, confirm: ask });
+	const provAuto = await runRecoverShellAction({ action: "auto", args: { team: teamName, mode: "enable", role: "worker", sessionId: worker }, policy, lifecycle, exec: { agent: { id: "session-prov-only" } }, confirm: ask });
+	const callsAfterProv = calls.length;
+	const asksAfterProv = asks;
+	const dual = await runRecoverShellAction({ action: "revive-batch", args: { team: teamName, mode: "resume", roles: ["worker"] }, policy, lifecycle, exec: { agent: { id: "session-dual" } }, confirm: ask });
+	const callsAfterDual = calls.length;
+	const dualAuto = await runRecoverShellAction({ action: "auto", args: { team: teamName, mode: "enable", role: "worker", sessionId: worker }, policy, lifecycle, exec: { agent: { id: "session-dual" } }, confirm: ask });
+	check("t176-revive-batch-provisional-operator: isCurrentMember 排除 provisional 现任（与 lifecycle seat(row,operator) 同规则）——仅 provisional 现任调用 revive-batch（worker/lushi-1 候选）按只读候选处理、0 确认 0 恢复；provisional 调用 auto enable 被 permission-denied 且 0 调用；同一 session 另有正式现任角色（deputy）时仍为正式成员：revive-batch 一次确认后 resumeMember(seat team/role/id) 成功、auto enable 调 setMemberAuto 成功",
+		provWorker.ok === true && provWorker.readOnly === true && provWorker.mode === "resume" && provWorker.candidates.length === 1 && provWorker.candidates[0].id === worker && provWorker.reason.includes("provisional") && provWorker.reason.includes("只读候选")
+			&& provResident.ok === true && provResident.readOnly === true && provResident.candidates.length === 1 && provResident.candidates[0].id === r1
+			&& provAuto.ok === false && provAuto.error?.code === "permission-denied" && provAuto.error.message.includes("provisional")
+			&& callsAfterProv === 0 && asksAfterProv === 0
+			&& dual.ok === true && dual.readOnly === false && dual.mode === "resume" && dual.candidates.length === 1 && dual.results.length === 1 && dual.results[0].ok === true && dual.recovered === 1 && callsAfterDual === 1
+			&& calls[0][0] === "resumeMember" && JSON.stringify(calls[0][1]) === JSON.stringify({ team: teamName, role: "worker", sessionId: worker }) && calls[0][2] === "session-dual"
+			&& dualAuto.ok === true && dualAuto.mode === "enable" && calls.length === 2 && calls[1][0] === "setMemberAuto" && JSON.stringify(calls[1][1]) === JSON.stringify({ team: teamName, role: "worker", sessionId: worker, enabled: true }) && calls[1][2] === "session-dual"
+			&& asks === 1);
+}
+
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nRELEASE 0.10.1 TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
 if (failed.length > 0) process.exitCode = 1;
