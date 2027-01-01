@@ -298,6 +298,7 @@ node test/security-fixes.test.mjs       # t-85 B2/B3/S1 + R2：B3-R 地址任期
 node test/lifecycle.test.mjs            # A2 lifecycle 引擎（隔离 profile 桩）
 node test/policy-migration.test.mjs     # A1 单写策略/离线迁移
 node test/release-0101.test.mjs         # t-171/t-173/t-175/t-176 0.10.1：名册/招人/面板读数/文本与复核修复 + revive-batch 回归（48 条）
+node test/v2-team-core.test.mjs         # 0.10.2 第一步：团队结构/核心函数/旧 policy 归一化契约（24 条；独立新存储，不触旧工具/旧数据）
 npm run test:refactor                   # 仅以上新增重构定向测试
 npm run test:lifecycle                  # lifecycle + policy-migration
 npm run test:all                        # 以上全部套件依次运行
