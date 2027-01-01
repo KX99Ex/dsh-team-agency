@@ -15,6 +15,7 @@ import { buildPanelPayload } from "../lib/read-surface.js";
 import { registerTools } from "../lib/registration.js";
 import { helpText } from "../lib/status-compact.js";
 import { runRecoverShellAction, formatRecoverShellResult } from "../lib/recover-shell.js";
+import { revision } from "../lib/state-io.js";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const checks = [];
@@ -772,8 +773,9 @@ const summaryOf = (items, team) => items.find((i) => i.id === "team-agency-roste
 }
 
 // ---------------------------------------------------------------------------
-// t-173: revive-batch uses roster current holders ∩ the full lifecycle pool
-// (assigned residents keep a lifecycle row with no/old team field)
+// t-173/t-175: revive-batch uses roster current holders ∩ the full lifecycle pool.
+// Residents with empty/missing stored team are seat-free/recoverable; stale stored
+// seats are excluded from candidates (t-175 F1, see the t175 block below).
 // ---------------------------------------------------------------------------
 {
 	const rid = (n) => `team-agency-resident-00000000-0000-4000-8000-00000000000${n}`;
@@ -790,8 +792,8 @@ const summaryOf = (items, team) => items.find((i) => i.id === "team-agency-roste
 	let previews = 0;
 	const residentRows = [
 		{ id: r1, name: "lushi-1", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none", team: "" },
-		{ id: r2, name: "lushi-2", workspaceId: "ws-a", desired: "active", actual: "idle", owner: "plugin", team: "old-team" },
-		{ id: r3, name: "lushi-3", workspaceId: "ws-b", desired: "active", actual: "offline", owner: "none", team: "old-team" },
+		{ id: r2, name: "lushi-2", workspaceId: "ws-a", desired: "active", actual: "idle", owner: "plugin", team: "" },
+		{ id: r3, name: "lushi-3", workspaceId: "ws-b", desired: "active", actual: "offline", owner: "none", team: "" },
 		{ id: r4, name: "lushi-4", workspaceId: "ws-a", desired: "deleted", actual: "offline", owner: "none", team: "" },
 		{ id: orphan, name: "orphan", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none", team: "" },
 	];
@@ -813,16 +815,16 @@ const summaryOf = (items, team) => items.find((i) => i.id === "team-agency-roste
 	const callsAfterNone = calls.length;
 	const one = await runRecoverShellAction({ action: "revive-batch", args: { team: "shuangli", roles: ["lushi-3"] }, policy, lifecycle, exec: { agent: { id: "session-coord-live" } }, confirm: async () => true });
 	const h = all.counts ?? {};
-	check("t173-revive-batch-assigned-resident: roster 现任(5) 与全量 lifecycle resident 池按 session id 匹配——team 字段为空/旧 team 的已分配 resident 仍计入；coordinator 普通会话单列非生命周期不可恢复；dead resident 经 resumeResident 按纯 sessionId 恢复，live/deleted/orphan 不入候选；roles 过滤与 0 项分列计数/文案正确",
-		outsider.ok === true && outsider.readOnly === true && outsider.candidates.length === 2 && outsider.candidates.map((c) => c.id).join(",") === `${r1},${r3}` && outsider.candidates.every((c) => c.kind === "resident") && callsAfterOutsider === 0 && previewsAfterOutsider === 0
-			&& all.ok === true && all.results.length === 2 && all.results.every((r) => r.ok === true && r.kind === "resident") && previewsSeen.length === 1
+	check("t173-revive-batch-assigned-resident: roster 现任(5) 与全量 lifecycle resident 池按 session id 匹配——team 为空/缺失的已分配 resident 仍计入；coordinator 普通会话单列非生命周期不可恢复；dead resident 经 resumeResident 按纯 sessionId 恢复，live/deleted/orphan 不入候选；roles 过滤与 0 项分列计数/文案正确",
+		outsider.ok === true && outsider.readOnly === true && outsider.mode === "resume" && outsider.candidates.length === 2 && outsider.candidates.map((c) => c.id).join(",") === `${r1},${r3}` && outsider.candidates.every((c) => c.kind === "resident") && callsAfterOutsider === 0 && previewsAfterOutsider === 0
+			&& all.ok === true && all.mode === "resume" && all.results.length === 2 && all.results.every((r) => r.ok === true && r.kind === "resident") && all.recovered === 2 && all.succeeded === 2 && all.failed === 0 && previewsSeen.length === 1
 			&& previewsSeen[0].candidates.map((c) => `${c.role}:${c.id}`).join("|") === `lushi-1:${r1}|lushi-3:${r3}`
-			&& h.rosterCurrent === 5 && h.lifecycleMembers === 4 && h.lifecycleResidentMembers === 4 && h.lifecycleMemberRows === 0 && h.lifecyclePool === 5 && h.liveCurrent === 1 && h.deadCurrent === 2 && h.otherCurrent === 1 && h.nonLifecycleCurrent === 1 && h.filteredOutByRoles === 0 && h.candidates === 2
+			&& h.rosterCurrent === 5 && h.lifecycleMembers === 4 && h.lifecycleResidentMembers === 4 && h.lifecycleMemberRows === 0 && h.lifecyclePool === 5 && h.recoverableCurrent === 4 && h.staleSeatCurrent === 0 && h.liveCurrent === 1 && h.deadCurrent === 2 && h.otherCurrent === 1 && h.nonLifecycleCurrent === 1 && h.filteredOutByRoles === 0 && h.candidates === 2 && h.recovered === 2 && h.succeeded === 2 && h.failed === 0
 			&& calls.slice(callsAfterOutsider, callsAfterAll).length === 2 && calls.slice(callsAfterOutsider, callsAfterAll).every(([n]) => n === "resumeResident")
 			&& calls.slice(callsAfterOutsider, callsAfterAll).every(([, a]) => Object.keys(a).join(",") === "sessionId")
 			&& calls.slice(callsAfterOutsider, callsAfterAll).map(([, a]) => a.sessionId).join(",") === `${r1},${r3}`
-			&& none.ok === true && none.candidates.length === 0 && none.results.length === 0 && none.counts.filteredOutByRoles === 2 && callsAfterAll === callsAfterNone && previews === 1
-			&& noneText.includes("0 项") && noneText.includes("没有符合条件的 dead") && noneText.includes("roster 现任 5 人") && noneText.includes("生命周期 resident 成员 4 条") && noneText.includes("已活 1 人") && noneText.includes("dead 现任 2 人") && noneText.includes("roles=lushi-9 过滤掉 2 个 dead 现任") && noneText.includes("其它非活非 dead 状态 1 人") && noneText.includes("非生命周期现任（普通会话，不可由生命周期恢复）1 人") && noneText.includes("最终候选 0 人")
+			&& none.ok === true && none.mode === "resume" && none.candidates.length === 0 && none.results.length === 0 && none.counts.filteredOutByRoles === 2 && none.counts.recovered === 0 && none.counts.succeeded === 0 && none.counts.failed === 0 && callsAfterAll === callsAfterNone && previews === 1
+			&& noneText.startsWith("resume 批次：0 项") && noneText.includes("没有可恢复候选") && noneText.includes("没有符合条件的 dead") && noneText.includes("roster 现任 5 人") && noneText.includes("生命周期内现任 4 条（resident 池 4 条、成员行 0 条；已活 1 人、dead 现任 2 人；roles=lushi-9 过滤掉 2 个 dead 现任、其它非活非 dead 状态 1 人）") && noneText.includes("seat 已变不可恢复 0 条（不计入候选）") && noneText.includes("非生命周期现任（普通会话，不可由生命周期恢复）1 人") && noneText.includes("最终候选 0 人")
 			&& one.ok === true && one.candidates.length === 1 && one.candidates[0].id === r3 && one.results.length === 1 && one.results[0].ok === true && calls.length === callsAfterNone + 1 && calls[callsAfterNone][0] === "resumeResident" && calls[callsAfterNone][1].sessionId === r3);
 }
 {
@@ -839,7 +841,7 @@ const summaryOf = (items, team) => items.find((i) => i.id === "team-agency-roste
 		listResidents: () => [{ id: r5, name: "lushi-5", workspaceId: "ws-a", desired: "active", actual: "offline", team: "" }],
 		listMembers: () => [
 			{ team: "", role: "", id: r5, desired: "active", actual: "offline" },
-			{ team: "old-team", role: "worker-m", id: memberId, desired: "manual", actual: "offline" },
+			{ team: "shuangli2", role: "worker-m", id: memberId, desired: "manual", actual: "offline" },
 		],
 		resumeResident: async (args) => { calls.push(["resumeResident", args]); return { id: args.sessionId, actual: "idle" }; },
 		setMemberAuto: async (req) => { calls.push(["setMemberAuto", req]); return { ...req, autoRevive: req.enabled }; },
@@ -847,11 +849,163 @@ const summaryOf = (items, team) => items.find((i) => i.id === "team-agency-roste
 	};
 	const auto = await runRecoverShellAction({ action: "revive-batch", args: { team: "shuangli2", mode: "auto", roles: ["worker-m", "lushi-5"] }, policy, lifecycle, exec: { agent: { id: "session-coord-2" } }, confirm: async () => true });
 	const g = auto.counts ?? {};
-	check("t173-revive-batch-resident-in-members: listMembers 中携带 resident id 的旧/异常记录按 resident 处理（resumeResident）；lifecycle member 行 mode=auto 走 setMemberAuto(enabled:true, roster role/sessionId)；计数分列 resident/member 行；普通 coordinator 仍单列非生命周期",
-		auto.ok === true && auto.results.length === 2 && auto.results.every((r) => r.ok === true) && auto.candidates.map((c) => `${c.role}:${c.kind}`).join("|") === "lushi-5:resident|worker-m:member"
+	check("t173-revive-batch-resident-in-members: listMembers 中携带 resident id 的记录按 resident 处理（resumeResident）；seat 匹配的 lifecycle member 行 mode=auto 走 setMemberAuto(enabled:true, 存储 team/role/sessionId)；计数分列 resident/member 行；普通 coordinator 仍单列非生命周期",
+		auto.ok === true && auto.mode === "auto" && auto.results.length === 2 && auto.results.every((r) => r.ok === true) && auto.recovered === 2 && auto.succeeded === 2 && auto.failed === 0 && auto.candidates.map((c) => `${c.role}:${c.kind}`).join("|") === "lushi-5:resident|worker-m:member"
 			&& calls.length === 2 && calls[0][0] === "resumeResident" && calls[0][1].sessionId === r5 && Object.keys(calls[0][1]).join(",") === "sessionId"
 			&& calls[1][0] === "setMemberAuto" && calls[1][1].team === "shuangli2" && calls[1][1].role === "worker-m" && calls[1][1].sessionId === memberId && calls[1][1].enabled === true
-			&& g.rosterCurrent === 3 && g.lifecycleMembers === 2 && g.lifecycleResidentMembers === 1 && g.lifecycleMemberRows === 1 && g.lifecyclePool === 2 && g.liveCurrent === 0 && g.deadCurrent === 2 && g.otherCurrent === 0 && g.nonLifecycleCurrent === 1 && g.candidates === 2);
+			&& g.rosterCurrent === 3 && g.lifecycleMembers === 2 && g.lifecycleResidentMembers === 1 && g.lifecycleMemberRows === 1 && g.lifecyclePool === 2 && g.recoverableCurrent === 2 && g.staleSeatCurrent === 0 && g.liveCurrent === 0 && g.deadCurrent === 2 && g.otherCurrent === 0 && g.nonLifecycleCurrent === 1 && g.candidates === 2 && g.recovered === 2 && g.succeeded === 2 && g.failed === 0);
+}
+
+// ---------------------------------------------------------------------------
+// t-175 (F1/F2/F3/F4): stale stored seats are excluded; counts split
+// resident/member; mode is returned in every branch; recovered/succeeded/failed.
+// Faithful seat/member lookup in stubs (mirrors lifecycle.js seat/member).
+// ---------------------------------------------------------------------------
+{
+	const rid = (n) => `team-agency-resident-00000000-0000-4000-8000-00000000000${n}`;
+	const teamName = "t175";
+	const r1 = rid(1), r2 = rid(2), r3 = rid(3), r4 = rid(4);
+	const m1 = "team-agency-t175-worker-a", m2 = "team-agency-t175-worker-b", m3 = "team-agency-t175-worker-c", m4 = "team-agency-t175-worker-d";
+	const roles = [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "lushi-1", current: r1, history: [] },
+		{ role: "lushi-2", current: r2, history: [] },
+		{ role: "lushi-3", current: r3, history: [] },
+		{ role: "lushi-4", current: r4, history: [] },
+		{ role: "worker-a", current: m1, history: [] },
+		{ role: "worker-b", current: m2, history: [] },
+		{ role: "worker-c", current: m3, history: [] },
+		{ role: "worker-d", current: m4, history: [] },
+	];
+	const policy = makePolicy([teamRow({ name: teamName, workspace: WS1, roles, alerting: undefined })]);
+	const team = policy.get().teams[0];
+	const incFor = (role) => { const slot = team.roles.find((entry) => entry.role === role); return revision([team.createdAt, team.workspace, slot.role, slot.current, slot.history]); };
+	const residents = [
+		{ id: r1, name: "lushi-1", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none" },
+		{ id: r2, name: "lushi-2", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none", team: "prior" },
+		{ id: r3, name: "lushi-3", workspaceId: "ws-b", desired: "active", actual: "offline", owner: "none", team: "" },
+		{ id: r4, name: "lushi-4", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none", team: teamName, role: "lushi-4" },
+	];
+	const memberRows = [
+		{ team: teamName, role: "worker-a", id: m1, desired: "manual", actual: "offline", incarnation: incFor("worker-a") },
+		{ team: "prior", role: "worker-b", id: m2, desired: "manual", actual: "offline", incarnation: "old" },
+		{ team: "", role: "", id: m3, desired: "manual", actual: "offline", incarnation: "old" },
+		{ team: teamName, role: "worker-d", id: m4, desired: "manual", actual: "offline", incarnation: "deadbeef" },
+	];
+	const calls = [];
+	let previews = 0;
+	const seatOk = (row) => {
+		if (row.team !== team.name || row.team === "") return false;
+		const slot = team.roles.find((entry) => entry.role === row.role);
+		if (slot === undefined || slot.current !== row.id || team.mode !== "sessions" || slot.provisional || team.roles.some((entry) => entry.pending)) return false;
+		if (row.incarnation && row.incarnation !== revision([team.createdAt, team.workspace, slot.role, slot.current, slot.history])) return false;
+		if (!team.roles.some((entry) => entry.current === "session-coord" && !entry.provisional)) return false;
+		return true;
+	};
+	const lifecycle = {
+		listResidents: () => residents,
+		listMembers: () => memberRows,
+		resumeResident: async (args) => {
+			calls.push(["resumeResident", args]);
+			const row = residents.find((entry) => entry.id === args.sessionId);
+			if (Object.keys(args).length !== 1 || !row) throw Object.assign(new Error("bad args"), { code: "resident-not-found" });
+			if (row.team && !seatOk(row)) throw Object.assign(new Error("seat changed"), { code: "seat-changed" });
+			return { id: row.id, desired: "active", actual: "idle" };
+		},
+		resumeMember: async (req) => {
+			calls.push(["resumeMember", req]);
+			const row = memberRows.find((entry) => entry.team === req.team && entry.role === req.role && entry.id === req.sessionId);
+			if (!row) throw Object.assign(new Error("not found"), { code: "creation-unverified" });
+			if (!seatOk(row)) throw Object.assign(new Error("seat changed"), { code: "seat-changed" });
+			return { id: row.id, actual: "idle" };
+		},
+		setMemberAuto: async (req) => {
+			calls.push(["setMemberAuto", req]);
+			const row = memberRows.find((entry) => entry.team === req.team && entry.role === req.role && entry.id === req.sessionId);
+			if (!row) throw Object.assign(new Error("not found"), { code: "creation-unverified" });
+			if (!seatOk(row)) throw Object.assign(new Error("seat changed"), { code: "seat-changed" });
+			if (req.enabled !== true) throw Object.assign(new Error("bad"), { code: "invalid-arguments" });
+			return { ...req, autoRevive: true, actual: "idle" };
+		},
+	};
+	const exec = { agent: { id: "session-coord" } };
+	const outsiderAuto = await runRecoverShellAction({ action: "revive-batch", args: { team: teamName, mode: "auto" }, policy, lifecycle, exec: { agent: { id: "session-outsider" } }, confirm: async () => { previews += 1; return true; } });
+	const callsAfterOutsider = calls.length;
+	const previewsAfterOutsider = previews;
+	const previewsSeen = [];
+	const resumeAll = await runRecoverShellAction({ action: "revive-batch", args: { team: teamName, mode: "resume" }, policy, lifecycle, exec, confirm: async (p) => { previewsSeen.push(p); previews += 1; return true; } });
+	const resumeCalls = calls.slice(callsAfterOutsider);
+	const h = resumeAll.counts ?? {};
+	const callsAfterResume = calls.length;
+	const autoWorker = await runRecoverShellAction({ action: "revive-batch", args: { team: teamName, mode: "auto", roles: ["worker-a"] }, policy, lifecycle, exec, confirm: async () => true });
+	const autoCalls = calls.slice(callsAfterResume);
+	const callsAfterAutoWorker = calls.length;
+	const autoZero = await runRecoverShellAction({ action: "revive-batch", args: { team: teamName, mode: "auto", roles: ["no-such"] }, policy, lifecycle, exec, confirm: async () => { previews += 1; return true; } });
+	const autoZeroText = formatRecoverShellResult(autoZero);
+	check("t175-revive-batch-stale-seat: 存储 seat 判型（忠实 lifecycle seat/member 查找）——旧非空 team/空 team 或 incarnation 失效的 member 行、旧非空 team 的 dead resident 均不计入候选而单列 staleSeatCurrent=4 与 unrecoverable 原因；无 team/空 team resident 与当前有效 seat 的 resident/member 仍可恢复（调用参数用存储 team/role）；mixed 0 项文案分列 resident 4/成员行 4、auto 零候选显示 auto 批次；counts 给出 recovered/succeeded/failed",
+		outsiderAuto.ok === true && outsiderAuto.readOnly === true && outsiderAuto.mode === "auto" && outsiderAuto.candidates.map((c) => c.id).join(",") === `${r1},${r3},${r4},${m1}` && outsiderAuto.candidates.every((c) => c.kind === (c.id === m1 ? "member" : "resident")) && outsiderAuto.unrecoverable.map((c) => c.id).join(",") === `${r2},${m2},${m3},${m4}` && outsiderAuto.unrecoverable.every((c) => c.reason === "seat 已变，不可由 revive-batch 恢复") && callsAfterOutsider === 0 && previewsAfterOutsider === 0 && formatRecoverShellResult(outsiderAuto).includes("auto 模式")
+			&& resumeAll.ok === true && resumeAll.mode === "resume" && resumeAll.results.length === 4 && resumeAll.results.every((r) => r.ok === true) && resumeAll.recovered === 4 && resumeAll.succeeded === 4 && resumeAll.failed === 0 && resumeAll.partial === false && previewsSeen.length === 1 && previewsSeen[0].detail.includes("另有 4 条 lifecycle 现任因存储 seat 已变不可恢复")
+			&& resumeCalls.length === 4 && resumeCalls.filter(([n]) => n === "resumeResident").length === 3 && resumeCalls.filter(([n]) => n === "resumeMember").length === 1 && resumeCalls.every(([n, a]) => !["team-agency-resident-00000000-0000-4000-8000-000000000002", m2, m3, m4].includes(a.sessionId ?? a.id))
+			&& JSON.stringify(resumeCalls.find(([n]) => n === "resumeMember")?.[1]) === JSON.stringify({ team: teamName, role: "worker-a", sessionId: m1 })
+			&& h.rosterCurrent === 9 && h.lifecyclePool === 8 && h.lifecycleMembers === 8 && h.lifecycleResidentMembers === 4 && h.lifecycleMemberRows === 4 && h.recoverableCurrent === 4 && h.staleSeatCurrent === 4 && h.liveCurrent === 0 && h.deadCurrent === 4 && h.otherCurrent === 0 && h.nonLifecycleCurrent === 1 && h.filteredOutByRoles === 0 && h.candidates === 4 && h.recovered === 4 && h.succeeded === 4 && h.failed === 0 && resumeAll.unrecoverable.length === 4
+			&& autoWorker.ok === true && autoWorker.mode === "auto" && autoWorker.candidates.length === 1 && autoWorker.candidates[0].id === m1 && autoWorker.results.length === 1 && autoWorker.results[0].ok === true && autoWorker.recovered === 1 && autoWorker.counts.recovered === 1 && autoWorker.counts.succeeded === 1 && autoWorker.counts.failed === 0 && autoWorker.counts.filteredOutByRoles === 3 && autoWorker.counts.staleSeatCurrent === 4
+			&& autoCalls.length === 1 && autoCalls[0][0] === "setMemberAuto" && JSON.stringify(autoCalls[0][1]) === JSON.stringify({ team: teamName, role: "worker-a", sessionId: m1, enabled: true }) && callsAfterAutoWorker === callsAfterResume + 1
+			&& autoZero.ok === true && autoZero.mode === "auto" && autoZero.candidates.length === 0 && autoZero.results.length === 0 && autoZero.counts.candidates === 0 && autoZero.counts.filteredOutByRoles === 4 && autoZero.counts.recovered === 0 && autoZero.counts.succeeded === 0 && autoZero.counts.failed === 0 && autoZero.counts.staleSeatCurrent === 4 && autoZero.unrecoverable.length === 4 && previews === 1
+			&& autoZeroText.startsWith("auto 批次：0 项") && autoZeroText.includes("没有可恢复候选") && autoZeroText.includes("生命周期内现任 8 条（resident 池 4 条、成员行 4 条；已活 0 人、dead 现任 4 人；roles=no-such 过滤掉 4 个 dead 现任、其它非活非 dead 状态 0 人）") && autoZeroText.includes("seat 已变不可恢复 4 条（不计入候选）") && autoZeroText.includes("非生命周期现任（普通会话，不可由生命周期恢复）1 人") && autoZeroText.includes("最终候选 0 人"));
+}
+{
+	const rid = (n) => `team-agency-resident-00000000-0000-4000-8000-00000000000${n}`;
+	const teamName = "mixed";
+	const rids = Array.from({ length: 8 }, (_, i) => rid(i + 1));
+	const worker = "team-agency-mixed-worker-00000001";
+	const roles = [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		...rids.map((id, i) => ({ role: `lushi-${i + 1}`, current: id, history: [] })),
+		{ role: "worker", current: worker, history: [] },
+	];
+	const policy = makePolicy([teamRow({ name: teamName, workspace: WS1, roles, alerting: undefined })]);
+	const residents = rids.map((id, i) => ({ id, name: `lushi-${i + 1}`, workspaceId: "ws-a", desired: "active", actual: "idle", owner: "plugin", team: "" }));
+	const memberRows = [{ team: teamName, role: "worker", id: worker, desired: "manual", actual: "idle" }];
+	let calls = 0;
+	const lifecycle = {
+		listResidents: () => residents,
+		listMembers: () => memberRows,
+		resumeResident: async () => { calls += 1; throw new Error("must not call"); },
+		resumeMember: async () => { calls += 1; throw new Error("must not call"); },
+		setMemberAuto: async () => { calls += 1; throw new Error("must not call"); },
+	};
+	const zero = await runRecoverShellAction({ action: "revive-batch", args: { team: teamName, mode: "auto" }, policy, lifecycle, exec: { agent: { id: "session-coord" } }, confirm: async () => true });
+	const text = formatRecoverShellResult(zero);
+	const c = zero.counts ?? {};
+	check("t175-revive-batch-mixed-8plus1-auto-zero: 混合 8 resident + 1 member + 1 普通 coordinator：0 项文案分列「生命周期内现任 9 条（resident 池 8 条、成员行 1 条；已活 9 人、dead 现任 0 人、其它…0 人）」，不再误称 resident 9；mode=auto 零候选返回 mode 并显示「auto 批次：0 项」；recovered/succeeded/failed=0",
+		zero.ok === true && zero.mode === "auto" && zero.readOnly !== true && zero.candidates.length === 0 && zero.results.length === 0 && calls === 0
+			&& c.rosterCurrent === 10 && c.lifecycleMembers === 9 && c.lifecycleResidentMembers === 8 && c.lifecycleMemberRows === 1 && c.recoverableCurrent === 9 && c.staleSeatCurrent === 0 && c.liveCurrent === 9 && c.deadCurrent === 0 && c.otherCurrent === 0 && c.nonLifecycleCurrent === 1 && c.filteredOutByRoles === 0 && c.candidates === 0 && c.recovered === 0 && c.succeeded === 0 && c.failed === 0
+			&& text.startsWith("auto 批次：0 项") && text.includes("没有可恢复候选") && text.includes("生命周期内现任 9 条（resident 池 8 条、成员行 1 条；已活 9 人、dead 现任 0 人、其它非活非 dead 状态 0 人）") && text.includes("seat 已变不可恢复 0 条（不计入候选）") && text.includes("非生命周期现任（普通会话，不可由生命周期恢复）1 人") && text.includes("最终候选 0 人") && !text.includes("其中生命周期 resident 成员"));
+}
+{
+	const rid = (n) => `team-agency-resident-00000000-0000-4000-8000-00000000000${n}`;
+	const r1 = rid(1), r2 = rid(2);
+	const roles = [
+		{ role: "coordinator", current: "session-coord", history: [] },
+		{ role: "lushi-1", current: r1, history: [] },
+		{ role: "lushi-2", current: r2, history: [] },
+	];
+	const policy = makePolicy([teamRow({ name: "partial", workspace: WS1, roles, alerting: undefined })]);
+	const residents = [
+		{ id: r1, name: "lushi-1", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none", team: "" },
+		{ id: r2, name: "lushi-2", workspaceId: "ws-a", desired: "active", actual: "offline", owner: "none", team: "" },
+	];
+	const lifecycle = {
+		listResidents: () => residents,
+		listMembers: () => [],
+		resumeResident: async (args) => { if (args.sessionId === r2) throw Object.assign(new Error("seat changed"), { code: "seat-changed" }); return { id: args.sessionId, actual: "idle" }; },
+		resumeMember: async () => { throw new Error("must not call"); },
+		setMemberAuto: async () => { throw new Error("must not call"); },
+	};
+	const res = await runRecoverShellAction({ action: "revive-batch", args: { team: "partial", mode: "resume" }, policy, lifecycle, exec: { agent: { id: "session-coord" } }, confirm: async () => true });
+	const text = formatRecoverShellResult(res);
+	check("t175-revive-batch-recovered-failed: 候选(2) 与执行结果区分——逐项 results ok/error 保留，counts/结果给出 recovered=1/succeeded=1/failed=1、partial=true；format 标注部分失败与失败 code",
+		res.ok === true && res.candidates.length === 2 && res.results.length === 2 && res.results[0].ok === true && res.results[1].ok === false && res.results[1].error.code === "seat-changed" && res.counts.candidates === 2 && res.counts.recovered === 1 && res.counts.succeeded === 1 && res.counts.failed === 1 && res.recovered === 1 && res.succeeded === 1 && res.failed === 1 && res.partial === true && res.counts.staleSeatCurrent === 0 && text.includes("部分失败") && text.includes("已处理") && text.includes("失败 [seat-changed]"));
 }
 
 const failed = checks.filter((entry) => !entry.ok);

@@ -4,12 +4,31 @@
 
 **一句话**：把建队、招 resident、查成员/角色/现任、resident 生命周期统一收口到正确的工具面；修复名册面板按 team 分组与成员活性读数（跨 cwd、含当前会话自己）；补全工作区指定与各处误导性提示。**未打 tag、未发布 npm、未改 0.10.0 release/live 安装。**
 
+### t-175 · revive-batch 判型/文案/真实 lifecycle 边界（2027-01-01）
+
+- **F1（verifier 实际 lifecycle 复现 + reviewer §13）**：原实现把存储 `team` 非空的 dead resident 也当可恢复候选并调 `resumeResident({sessionId})`；真实 `lifecycle.js` 的 `ensure`/`restore fence` 对 `row.team` 真值走 `seat(row)`，旧 team/失效 seat 必 `seat-changed`（verifier `actual.log`/`contrast.log:16–24`：同一 lushi-2 合成 `team=prior` 时 auto/resume 均候选 1、调用 1、逐项失败未上线；同 ID `team=""` 恢复成功）。member 行同理：`lifecycle.member(doc,args)` 按 `r.team/role/id` 精确查，旧 team/空 team 的 member 行会 `creation-unverified`/`seat-changed`。
+- **修复**（`lib/recover-shell.js`）：
+  - 候选前判型（`storedSeatRecoverable`，镜像 `lifecycle.js seat(row)`）：resident 存储 `team` 缺失/空串 → 无 seat、可恢复；存储 team 非空（resident 或 lifecycle member 行）必须仍匹配当前有效 seat：team=roster 团队、role=roster 角色、`slot.current===id`、`mode==='sessions'`、无 `provisional`、team 无 `pending`，且记录带 `incarnation` 时必须等于 `revision([team.createdAt,team.workspace,slot.role,slot.current,slot.history])`；无法证明有效即判 stale，不进入候选（`staleSeatCurrent`/`unrecoverable`，原因「seat 已变，不可由 revive-batch 恢复」）。
+  - 可恢复 member 行调用 `resumeMember`/`setMemberAuto` 时使用**记录存储的 team/role**（与当前 roster seat 一致）+ sessionId；resident 仍走 `resumeResident({sessionId})`。
+  - 计数拆分（`counts` 与 0 项 message）：`lifecycleMembers`（M=生命周期内现任总数）细分为 `lifecycleResidentMembers`（resident 池 X 条）/`lifecycleMemberRows`（成员行 Y 条）；`recoverableCurrent`（可恢复）与 `staleSeatCurrent`（失效 seat 单列）分开；`liveCurrent`/`deadCurrent`/`otherCurrent` 按可恢复行统计（live+dead+other=recoverableCurrent）；`candidates`=可恢复 dead ∩ roles；0 项 message 开头改为「没有可恢复候选（没有符合条件的 dead 现任成员）」，并按「生命周期内现任 M 条（resident 池 X 条、成员行 Y 条；已活 …、dead 现任 …、其它 …）；seat 已变不可恢复 D 条（不计入候选）；非生命周期现任 … E 人；最终候选 C 人」输出。
+  - `mode` 在所有返回分支（readOnly/0 候选/成功）都带回；`mode=auto` 零候选 formatter 输出 `auto 批次：0 项`（不再错显 resume）；readOnly 输出含 `auto 模式`。
+  - 区分候选与执行结果：`results` 逐项保留 `ok/error`；结果与 `counts` 给出 `recovered`/`succeeded`/`failed`（`partial=failed>0`）；0 候选/只读为 0；`unrecoverable[]` 列出失效行及原因，preview detail 与文本输出也注明 stale 数量。
+- **回归**（`test/release-0101.test.mjs`，现 **47 条**）：
+  - 改准 `t173-revive-batch-assigned-resident`：fixture 用正常 `team=""` resident（与真实 assign 数据一致），主场景（r1/r3 dead 恢复、r2 live、r4 deleted、coordinator 单列）保持全绿并补新计数。
+  - 改准 `t173-revive-batch-resident-in-members`：member 行改为 seat 匹配的 team/role；覆盖 `listMembers` 携带 resident id 按 resident 处理 + 正常 member auto。
+  - 新增 `t175-revive-batch-stale-seat`：忠实实现 `seat/member` 查找的 stub——旧非空 team 的 dead resident（`team=prior`）、旧 team/空 team/incarnation 失效的 member 行共 4 条全部 `staleSeatCurrent=4`、`unrecoverable` 且原因一致，不被候选、不被调用；无 team resident、team="" resident、team 与当前有效 seat 一致的 resident/member 仍分别走 `resumeResident`/`resumeMember`/`setMemberAuto`（参数用存储 team/role）；混合 4 resident+4 member 的 auto 零候选断言 mode/文案。
+  - 新增 `t175-revive-batch-mixed-8plus1-auto-zero`：8 resident + 1 member + 1 普通 coordinator，`mode=auto` 零候选：`生命周期内现任 9 条（resident 池 8 条、成员行 1 条；已活 9 人、dead 现任 0 人、其它…0 人）`、`auto 批次：0 项`、`没有可恢复候选`、`recovered/succeeded/failed=0`。
+  - 新增 `t175-revive-batch-recovered-failed`：2 候选、1 成功 1 抛错 → `results` 逐项 ok/error、`recovered=1/succeeded=1/failed=1`、`partial=true`、format 部分失败与 `seat-changed`。
+- **真实 lifecycle 复核**：用 verifier 的 `actual.mjs` 夹具（仅改 import 指向工作树、home 在 t-175 tmp 下、旧 team 段断言改为新语义）运行 exit 0：V-real-shape-9-8-1、V-role-none（auto 0 项 `auto 批次：0 项`）、V-real-resume-auto、V-real-member、V-real-empty（team="" 的 lushi-1 `candidates=1/staleSeatCurrent=1` 恢复上线）、V-real-stale（team=prior 的 lushi-2 `candidates=0/staleSeatCurrent=1/results=0`，无确认/无调用、不再 `seat-changed`）；日志 `t-175/real-lifecycle.log`。
+- **范围**：未发布 npm、未打 tag、未装 live（live 仍为 t-174 的 4efede8 磁盘版）；未重启/未 kill；临时 home 仅 `D:\HarnessWorkspace\Team_Lanyi\t-175\tmp\real-lifecycle-home-a`；未碰 C:\Users。
+
 ### t-173 · revive-batch 漏掉 roster assign 的 resident（2027-01-01）
 
 - **根因**：`lib/recover-shell.js` 的 `revive-batch` 原用 `lifecycle.listMembers(teamName)`（按生命周期 `team` 字段过滤）；t-171 的 `roster assign` 只写 roster 绑定、不改 resident 生命周期记录的 `team` 字段（缺失/为空或旧值），故被 assign 的 resident 不在该 team 的 lifecycle 列表；roster 有 9 个现任却显示「生命周期成员 0 条 / 当前角色现任 0 人」，真正 dead 的已分配 resident 会被漏掉。
 - **修复**：roster 改为团队成员事实源；候选 = 本队 roster 当前角色现任（`team.roles[].current`）∩ 全量 lifecycle 记录（`listResidents()` resident 池 + `listMembers()` 成员行，两者均不按 team 过滤）按 session id 匹配，role 用 roster 角色；普通会话现任（如 coordinator，不在生命周期池）不进入候选。dead 判定沿用 `isDeadCandidate`。resident 候选经 `lifecycle.resumeResident({sessionId})` 恢复（`mode=resume|auto` 均立即恢复；`desired=active` 的 resident 本就 `autoRevive=true`）；既有 lifecycle member 行仍按 `mode` 走 `resumeMember` / `setMemberAuto(enabled:true)`。非现任成员仍只读候选、不弹框不恢复。
 - **计数分列**（0 项文案与结果 `counts`）：`rosterCurrent`（roster 现任 N 人）、`lifecycleMembers`（其中匹配到的生命周期成员 M 条；细分 `lifecycleResidentMembers`/`lifecycleMemberRows`）、`liveCurrent`、`deadCurrent`、`otherCurrent`、`nonLifecycleCurrent`（普通会话，不可由生命周期恢复）、`filteredOutByRoles`、`candidates`（最终候选 C）、`lifecyclePool`（全量生命周期记录数）；不再用「生命周期成员 0 条 / 现任 0 人」误导。
-- **测试**：`test/release-0101.test.mjs` 增加 t-173 两条回归（现 **44 条**）：assigned resident 的 lifecycle `team=""`/旧 team 仍计入并由 `resumeResident` 恢复、coordinator 普通会话单列、roles 过滤/none 文案；`listMembers` 携带 resident id 的异常记录按 resident 处理、lifecycle member 行 auto 走 `setMemberAuto`。`test/summon-recover-shell.test.mjs` 既有 13 条保持全过。
+- **测试**：`test/release-0101.test.mjs` 增加 t-173 两条回归（当时 **44 条**；经 t-175 改准/扩充后现 **47 条**）：assigned resident 的 lifecycle `team=""`/缺失（无旧非空 team）仍计入并由 `resumeResident` 恢复、coordinator 普通会话单列、roles 过滤/none 文案。`test/summon-recover-shell.test.mjs` 既有 13 条保持全过。
+- **t-175 补正**：旧非空 team / 失效 seat 的 resident 与 member 行不再当可恢复候选（`staleSeatCurrent` 单列不可恢复）；member 行须存储 seat 与当前 roster seat 一致；0 项文案区分 resident 池/成员行并按 `mode` 显示；详见 t-175 小节。
 - **范围**：未发布 npm、未打 tag、未重装 live（t-172 已装 aec9938 磁盘版；本修复待协调者确认后再装回 live 供复测）。
 
 ### 建队与工作流说明
@@ -37,7 +56,7 @@
 
 ### 测试与兼容
 
-- 新增 `test/release-0101.test.mjs`（**44 条**断言）：多 team 同工作区（5+1）各自只算自己；0/1/5/6 未知、有告警+未知、有 pending+未知、有告警+k=0（观察项 B11 锁定字面）；面板分组/参数/汇总/i18n；summon create team/role（成功、缺权限、role 占用、失败回滚、既有 resident 跨队被拒不再被销毁/同座位幂等/复用失败不回滚、确认期间 coordinator 换任与删队重建 TOCTOU）；roster assign/unassign 已有 resident 与普通会话、role 占用/非 coordinator（`writer=any` 也不绕过）/inactive/已绑别处/still-member 守卫；missing-session 普通会话 assign 与 set-role 均拒绝；retired resident 按 name/sessionId 均指路 `resident-resume`；assign/unassign 多角色/多队非首绑定解绑；role=`*`/控制字符/`|` session 校验；resident caller 守卫；sessions 输出/真实工作区归属（默认只回 A、不含同 cwd 的 B；显式 A 只回 A；跨区 scope=workspace 拒绝、scope=profile 确认后只回 B）/共享目录多 id 无调用者绑定时不猜（ambiguous 拒绝、不返回 B）/绑定 A 后只回 A/loose 未绑定会话不重复归入 A/B/R3b 未注册 team 目录回退 cwd 映射（共享→ambiguous，绑定 A→只 A，唯一 C→只 C）/R9 多队不同目录=全部当前（A+B 都进默认，C 跨区拒绝）/多队 team 绑定标注/分页/scope 确认；resident-list/get 跨区 workspaceId 确认、给错 workspaceId 不泄露真实 B ID/记录、scope=profile+workspaceId=A 严格只过滤 A；set-role resident 指路；`send target` 提示；`workspace` 参数；roster/help/README 文案；`buildPanelPayload` 跨 cwd/自己读数。
+- 新增 `test/release-0101.test.mjs`（**47 条**断言；t-171 时为 42 条，t-173 后 44 条，t-175 后 47 条）：多 team 同工作区（5+1）各自只算自己；0/1/5/6 未知、有告警+未知、有 pending+未知、有告警+k=0（观察项 B11 锁定字面）；面板分组/参数/汇总/i18n；summon create team/role（成功、缺权限、role 占用、失败回滚、既有 resident 跨队被拒不再被销毁/同座位幂等/复用失败不回滚、确认期间 coordinator 换任与删队重建 TOCTOU）；roster assign/unassign 已有 resident 与普通会话、role 占用/非 coordinator（`writer=any` 也不绕过）/inactive/已绑别处/still-member 守卫；missing-session 普通会话 assign 与 set-role 均拒绝；retired resident 按 name/sessionId 均指路 `resident-resume`；assign/unassign 多角色/多队非首绑定解绑；role=`*`/控制字符/`|` session 校验；resident caller 守卫；sessions 输出/真实工作区归属（默认只回 A、不含同 cwd 的 B；显式 A 只回 A；跨区 scope=workspace 拒绝、scope=profile 确认后只回 B）/共享目录多 id 无调用者绑定时不猜（ambiguous 拒绝、不返回 B）/绑定 A 后只回 A/loose 未绑定会话不重复归入 A/B/R3b 未注册 team 目录回退 cwd 映射（共享→ambiguous，绑定 A→只 A，唯一 C→只 C）/R9 多队不同目录=全部当前（A+B 都进默认，C 跨区拒绝）/多队 team 绑定标注/分页/scope 确认；resident-list/get 跨区 workspaceId 确认、给错 workspaceId 不泄露真实 B ID/记录、scope=profile+workspaceId=A 严格只过滤 A；set-role resident 指路；`send target` 提示；`workspace` 参数；roster/help/README 文案；`buildPanelPayload` 跨 cwd/自己读数。
 - 更新 `test/summon-recover-shell.test.mjs`（13 条）覆盖 summon create-only、roster resident 查询/生命周期、revive-batch 0 项原因/计数。
 - 全套回归（host/client + 12 个既有定向测试 + 新测试）读数见 `README.md` 测试章节与 `docs/verification-log.md` 的 t-171 记录；版本 `package.json` 0.10.1，未发布 npm、未动 `v0.10.0` tag/release、未改 live 安装。
 
