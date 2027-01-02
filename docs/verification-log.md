@@ -6567,3 +6567,8 @@ FINAL_EXIT=0
 - **文件体量/合规**：`lib/v2/` 14→**16 档**（新增 `duty.js`、`team-validate.js`；把原 team-core 的 name/role/root/topology 校验函数抽出以保持单档 <44 KiB；最大 `team-core.js` 39,466 B < 45,056）；`docs/2026-10-15-store-compliance.md` 更新；`lib/index.js` 252,186 不变。
 - **测试**：`test/v2-team-core.test.mjs` 31/31（旧数据归一化断言含 `duty:""`）；`test/v2-tools.test.mjs` 52→**56/56**（新增 v2-duty-field-and-tool / v2-duty-snapshot-stability / v2-duty-no-permission-effect / v2-duty-inject-failed；flag smoke 断言 duty 快照文件）；`test/v2-task-handoff.test.mjs` 35→**36/36**（AGC 提交校验/头部事实/notes/版本/模板升级与自定义保留/deliver 核验通知/read 完整文档与 ack/bound-version/tamper/teamid 隔离全部改写适配）。
 - **验证**：全量 `npm run test:all` pre-commit（`t-183/tmp/test-all-2c.log`）与 post-commit（`t-183/tmp/test-all-2c-post.log`）均 exit 0；单套件日志 `v2-core-2c.log`、`v2-tools-2c.log`、`v2-task-2c.log`。版本仍 0.10.1；未动 live。
+
+### 2027-01-02 · t-183 真机 rc.1 复验补记（宿主补丁依赖边界，docs-only）
+
+- verifier 在 `82de302` 上用**真实 DSH 0.4.0-rc.1** 两个隔离宿主各跑 7 turn：匹配 `dshpatches` 的 `system-prompt-rebuild-in-place` 补丁组（`t-183/tmp/v-82de302/sandbox/patched/iso-QtglqE/seed.jsonl`；`hook.log` 记 PID+SHA）本地 `LlmAdapter` 实收 system 标志序列 **A/A/B/B/B/C/空**，`{{cwd}}` 字面保留；未加该补丁的 stock 组（`probe/iso-W53Rdb/seed.jsonl`）**组装段文本同样正确**，但 **wire 末轮历史 system 仍含旧 A、B、C**。
+- 结论/口径修正：`ctx.systemPrompt.section` 的按会话段文本是 stock rc.1 公开能力；但本插件 duty 的**完整撤回/原地更新（把旧 system 块从 wire 历史清掉）依赖已部署的 `system-prompt-rebuild-in-place` 补丁**，不能推广为 stock rc.1 能力。README 2c 段、`design/0.10.2-interfaces.md` §6.3 与 t-183 报告已补注；功能代码未改（`82de302` 仍为功能 commit）。完整 36/31/56/full 绿；未碰 live。
