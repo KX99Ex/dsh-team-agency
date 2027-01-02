@@ -4,14 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-	createTeamCore, normalizeLegacyPolicy, normalizeTeamRoot, canCommunicate,
+	createTeamCore, normalizeLegacyPolicy, normalizeLegacyTeam, normalizeTeamRoot, canCommunicate,
 	resolveRoleInTeam, validateTeamName, validateRoleName, normalizeTopology,
-	normalizeContextWatch, TEAM_STORE_SCHEMA, COORDINATOR_ROLE, CACHE_MISS_WARNING,
+	normalizeContextWatch, TEAM_STORE_SCHEMA, TEAMS_V2_FILENAME, teamsV2FilePath, COORDINATOR_ROLE, CACHE_MISS_WARNING,
 } from "../lib/v2/team-core.js";
 import { AUTH_V2_FILENAME, AUTH_V2_SCHEMA, LEGACY_AUTH_FIELDS, authV2FilePath, createEmptyAuthV2 } from "../lib/v2/auth-v2.js";
 
 const checks = [];
 function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log(`${ok ? "PASS" : "FAIL"}  ${label}`); }
+// Temp roots: point DSH_TA_V2_TEST_ROOT at a task-scoped dir (e.g. t-178/tmp)
+// so artifacts stay with the task; no auto-delete here (literal-path deletion rule).
 const TEST_ROOT = process.env.DSH_TA_V2_TEST_ROOT || os.tmpdir();
 fs.mkdirSync(TEST_ROOT, { recursive: true });
 const ROOT = fs.mkdtempSync(path.join(TEST_ROOT, "v2core-"));
@@ -38,19 +40,24 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 
 // 1) createTeam bootstrap + persistence + API surface
 {
-	const { core: c, dataFile } = core();
+	const { core: c, dataFile } = core({ confirm: async () => true });
 	const rootA = dir("alpha-root");
-	const team = await c.createTeam({ name: "alpha", teamRoot: rootA, initial: "ignored", instructions: "团队规则 v1" }, "s-caller");
+	const instrRejected = await rejects(() => c.createTeam({ name: "alpha", teamRoot: rootA, initial: "ignored", instructions: "团队规则 v1" }, "s-caller"), "instructions-human-only");
+	check("v2-create-team-instructions-human-only: 模型侧 core.createTeam 不接受 instructions（传入即 instructions-human-only、零写入）；core 无 setTeamInstructions、无 human.createTeam，仅 core.human.setTeamInstructions 人工入口（需确认）",
+		instrRejected.ok && !("setTeamInstructions" in c) && typeof c.human?.setTeamInstructions === "function" && c.human.createTeam === undefined && (await c.listTeams()).length === 0);
+	const created = await c.createTeam({ name: "alpha", teamRoot: rootA, initial: "ignored" }, "s-caller");
+	const initialInstructions = created.instructions;
+	const team = (await c.human.setTeamInstructions(created.id, "团队规则 v1")).team;
 	const coord = team.roles.find((r) => r.role === "coordinator");
-	check("v2-create-team-bootstrap: createTeam 创建者自动成为 coordinator（roles 含 coordinator current=caller/history 开档）；Team 字段齐全（id uuid/name/teamRoot/createdAt ISO/topology all/contextMode compact/instructions）；失败零残留；新实例重读一致；模型侧 core 无 setTeamInstructions，仅 core.human 有人工入口",
-		isUuid(team.id) && team.name === "alpha" && team.teamRoot === rootA && !Number.isNaN(Date.parse(team.createdAt)) && team.createdAt === new Date(team.createdAt).toISOString()
+	check("v2-create-team-bootstrap: createTeam 创建者自动成为 coordinator（roles 含 coordinator current=caller/history 开档）；Team 字段齐全（id 默认 uuid 且为 opaque 字符串/name/teamRoot/createdAt ISO/topology all/contextMode compact/instructions 初始空，人工确认后写入 v1）；失败零残留；新实例重读一致；模型侧 core 无 setTeamInstructions，仅 core.human 有人工入口",
+		isUuid(team.id) && initialInstructions === "" && team.name === "alpha" && team.teamRoot === rootA && !Number.isNaN(Date.parse(team.createdAt)) && team.createdAt === new Date(team.createdAt).toISOString()
 			&& team.topology.mode === "all" && team.contextMode === "compact" && team.instructions === "团队规则 v1" && coord?.current === "s-caller" && coord.history.length === 1 && coord.history[0].session === "s-caller" && coord.history[0].until === null
 			&& c.roles === undefined && !("setTeamInstructions" in c) && typeof c.human?.setTeamInstructions === "function"
 			&& JSON.parse(fs.readFileSync(dataFile, "utf8")).schema === TEAM_STORE_SCHEMA);
 	const c2 = createTeamCore({ dataFile, sessionExists: async () => false });
 	const list = await c2.listTeams();
 	const got = await c2.getTeam(team.id);
-	check("v2-create-team-persist: 新 core 实例从原子写的 state 文件重读同一 team（字段一致）；不存在的 getTeam 返回 null；默认无 sessionExists 时 setRole 报 session-store-unavailable",
+	check("v2-create-team-persist: 新 core 实例从原子写的 state 文件重读同一 team（字段一致）；不存在的 getTeam 返回 null",
 		list.length === 1 && JSON.stringify(list[0]) === JSON.stringify(team) && JSON.stringify(got) === JSON.stringify(team) && (await c2.getTeam("00000000-0000-4000-8000-000000000000")) === null);
 	const before = fs.readFileSync(dataFile, "utf8");
 	for (const bad of [
@@ -62,14 +69,30 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 		() => c.createTeam({ name: "bad6", teamRoot: dir("bad6"), topology: { mode: "custom", edges: [{ from: "", to: "b" }] } }, "s-caller"),
 		() => c.createTeam({ name: "bad7", teamRoot: dir("bad7"), contextMode: "compact", contextWatch: { thresholdPercent: 50, roles: "all" } }, "s-caller"),
 		() => c.createTeam({ name: "bad8", teamRoot: dir("bad8") }, ""),
+		() => c.createTeam({ name: "bad-instr", teamRoot: dir("bad-instr"), instructions: "x" }, "s-caller"),
 	]) {
 		const r = await rejects(bad);
 		if (r.ok) throw new Error(`expected rejection failed: ${JSON.stringify(r)}`);
 	}
-	check("v2-create-team-validation-zero-residue: 非法 name/相对根/重复根/重复名/非法 contextMode/topology/compact+contextWatch/空 caller 均拒绝且 state 原文不变（失败零残留）",
+	check("v2-create-team-validation-zero-residue: 非法 name/相对根/重复根/重复名/非法 contextMode/topology/compact+contextWatch/空 caller/instructions 均拒绝且 state 原文不变（失败零残留）",
 		fs.readFileSync(dataFile, "utf8") === before && (await c.listTeams()).length === 1);
-	const handoff = await c.createTeam({ name: "handoff-team", teamRoot: dir("handoff-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker", "assistant"] } }, "s-caller");
-	check("v2-create-team-handoff: handoff-alert 模式保存 contextWatch{thresholdPercent,roles}；compact 默认；custom topology 有向边保留", handoff.contextMode === "handoff-alert" && handoff.contextWatch.thresholdPercent === 70 && JSON.stringify(handoff.contextWatch.roles) === JSON.stringify(["worker", "assistant"]));
+	const handoff = await c.createTeam({ name: "handoff-team", teamRoot: dir("handoff-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker", "assistant"] }, topology: { mode: "custom", edges: [{ from: "worker", to: "assistant" }, { from: "assistant", to: "worker" }] } }, "s-caller");
+	check("v2-create-team-handoff: handoff-alert 模式保存 contextWatch{thresholdPercent,roles}；compact 默认；custom topology 有向边保留", handoff.contextMode === "handoff-alert" && handoff.contextWatch.thresholdPercent === 70 && JSON.stringify(handoff.contextWatch.roles) === JSON.stringify(["worker", "assistant"]) && handoff.topology.mode === "custom" && JSON.stringify(handoff.topology.edges) === JSON.stringify([{ from: "worker", to: "assistant" }, { from: "assistant", to: "worker" }]));
+	const watchCases = [
+		[["coordinator"], "reserved-role"],
+		[["Coordinator"], "reserved-role"],
+		[["all"], "invalid-context-watch"],
+		[["ALL"], "invalid-context-watch"],
+		[["worker", "all"], "invalid-context-watch"],
+		[[], "invalid-context-watch"],
+		["worker", "invalid-context-watch"],
+		[["worker", 1], "invalid-role-name"],
+	];
+	const badWatch = [];
+	for (const [i, [roles, code]] of watchCases.entries()) {
+		badWatch.push(await rejects(() => c.createTeam({ name: `cw-${i}`, teamRoot: dir(`cw-${i}`), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles } }, "s-caller"), code));
+	}
+	check("v2-contextwatch-roles: contextWatch.roles 数组拒绝 coordinator（含大小写，reserved-role）、拒绝 \"all\"/\"ALL\" 元素（仅顶层哨兵 \"all\" 表示所有非 coordinator 成员）；空数组/非数组/非字符串被拒；合法 worker/assistant 保留", badWatch.every((r) => r.ok) && handoff.contextWatch.roles.join(",") === "worker,assistant");
 }
 
 // 2) teamRoot normalization / uniqueness / locks
@@ -115,6 +138,26 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 		c.createTeam({ name: "par-b", teamRoot: rootD2 }, "s-caller"),
 	]);
 	check("v2-teamroot-lock-parallel: 不同 teamRoot 并发 createTeam 经名册锁串行，两队都成功且 state 无丢失更新", both.every((r) => r.status === "fulfilled") && (await c.listTeams()).filter((t) => ["par-a", "par-b"].includes(t.name)).length === 2);
+
+	// alias (junction -> real): existing root AND not-yet-created subdirectories
+	const realRoot = dir("root-alias-real");
+	const aliasRoot = path.join(ROOT, "root-alias-link");
+	fs.symlinkSync(realRoot, aliasRoot, process.platform === "win32" ? "junction" : "dir");
+	const aliasExisting = await Promise.allSettled([
+		c.createTeam({ name: "alias-real-existing", teamRoot: realRoot }, "s-caller"),
+		c.createTeam({ name: "alias-link-existing", teamRoot: aliasRoot }, "s-caller"),
+	]);
+	const futureReal = await c.createTeam({ name: "alias-real-future", teamRoot: path.join(realRoot, "future") }, "s-caller");
+	const futureAlias = await rejects(() => c.createTeam({ name: "alias-link-future", teamRoot: path.join(aliasRoot, "future") }, "s-caller"), "team-root-conflict");
+	const futureValidate = await rejects(() => c.validateTeamRoot(path.join(aliasRoot, "future")), "team-root-conflict");
+	fs.mkdirSync(path.join(realRoot, "future"));
+	const futureAliasAfterMkdir = await rejects(() => c.createTeam({ name: "alias-link-future-after", teamRoot: path.join(aliasRoot, "future") }, "s-caller"), "team-root-conflict");
+	const futureTeams = (await c.listTeams()).filter((t) => t.name.includes("future"));
+	const canonicalMatch = fs.realpathSync.native(futureReal.teamRoot) === fs.realpathSync.native(path.join(aliasRoot, "future"));
+	check("v2-teamroot-alias-uniqueness: 已存在 real 与 junction alias 并发 createTeam 恰 1 成功、另 1 team-root-conflict；尚未创建的子目录 alias/future 与 real/future 规范化到同一 canonical（向上解析最近已存在祖先再拼缺失尾段）→ 第二个 team-root-conflict、validateTeamRoot 同拒；mkdir 后仍冲突、仅一队注册、路径 native realpath 相同",
+		aliasExisting.filter((r) => r.status === "fulfilled").length === 1 && aliasExisting.filter((r) => r.status === "rejected" && r.reason?.code === "team-root-conflict").length === 1
+			&& futureReal.name === "alias-real-future" && futureAlias.ok && futureValidate.ok && futureAliasAfterMkdir.ok
+			&& futureTeams.length === 1 && futureTeams[0].name === "alias-real-future" && canonicalMatch);
 }
 
 // 3) coordinator permission isolation + multi-team coordinator + ordinary seat rule
@@ -159,9 +202,14 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 {
 	const { core: c } = core();
 	const A = await c.createTeam({ name: "roles", teamRoot: dir("roles-root"), topology: { mode: "custom", edges: [{ from: "coordinator", to: "worker" }, { from: "worker", to: "helper" }, { from: "helper", to: "coordinator" }] } }, "s-caller");
-	const badNames = ["", " ", "a b", "*", "a/b", "a:b", "a,b", "a\\b", "coordinator", "Coordinator"];
+	const badPlans = [
+		["", "invalid-role-name"], [" ", "invalid-role-name"], ["a b", "invalid-role-name"], ["*", "invalid-role-name"],
+		["a/b", "invalid-role-name"], ["a:b", "invalid-role-name"], ["a,b", "invalid-role-name"], ["a\\b", "invalid-role-name"],
+		["a|b", "invalid-role-name"], ["a\"b", "invalid-role-name"], ["a'b", "invalid-role-name"], ["a<b", "invalid-role-name"], ["a>b", "invalid-role-name"], ["a?b", "invalid-role-name"],
+		["x".repeat(65), "invalid-role-name"], ["coordinator", "reserved-role"], ["Coordinator", "reserved-role"],
+	];
 	const bad = [];
-	for (const n of badNames) bad.push(await rejects(() => c.addRole(A.id, n, "s-caller")));
+	for (const [n, code] of badPlans) bad.push(await rejects(() => c.addRole(A.id, n, "s-caller"), code));
 	await c.addRole(A.id, "worker", "s-caller");
 	await c.addRole(A.id, "helper", "s-caller");
 	const dupRole = await rejects(() => c.addRole(A.id, "worker", "s-caller"), "role-exists");
@@ -171,7 +219,7 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 	await c.clearRole(A.id, "worker", "s-caller");
 	const removed = await c.removeRole(A.id, "worker", "s-caller");
 	check("v2-role-invariants: addRole 校验空/空白/*/分隔符/保留 coordinator（含大小写）并拒绝重复；coordinator 角色不可删；有现任角色不可删（须先 clear）；删除角色同步移除 custom topology 中引用它的边（不残留同名重建可恢复的边）",
-		bad.every((r) => r.ok && r.code === "invalid-role-name" || r.code === "reserved-role" || r.code === "invalid-role-name")
+		bad.every((r) => r.ok) && bad.length === badPlans.length
 			&& dupRole.ok && removeCoord.ok && removeOccupied.ok && removeOccupied.code === "role-occupied"
 			&& removed.roles.map((r) => r.role).join(",") === "coordinator,helper"
 			&& removed.topology.mode === "custom" && JSON.stringify(removed.topology.edges) === JSON.stringify([{ from: "helper", to: "coordinator" }]));
@@ -242,6 +290,48 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 			&& allowedAdd.roles.some((r) => r.role === "worker-free") && allowedSet.roles.find((r) => r.role === "worker-free").current === "s-b"
 			&& after.roles.find((r) => r.role === "worker").current === "s-a" && after.roles.find((r) => r.role === "worker").history.length === 1
 			&& hookError.ok && (await hooked.core.getTeam(hookedTeam.id)).roles.find((r) => r.role === "worker").current === null);
+
+	// R1 strict return contract: only true = in-flight; false/undefined/null = none;
+	// any other value fails closed (never treated as "no in-flight tasks").
+	let hookReturn = false;
+	let strictConfirms = 0;
+	const strict = core({ dataFile: path.join(ROOT, "inflight-strict", "t.json"), inFlightTasks: async () => hookReturn });
+	const G = await strict.core.createTeam({ name: "strict-guard", teamRoot: dir("strict-guard-root") }, "s-caller");
+	await strict.core.addRole(G.id, "worker", "s-caller");
+	await strict.core.setRole(G.id, "worker", "s-a", "s-caller");
+	await strict.core.addRole(G.id, "loose", "s-caller");
+	const invalidValues = [1, 0, "yes", "", { has: true }, ["x"], {}];
+	const invalidChecks = [];
+	for (const value of invalidValues) {
+		hookReturn = value;
+		invalidChecks.push(await rejects(() => strict.core.clearRole(G.id, "worker", "s-caller"), "in-flight-check-failed"));
+		invalidChecks.push(await rejects(() => strict.core.setRole(G.id, "worker", "s-b", "s-caller"), "in-flight-check-failed"));
+		invalidChecks.push(await rejects(() => strict.core.removeRole(G.id, "loose", "s-caller"), "in-flight-check-failed"));
+		invalidChecks.push(await rejects(() => strict.core.deleteTeam(G.id, "s-caller", { confirm: () => { strictConfirms += 1; return true; } }), "in-flight-check-failed"));
+	}
+	const allowedChecks = [];
+	for (const value of [false, undefined, null]) {
+		hookReturn = value;
+		await strict.core.setRole(G.id, "loose", "s-c", "s-caller");
+		await strict.core.clearRole(G.id, "loose", "s-caller");
+		allowedChecks.push((await strict.core.getTeam(G.id)).roles.find((r) => r.role === "loose").current === null);
+	}
+	const afterStrict = await strict.core.getTeam(G.id);
+	hookReturn = true;
+	const strictTrue = await rejects(() => strict.core.clearRole(G.id, "worker", "s-caller"), "in-flight-task");
+	let hasFlag = false;
+	const hasObj = core({ dataFile: path.join(ROOT, "inflight-has", "t.json"), inFlightTasks: { has: (f) => hasFlag && f.role === "worker" } });
+	const H = await hasObj.core.createTeam({ name: "has-guard", teamRoot: dir("has-guard-root") }, "s-caller");
+	await hasObj.core.addRole(H.id, "worker", "s-caller");
+	await hasObj.core.setRole(H.id, "worker", "s-a", "s-caller");
+	hasFlag = true;
+	const hasBlocked = await rejects(() => hasObj.core.clearRole(H.id, "worker", "s-caller"), "in-flight-task");
+	await hasObj.core.addRole(H.id, "free", "s-caller");
+	const hasAllowed = (await hasObj.core.setRole(H.id, "free", "s-b", "s-caller")).roles.find((r) => r.role === "free").current === "s-b";
+	check("v2-inflight-strict-contract: hook 返回严格契约——仅 true 为 in-flight-task；false/undefined/null 视为无在飞允许操作；1/0/\"yes\"/\"\"/对象/数组等其它值全部 in-flight-check-failed 且 setRole/clearRole/removeRole/deleteTeam 零写入（delete confirm 0 次）；{has(filter)} 对象路径按 filter 生效",
+		invalidChecks.every((r) => r.ok) && strictConfirms === 0 && allowedChecks.every(Boolean) && strictTrue.ok
+			&& afterStrict.roles.find((r) => r.role === "worker").current === "s-a" && afterStrict.roles.find((r) => r.role === "worker").history.length === 1
+			&& afterStrict.roles.some((r) => r.role === "loose" && r.current === null) && hasBlocked.ok && hasAllowed);
 }
 
 // 7) deleteTeam confirm hook, files preserved, recreate same name new id
@@ -268,6 +358,30 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 	const { core: c2 } = core();
 	const noConfirm = await c2.createTeam({ name: "noc", teamRoot: dir("noc-root") }, "s-caller");
 	check("v2-delete-team-no-confirm: 未提供 confirm 钩子时 deleteTeam 按 confirmation-denied 失败闭合，团队保留", (await rejects(() => c2.deleteTeam(noConfirm.id, "s-caller"), "confirmation-denied")).ok && (await c2.getTeam(noConfirm.id)) !== null);
+
+	// verifier blocker + reviewer gap: ANY change during the open confirm cancels
+	// the delete and names the specific reason (never deletes what the human did not see).
+	const { core: ca, dataFile: fa } = core();
+	const other = createTeamCore({ dataFile: fa, confirm: async () => true, sessionExists: async () => true });
+	const R = await ca.createTeam({ name: "del-race", teamRoot: dir("del-race-root") }, "s-caller");
+	const addDuring = await rejects(() => ca.deleteTeam(R.id, "s-caller", { confirm: async () => { await other.addRole(R.id, "new-role", "s-caller"); return true; } }), "team-changed");
+	const afterAdd = await ca.getTeam(R.id);
+	await ca.addRole(R.id, "worker", "s-caller");
+	await ca.setRole(R.id, "worker", "s-a", "s-caller");
+	const seatDuring = await rejects(() => ca.deleteTeam(R.id, "s-caller", { confirm: async () => { await other.setRole(R.id, "worker", "s-b", "s-caller"); return true; } }), "team-changed");
+	const instrDuring = await rejects(() => ca.deleteTeam(R.id, "s-caller", { confirm: async () => { await other.human.setTeamInstructions(R.id, "changed during confirm"); return true; } }), "team-changed");
+	const afterChanges = await ca.getTeam(R.id);
+	const D = await ca.createTeam({ name: "del-race-gone", teamRoot: dir("del-race-gone-root") }, "s-caller");
+	const deletedDuring = await rejects(() => ca.deleteTeam(D.id, "s-caller", { confirm: async () => { await other.deleteTeam(D.id, "s-caller", { confirm: () => true }); return true; } }), "team-changed");
+	const truthy = await rejects(() => ca.deleteTeam(R.id, "s-caller", { confirm: () => "yes" }), "confirmation-denied");
+	let confirmThrew = null;
+	try { await ca.deleteTeam(R.id, "s-caller", { confirm: async () => { throw new Error("confirm boom"); } }); } catch (error) { confirmThrew = error?.message; }
+	check("v2-delete-confirm-stale: 确认期间新增角色/换任/改团队指令/团队被删均以 team-changed 拒绝且原因具体（新增角色/现任变更/instructions 变更/已被删除），团队保留未被误删；confirm 返回 truthy 非 true → confirmation-denied；confirm 抛错原样上抛且零删除",
+		addDuring.ok && addDuring.message.includes("新增角色") && addDuring.message.includes("new-role") && afterAdd !== null && afterAdd.roles.some((r) => r.role === "new-role")
+			&& seatDuring.ok && seatDuring.message.includes("现任变更") && instrDuring.ok && instrDuring.message.includes("instructions 变更")
+			&& afterChanges !== null && afterChanges.roles.find((r) => r.role === "worker").current === "s-b" && afterChanges.instructions === "changed during confirm"
+			&& deletedDuring.ok && deletedDuring.message.includes("已被删除")
+			&& truthy.ok && confirmThrew === "confirm boom" && (await ca.getTeam(R.id)) !== null);
 }
 
 // 8) resolveRole + canCommunicate
@@ -301,8 +415,9 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 {
 	let confirmResult = true;
 	const previews = [];
-	const { core: c } = core({ confirm: async (p) => { previews.push(p); if (p.action === "set-team-instructions" && p.oldLength === 0) { /* allow */ } return confirmResult; } });
-	const A = await c.createTeam({ name: "instr", teamRoot: dir("instr-root"), instructions: "initial" }, "s-caller");
+	const { core: c } = core({ confirm: async (p) => { previews.push(p); return confirmResult; } });
+	const A = await c.createTeam({ name: "instr", teamRoot: dir("instr-root") }, "s-caller");
+	const initial = await c.human.setTeamInstructions(A.id, "initial");
 	const noApi = !("setTeamInstructions" in c);
 	const changed = await c.human.setTeamInstructions(A.id, "团队规则 v2");
 	const team = await c.getTeam(A.id);
@@ -313,11 +428,12 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 	// during-confirm concurrent change -> team-changed
 	let inner;
 	const { core: c3, dataFile: f3 } = core({ confirm: async () => { if (inner) await inner.human.setTeamInstructions(A3.id, "concurrent"); return true; } });
-	const A3 = await c3.createTeam({ name: "instr-race", teamRoot: dir("instr-race-root"), instructions: "base" }, "s-caller");
+	const A3 = await c3.createTeam({ name: "instr-race", teamRoot: dir("instr-race-root") }, "s-caller");
+	await c3.human.setTeamInstructions(A3.id, "base");
 	inner = createTeamCore({ dataFile: f3, confirm: async () => true });
 	const race = await rejects(() => c3.human.setTeamInstructions(A3.id, "mine"), "team-changed");
-	check("v2-team-instructions-human: 普通 core 无 setTeamInstructions（仅 core.human）；修改需 confirm（拒绝则 confirmation-denied 零变更）；确认后 instructions 更新并返回 cacheMissWarning（含缓存 miss 提示）；preview 含 action/teamId/oldDigest/newDigest；确认期间被并发改动报 team-changed；缺 confirm 钩子 fail-closed",
-		noApi && changed.team.instructions === "团队规则 v2" && changed.cacheMissWarning === CACHE_MISS_WARNING && changed.cacheMissWarning.includes("缓存") && changed.cacheMissWarning.includes("miss") && team.instructions === "团队规则 v2"
+	check("v2-team-instructions-human: 普通 core 无 setTeamInstructions（仅 core.human）；createTeam 后初始为空，人工确认设置 initial/base；修改需 confirm（拒绝则 confirmation-denied 零变更）；确认后 instructions 更新并返回 cacheMissWarning（含缓存 miss 提示）；preview 含 action/teamId/oldDigest/newDigest；确认期间被并发改动报 team-changed；缺 confirm 钩子 fail-closed",
+		noApi && initial.team.instructions === "initial" && changed.team.instructions === "团队规则 v2" && changed.cacheMissWarning === CACHE_MISS_WARNING && changed.cacheMissWarning.includes("缓存") && changed.cacheMissWarning.includes("miss") && team.instructions === "团队规则 v2"
 			&& denied.ok && still.instructions === "团队规则 v2" && previews.some((p) => p.action === "set-team-instructions" && p.teamId === A.id && p.oldDigest !== p.newDigest && p.teamName === "instr")
 			&& race.ok && (await c3.getTeam(A3.id)).instructions === "concurrent"
 			&& (await rejects(() => c.human.setTeamInstructions("00000000-0000-4000-8000-000000000000", "x"), "team-not-found")).ok
@@ -375,6 +491,28 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 	// deterministic ids with idFor; without idFor uuid
 	const n1 = normalizeLegacyPolicy(legacy);
 	check("v2-normalize-legacy-ids: 归一化支持注入 idFor（确定性 id）；缺省生成 uuid 且两 run 不同（重建同名队是新 id 的基础）", isUuid(n1.teams[0].id) && isUuid(n1.teams[1].id) && n1.teams[0].id !== normalizeLegacyPolicy(legacy).teams[0].id);
+
+	// verifier blockers: cross-team ordinary seat / coordinator+ordinary / duplicate
+	// generated id are rejected; teamRoot is canonicalized through normalizeTeamRoot.
+	const mkLegacyTeam = (name, workspace, roles) => ({ name, workspace, createdAt: 1, roles });
+	const lr = (role, current) => ({ role, current, history: [{ session: current ?? `vacant-${role}`, from: 1, until: null }] });
+	const coord = (s) => lr("coordinator", s);
+	const leftTeam = mkLegacyTeam("left", path.join(ROOT, "leg-left"), [coord("c-left"), lr("worker", "s-shared")]);
+	const rightTeam = mkLegacyTeam("right", path.join(ROOT, "leg-right"), [coord("c-right"), lr("worker", "s-shared")]);
+	const seatChecks = [
+		await rejects(() => normalizeLegacyPolicy({ policy: { teams: [leftTeam, rightTeam] } }), "legacy-seat-conflict"),
+		await rejects(() => normalizeLegacyPolicy({ policy: { teams: [mkLegacyTeam("mix-a", path.join(ROOT, "mix-a"), [coord("s-both"), lr("worker", "s-x")]), mkLegacyTeam("mix-b", path.join(ROOT, "mix-b"), [coord("c-b"), lr("worker", "s-both")])] } }), "legacy-seat-conflict"),
+		await rejects(() => normalizeLegacyTeam(mkLegacyTeam("duo", path.join(ROOT, "duo"), [coord("c-duo"), lr("worker", "s-duo"), lr("helper", "s-duo")])), "legacy-seat-conflict"),
+	];
+	const multiCoord = normalizeLegacyPolicy({ policy: { teams: [mkLegacyTeam("mc-a", path.join(ROOT, "mc-a"), [coord("c-multi")]), mkLegacyTeam("mc-b", path.join(ROOT, "mc-b"), [coord("c-multi")])] } });
+	const dupId = await rejects(() => normalizeLegacyPolicy({ policy: { teams: [mkLegacyTeam("id-a", path.join(ROOT, "id-a"), [coord("c-a")]), mkLegacyTeam("id-b", path.join(ROOT, "id-b"), [coord("c-b")])] } }, { idFor: () => "fixed" }), "duplicate-team-id");
+	const realLegacyRoot = dir("legacy-root-real");
+	const linkLegacyRoot = path.join(ROOT, "legacy-root-link");
+	fs.symlinkSync(realLegacyRoot, linkLegacyRoot, process.platform === "win32" ? "junction" : "dir");
+	const canonLegacy = normalizeLegacyPolicy({ policy: { teams: [mkLegacyTeam("legacy-canon", linkLegacyRoot, [coord("c-canon")])] } });
+	const aliasDupRoot = await rejects(() => normalizeLegacyPolicy({ policy: { teams: [mkLegacyTeam("legacy-d1", linkLegacyRoot, [coord("c-d1")]), mkLegacyTeam("legacy-d2", realLegacyRoot, [coord("c-d2")])] } }), "duplicate-team-root");
+	check("v2-normalize-legacy-conflicts: 普通成员跨队重复/同队多普通席/coordinator 兼普通角色均 legacy-seat-conflict 拒绝（不静默合并）；同 session 多队 coordinator 允许；idFor 重复 id → duplicate-team-id；旧 workspace 经 normalizeTeamRoot 规范化（alias 与 real 视为同根 duplicate-team-root）",
+		seatChecks.every((r) => r.ok) && multiCoord.teams.length === 2 && dupId.ok && canonLegacy.teams[0].teamRoot === normalizeTeamRoot(realLegacyRoot).path && aliasDupRoot.ok);
 }
 
 // 11) legacy normalization corruption: no guessing
@@ -402,10 +540,40 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 // 12) auth-v2 placeholder + state corruption fail-closed
 {
 	const empty = createEmptyAuthV2();
-	check("v2-auth-v2-placeholder: 新授权文件名为 auth-v2.json（路径接口 join 到 teamAgencyHome）；空文档 {schema:2, grants:[]} 不含旧 pairs/trustedSenders/rememberTargets/blocks 字段；旧字段清单用于迁移不读", AUTH_V2_FILENAME === "auth-v2.json" && authV2FilePath("D:\\team-agency") === path.join("D:\\team-agency", "auth-v2.json") && empty.schema === AUTH_V2_SCHEMA && JSON.stringify(empty.grants) === "[]" && LEGACY_AUTH_FIELDS.every((f) => !(f in empty)));
+	check("v2-auth-v2-placeholder: 新授权文件名为 auth-v2.json、团队存储文件名为 teams-v2.json（路径接口各自 join 到 teamAgencyHome）；空授权文档 {schema:2, grants:[]} 不含旧 pairs/trustedSenders/rememberTargets/blocks 字段；旧字段清单用于迁移不读",
+		AUTH_V2_FILENAME === "auth-v2.json" && authV2FilePath("D:\\team-agency") === path.join("D:\\team-agency", "auth-v2.json")
+			&& TEAMS_V2_FILENAME === "teams-v2.json" && teamsV2FilePath("D:\\team-agency") === path.join("D:\\team-agency", "teams-v2.json")
+			&& empty.schema === AUTH_V2_SCHEMA && JSON.stringify(empty.grants) === "[]" && LEGACY_AUTH_FIELDS.every((f) => !(f in empty)));
 	const badFile = path.join(ROOT, "corrupt-store", "t.json"); fs.mkdirSync(path.dirname(badFile), { recursive: true }); fs.writeFileSync(badFile, "{not json");
 	const badCore = createTeamCore({ dataFile: badFile });
 	check("v2-store-corrupt: state 文件损坏 JSON 时 listTeams 以 store-corrupt 失败闭合（不覆盖、不猜）", (await rejects(() => badCore.listTeams(), "store-corrupt")).ok && fs.readFileSync(badFile, "utf8") === "{not json");
+
+	let relativeError = null;
+	try { createTeamCore({ dataFile: "relative/teams-v2.json" }); } catch (error) { relativeError = error?.code; }
+	const schemaFile = path.join(ROOT, "wrong-schema", "teams-v2.json");
+	fs.mkdirSync(path.dirname(schemaFile), { recursive: true });
+	fs.writeFileSync(schemaFile, JSON.stringify({ schema: "wrong", teams: [] }));
+	const shapeCore = createTeamCore({ dataFile: schemaFile });
+	const dupCoreData = path.join(ROOT, "store-dup-src", "teams-v2.json");
+	const dupCore = createTeamCore({ dataFile: dupCoreData });
+	await dupCore.createTeam({ name: "dup-a", teamRoot: dir("dup-a-root") }, "s-caller");
+	const rawStore = JSON.parse(fs.readFileSync(dupCoreData, "utf8"));
+	rawStore.teams.push({ ...structuredClone(rawStore.teams[0]), name: "dup-b" });
+	const dupShapeFile = path.join(ROOT, "store-dup-id", "teams-v2.json");
+	fs.mkdirSync(path.dirname(dupShapeFile), { recursive: true });
+	fs.writeFileSync(dupShapeFile, JSON.stringify(rawStore));
+	const dupShapeCore = createTeamCore({ dataFile: dupShapeFile });
+	const badRoleFile = path.join(ROOT, "store-bad-role", "teams-v2.json");
+	fs.mkdirSync(path.dirname(badRoleFile), { recursive: true });
+	const rawRole = JSON.parse(fs.readFileSync(dupCoreData, "utf8"));
+	rawRole.teams[0].roles[0].current = 42;
+	fs.writeFileSync(badRoleFile, JSON.stringify(rawRole));
+	const badRoleCore = createTeamCore({ dataFile: badRoleFile });
+	check("v2-store-shape-validation: dataFile 必须是绝对路径（相对报 store-unavailable）；schema 不匹配、team id 重复、role.current 非字符串/null 等损坏以 store-corrupt 拒绝且不覆盖原文件",
+		relativeError === "store-unavailable"
+			&& (await rejects(() => shapeCore.listTeams(), "store-corrupt")).ok && fs.readFileSync(schemaFile, "utf8").includes("wrong")
+			&& (await rejects(() => dupShapeCore.listTeams(), "store-corrupt")).ok && fs.readFileSync(dupShapeFile, "utf8") === JSON.stringify(rawStore)
+			&& (await rejects(() => badRoleCore.listTeams(), "store-corrupt")).ok);
 }
 
 const failed = checks.filter((entry) => !entry.ok);

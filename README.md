@@ -298,13 +298,15 @@ node test/security-fixes.test.mjs       # t-85 B2/B3/S1 + R2：B3-R 地址任期
 node test/lifecycle.test.mjs            # A2 lifecycle 引擎（隔离 profile 桩）
 node test/policy-migration.test.mjs     # A1 单写策略/离线迁移
 node test/release-0101.test.mjs         # t-171/t-173/t-175/t-176 0.10.1：名册/招人/面板读数/文本与复核修复 + revive-batch 回归（48 条）
-node test/v2-team-core.test.mjs         # 0.10.2 第一步：团队结构/核心函数/旧 policy 归一化契约（24 条；独立新存储，不触旧工具/旧数据）
+node test/v2-team-core.test.mjs         # 0.10.2 第一步：团队结构/核心函数/旧 policy 归一化契约（31 条；独立新存储，不触旧工具/旧数据）
 npm run test:refactor                   # 仅以上新增重构定向测试
 npm run test:lifecycle                  # lifecycle + policy-migration
 npm run test:all                        # 以上全部套件依次运行
 npm run test:fork                       # 仅 fork 专项
 npm run test:release                    # 仅 0.10.1 回归套件
 ```
+
+> **0.10.2 第一步 v2（尚未替换旧工具）**：团队数据走独立 `$DSH_HOME/team-agency/teams-v2.json`（`teamsV2FilePath`），授权走 `auth-v2.json`；旧 `policy.json` 新版不读不写不改不删，第三步迁移才只读抽取一次。v2 锁文件为 `<dataFile>.lock` 与 `<dataFile>.team-<teamId>.lock`，进程崩溃/被强杀后可能残留，需确认无持锁进程后按字面量路径手工清理；锁**不可重入**，持锁回调内不得再调用 core 写方法（否则 busy 重试至超时报错）。团队指令只能由人工 `core.human.setTeamInstructions` 修改（需确认）；`createTeam` 不接受 `instructions`。
 
 当前读数（2027-01-01，`dsh-team-agency@0.10.1`，隔离 `DSH_HOME` 下跑 `npm run test:all`，exit 0）：host 半边 **1878/0**、client 半边 **379/0**、`adaptation-030` **8/8**、`adaptation-040` **5/5**、`agency-fork` **30/30**、`ledger-io` **10/10**、`addressing` **7/7**、`task-flow` **9/9**、`status-watch-f5` **13/13**、`summon-recover-shell` **13/13**、`security-fixes` **44/44**、`lifecycle` **22/22**、`policy-migration` **15/15**、`release-0101` **48/48**，全部 exit 0。测试运行依赖宿主提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-session-reference` 等，并从本地/node_modules 解析 `schemastery`；不要用 `node --test`（沙箱下 spawn 受限），按上面的直接 `node ...` 命令运行。字号/体积检查按规范化 LF 字节统计。
 
