@@ -19,6 +19,8 @@ function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log
 const TEST_ROOT = process.env.DSH_TA_V2_TEST_ROOT || os.tmpdir();
 fs.mkdirSync(TEST_ROOT, { recursive: true });
 const ROOT = fs.mkdtempSync(path.join(TEST_ROOT, "v2tools-"));
+const DEFAULT_CWD = path.join(ROOT, "default-cwd");
+fs.mkdirSync(DEFAULT_CWD, { recursive: true });
 let dirSeq = 0;
 function dir(name) { const p = path.join(ROOT, `${name}-${++dirSeq}`); fs.mkdirSync(p, { recursive: true }); return p; }
 const isErrorCode = (promise, code) => promise.then(() => ({ ok: false, code: "resolved" }), (error) => ({ ok: error?.code === code, code: error?.code, message: error?.message }));
@@ -26,7 +28,7 @@ const isErrorCode = (promise, code) => promise.then(() => ({ ok: false, code: "r
 function makeAgent(id, status = "idle") {
 	return {
 		id, status,
-		session: { id, header: { id, cwd: path.join(ROOT, "cwd"), agentPreset: "standard", createdAt: 1_800_000_000_000 } },
+		session: { id, header: { id, cwd: DEFAULT_CWD, agentPreset: "standard", createdAt: 1_800_000_000_000 } },
 		steers: [], followups: [],
 		steer(message) { this.steers.push(message); },
 		followup(message) { this.followups.push(message); },
@@ -44,6 +46,7 @@ function makeHost(options = {}) {
 	const titles = options.titles ?? new Map();
 	const resumeHooks = new Map();
 	const resumeFailures = new Map();
+	const createHooks = [];
 	const attached = [];
 	const renamed = [];
 	const workspaces = new Map();
@@ -71,6 +74,7 @@ function makeHost(options = {}) {
 		},
 		async create(opts) {
 			createCalls.push(opts);
+			for (const hookFn of createHooks) await hookFn(opts);
 			createSeq += 1;
 			const id = options.createId?.(createSeq) ?? `session-v2-created-${createSeq}`;
 			const agent = makeAgent(id, "idle");
@@ -100,7 +104,7 @@ function makeHost(options = {}) {
 			}
 			if (obs instanceof Error) throw obs;
 			return {
-				header: obs.header ?? { id, createdAt: 1_800_000_000_000, cwd: path.join(ROOT, "cwd"), agentPreset: "standard" },
+				header: obs.header ?? { id, createdAt: 1_800_000_000_000, cwd: DEFAULT_CWD, agentPreset: "standard" },
 				projections: obs.projections ?? { values: obs.values ?? {} },
 				[Symbol.dispose]() { disposed.push(id); },
 			};
@@ -127,16 +131,16 @@ function makeHost(options = {}) {
 		...options.services,
 	};
 	function addRecord(id, extra = {}) {
-		const record = { header: { id, createdAt: 1_800_000_000_000, cwd: path.join(ROOT, "cwd"), agentPreset: "standard", origin: null, parentSession: null, delegationDepth: 0, ...extra.header }, live: extra.live === true, persisted: true, ...(extra.record ?? {}) };
+		const record = { header: { id, createdAt: 1_800_000_000_000, cwd: DEFAULT_CWD, agentPreset: "standard", origin: null, parentSession: null, delegationDepth: 0, ...extra.header }, live: extra.live === true, persisted: true, ...(extra.record ?? {}) };
 		records.push(record);
 		return record;
 	}
 	function observe(id, values = {}, header = {}) {
-		observations.set(id, { header: { id, createdAt: 1_800_000_000_000, cwd: path.join(ROOT, "cwd"), agentPreset: "standard", ...header }, projections: { values: { agentPreset: "standard", modelSelection: { lastUsed: { provider: "prov-observed", model: "model-observed" } }, ...values } } });
+		observations.set(id, { header: { id, createdAt: 1_800_000_000_000, cwd: DEFAULT_CWD, agentPreset: "standard", ...header }, projections: { values: { agentPreset: "standard", modelSelection: { lastUsed: { provider: "prov-observed", model: "model-observed" } }, ...values } } });
 		return observations.get(id);
 	}
 	return {
-		agents, sessionQuery, services, live, resumeCalls, createCalls, mounted, disposed, records, observations, titles, resumeHooks, resumeFailures, attached, renamed, workspaces, addWorkspace, addRecord, observe,
+		agents, sessionQuery, services, live, resumeCalls, createCalls, mounted, disposed, records, observations, titles, resumeHooks, resumeFailures, createHooks, attached, renamed, workspaces, addWorkspace, addRecord, observe,
 		setResumeDelay(ms) { resumeDelayMs = ms; },
 	};
 }
@@ -292,7 +296,7 @@ function answerFor(selected, calls) {
 	// s-other-missing isn't a session? add record and set cold4 properly
 	host2.addRecord("s-other-missing-2");
 	await rt2.core.setRole(t2.id, "cold4", "s-other-missing-2", "c").catch(() => {});
-	host2.observe("s-cold", {}, { cwd: path.join(ROOT, "cwd") });
+	host2.observe("s-cold", {}, { cwd: DEFAULT_CWD });
 	host2.observe("s-cold2");
 	host2.observe("s-cold3");
 	host2.observe("s-shift");
@@ -349,6 +353,80 @@ function answerFor(selected, calls) {
 	check("v2-send-revalidate-after-wake: 唤醒期间角色现任被换 → 恢复后重验 refused target-changed，不向旧目标入队（恢复出的 s-shift followup 0）",
 		shifted.ok === false && shifted.results[0].reason === "target-changed" && host2.live.get("s-shift").followups.length === 0
 			&& (await rt2.core.getTeam(t2.id)).roles.find((r) => r.role === "shift").current === "s-new-owner");
+
+	// R3: delivery checks the target session cwd is an existing directory BEFORE
+	// ensureLive/resume; missing/non-directory => refused workspace-unavailable, no wake/no delivery.
+	for (const role of ["nogone", "gone-live"]) await rt2.core.addRole(t2.id, role, "c");
+	const missingColdDir = path.join(ROOT, "missing-ws-dir-cold");
+	const missingLiveDir = path.join(ROOT, "missing-ws-dir-live");
+	host2.addRecord("s-nogone");
+	host2.observe("s-nogone", {}, { cwd: missingColdDir });
+	await rt2.core.setRole(t2.id, "nogone", "s-nogone", "c");
+	const goneLive = makeAgent("s-live-gone", "idle");
+	goneLive.session.header.cwd = missingLiveDir;
+	host2.live.set("s-live-gone", goneLive);
+	host2.addRecord("s-live-gone");
+	await rt2.core.setRole(t2.id, "gone-live", "s-live-gone", "c");
+	const coldGoneResumeBefore = host2.resumeCalls.filter((call) => call.resumeSessionId === "s-nogone").length;
+	const goneCold = await runSend({ core: rt2.core, delivery: rt2.delivery, args: { team: "coldteam", role: "nogone", message: "gone cold" }, sender: "c" });
+	const goneLiveRes = await runSend({ core: rt2.core, delivery: rt2.delivery, args: { team: "coldteam", role: "gone-live", message: "gone live" }, sender: "c" });
+	let fileNotDir = null;
+	const notDirPath = path.join(ROOT, "not-a-directory-cwd");
+	fs.writeFileSync(notDirPath, "file");
+	for (const role of ["cold-notdir"]) await rt2.core.addRole(t2.id, role, "c");
+	host2.live.set("s-cold-notdir", makeAgent("s-cold-notdir", "idle"));
+	host2.live.get("s-cold-notdir").session.header.cwd = notDirPath;
+	host2.addRecord("s-cold-notdir");
+	await rt2.core.setRole(t2.id, "cold-notdir", "s-cold-notdir", "c");
+	fileNotDir = await runSend({ core: rt2.core, delivery: rt2.delivery, args: { team: "coldteam", role: "cold-notdir", message: "file cwd" }, sender: "c" });
+	check("v2-delivery-workspace-check: live 目标 cwd 缺失/非目录 → refused workspace-unavailable 不投递；冷目标 cwd 缺失 → 在 agents.resume 前即 refused workspace-unavailable（agents.resume 0 次、不唤醒、不投递）；不写 pending 重复项",
+		goneCold.ok === false && goneCold.results.length === 1 && goneCold.results[0].reason === "workspace-unavailable"
+			&& host2.resumeCalls.filter((call) => call.resumeSessionId === "s-nogone").length === coldGoneResumeBefore && host2.live.get("s-nogone") === undefined
+			&& goneLiveRes.ok === false && goneLiveRes.results[0].reason === "workspace-unavailable" && goneLive.followups.length === 0 && goneLive.steers.length === 0
+			&& fileNotDir.ok === false && fileNotDir.results[0].reason === "workspace-unavailable" && host2.live.get("s-cold-notdir").followups.length === 0);
+
+	// fan-out: while the FIRST target is being resumed, the SECOND target is withdrawn.
+	// The loop must re-check eligibility before waking the second target => no resume,
+	// refused target-changed, and results stay at one entry per target (no pending).
+	const host3 = makeHost();
+	const rt3 = makeRuntime(host3);
+	host3.live.set("c", makeAgent("c", "idle")); host3.addRecord("c");
+	for (const id of ["s-first", "s-second", "s-second-mate"]) host3.addRecord(id);
+	host3.observe("s-first");
+	host3.observe("s-second");
+	const t3 = await rt3.core.createTeam({ name: "fan", teamRoot: dir("fan-root") }, "c");
+	for (const role of ["first", "second"]) await rt3.core.addRole(t3.id, role, "c");
+	await rt3.core.setRole(t3.id, "first", "s-first", "c");
+	await rt3.core.setRole(t3.id, "second", "s-second", "c");
+	host3.resumeHooks.set("s-first", async () => {
+		await rt3.core.setRole(t3.id, "second", "s-second-mate", "c");
+	});
+	const fanChange = await runSend({ core: rt3.core, delivery: rt3.delivery, args: { team: "fan", roles: ["first", "second"], message: "fan-change" }, sender: "c" });
+	check("v2-send-fanout-preresume-recheck: 多选首目标恢复期间后者被撤下 → 后者在 resume 前复核 refused target-changed，不调用 agents.resume、不唤醒不投递；首目标 delivered；结果恰 2 条、无 pending",
+		fanChange.ok === true && fanChange.results.length === 2 && fanChange.delivered === 1 && fanChange.refused === 1
+			&& fanChange.results[0].role === "first" && fanChange.results[0].status === "delivered" && host3.live.get("s-first").followups.length === 1
+			&& fanChange.results[1].role === "second" && fanChange.results[1].status === "refused" && fanChange.results[1].reason === "target-changed"
+			&& host3.resumeCalls.filter((call) => call.resumeSessionId === "s-second").length === 0
+			&& host3.live.get("s-second") === undefined && host3.live.get("s-second-mate") === undefined
+			&& (await rt3.core.getTeam(t3.id)).roles.find((r) => r.role === "second").current === "s-second-mate"
+			&& fanChange.results.every((r) => r.status !== "pending"));
+
+	// single target: getTeam throwing store-corrupt must overwrite the reserved
+	// resultIndex (one refused entry, not pending + extra refused).
+	host3.live.set("s-live", makeAgent("s-live", "idle")); host3.addRecord("s-live");
+	await rt3.core.addRole(t3.id, "live", "c");
+	await rt3.core.setRole(t3.id, "live", "s-live", "c");
+	let flakyGetTeamCalls = 0;
+	const flakyCore = { ...rt3.core, getTeam: async (id) => {
+		flakyGetTeamCalls += 1;
+		if (flakyGetTeamCalls === 1) return rt3.core.getTeam(id); // pre-resume check succeeds
+		throw Object.assign(new Error("store corrupt during revalidation"), { code: "store-corrupt" }); // post-resume re-read fails
+	} };
+	const flaky = await runSend({ core: flakyCore, delivery: rt3.delivery, args: { team: "fan", role: "live", message: "flaky" }, sender: "c" });
+	check("v2-send-single-resultindex: 单目标唤醒前复核通过、恢复后重验 getTeam 抛 store-corrupt → 结果恰 1 条 refused store-corrupt（按 resultIndex 覆盖占位，不出现 pending+refused 两条/refused=2）；不投递",
+		flaky.ok === false && flaky.results.length === 1 && flaky.delivered === 0 && flaky.refused === 1
+			&& flaky.results[0].status === "refused" && flaky.results[0].reason === "store-corrupt" && flaky.results[0].role === "live"
+			&& flaky.results.every((r) => r.status !== "pending") && host3.live.get("s-live").followups.length === 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -421,13 +499,16 @@ function answerFor(selected, calls) {
 	host.services.userQuestions = { ask: answerFor("允许", onceCalls) };
 	const once = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: target, message: "once" }, sender, userQuestions: host.services.userQuestions });
 	const onceAgain = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: target, message: "once2" }, sender, userQuestions: host.services.userQuestions });
-	check("v2-phone-allow-once: 选「允许」→ 本次投递成功但不持久化（auth-v2 grants 仍空）；第二次仍弹框（ask 2 次）；parsePhoneAnswer 兼容旧标签（接收/总是接收该会话/配对：双向免确认）",
+	check("v2-phone-allow-once: 选「允许」→ 本次投递成功但不持久化（auth-v2 grants 仍空）；第二次仍弹框（ask 2 次）；parsePhoneAnswer 严格校验 question id 且只接受单一标签，兼容旧标签（接收/总是接收该会话/配对：双向免确认），错 id/多选/空选均 denied",
 		once.ok === true && once.results[0].status === "delivered" && once.results[0].auth === "once" && onceCalls.length === 2
 			&& onceAgain.ok === true && onceAgain.results[0].auth === "once" && onceCalls.length === 2 && host.live.get(target).followups.length === 2
 			&& (await rt.authStore.getState()).grants.length === 0
-			&& parsePhoneAnswer({ answers: [{ id: "x", selected: ["接收"] }] }).kind === "allow"
-			&& parsePhoneAnswer({ answers: [{ id: "x", selected: ["总是接收该会话"] }] }).kind === "always"
-			&& parsePhoneAnswer({ answers: [{ id: "x", selected: ["配对：双向免确认"] }] }).kind === "pair");
+			&& parsePhoneAnswer({ answers: [{ id: "phone-auth", selected: ["接收"] }] }).kind === "allow"
+			&& parsePhoneAnswer({ answers: [{ id: "phone-auth", selected: ["总是接收该会话"] }] }).kind === "always"
+			&& parsePhoneAnswer({ answers: [{ id: "phone-auth", selected: ["配对：双向免确认"] }] }).kind === "pair"
+			&& parsePhoneAnswer({ answers: [{ id: "other", selected: ["允许"] }] }).kind === "denied"
+			&& parsePhoneAnswer({ answers: [{ id: "phone-auth", selected: ["允许", "拒绝"] }] }).kind === "denied"
+			&& parsePhoneAnswer({ answers: [{ id: "phone-auth", selected: [] }] }).kind === "denied");
 
 	// always allow: persisted sender grant, next send without userQuestions works, restart keeps it
 	const alwaysCalls = [];
@@ -476,16 +557,78 @@ function answerFor(selected, calls) {
 	check("v2-phone-validation: 自投 refused/error self（不弹框不投递）；数组/广播字段/额外字段 → invalid-args；只接受单个 sessionId + message",
 		self.ok === false && (self.error?.code === "self" || self.results?.[0]?.reason === "self") && unknownKey.ok === false && unknownKey.error.code === "invalid-args");
 
-	// cold target with dialog: resume first, dialog runs on live target agent, then deliver
+	// cold target with dialog: authorization MUST run BEFORE any wake-up; the dialog
+	// uses a neutral (agent-less) request, and only an authorized answer resumes/delivers.
 	const coldTarget = "s-pcold";
 	host.addRecord(coldTarget);
 	host.observe(coldTarget);
 	const coldCalls = [];
-	host.services.userQuestions = { ask: answerFor("允许", coldCalls) };
+	let liveAtDialog = null;
+	let resumeAtDialog = null;
+	const coldResumeBefore = host.resumeCalls.filter((call) => call.resumeSessionId === coldTarget).length;
+	host.services.userQuestions = { ask: async (request) => {
+		liveAtDialog = host.live.get(coldTarget) !== undefined;
+		resumeAtDialog = host.resumeCalls.filter((call) => call.resumeSessionId === coldTarget).length;
+		coldCalls.push(request);
+		return { answers: [{ id: request.questions[0].id, selected: ["允许"] }] };
+	} };
 	const coldPhone = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldTarget, message: "cold phone" }, sender, userQuestions: host.services.userQuestions });
-	check("v2-phone-cold-dialog: 无 grant 的冷目标：先 resume（single-flight）再以接收方 live agent 弹框（request.agent 即恢复出的 agent）；允许后投递 followup 1",
+	check("v2-phone-authorize-before-wake: 无 grant 冷目标先弹中性对话框（request.agent===undefined；询问时目标未 resume 仍未 live），只有允许后才 ensureLive/resume（single-flight）并投递 followup 1",
 		coldPhone.ok === true && coldPhone.results[0].status === "delivered" && host.live.get(coldTarget).followups.length === 1
-			&& coldCalls[0]?.agent === host.live.get(coldTarget));
+			&& coldCalls[0]?.agent === undefined && liveAtDialog === false && resumeAtDialog === 0
+			&& host.resumeCalls.filter((call) => call.resumeSessionId === coldTarget).length === coldResumeBefore + 1);
+	// cold + reject => no resume, no delivery
+	const coldReject = "s-pcold-rej";
+	host.addRecord(coldReject);
+	host.observe(coldReject);
+	host.services.userQuestions = { ask: answerFor("拒绝", []) };
+	const rejBefore = host.resumeCalls.filter((call) => call.resumeSessionId === coldReject).length;
+	const coldRejected = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldReject, message: "cold reject" }, sender, userQuestions: host.services.userQuestions });
+	check("v2-phone-cold-reject-no-wake: 无 grant 冷目标 + 用户拒绝 → auth-denied，未调用 agents.resume、未唤醒/未投递",
+		coldRejected.ok === false && coldRejected.results[0].reason === "auth-denied"
+			&& host.resumeCalls.filter((call) => call.resumeSessionId === coldReject).length === rejBefore && host.live.get(coldReject) === undefined);
+	// cold + timeout with a stub that ignores abort and resolves late with 允许 => denied, no resume
+	const coldLate = "s-pcold-late";
+	host.addRecord(coldLate);
+	host.observe(coldLate);
+	let coldLateResolved = false;
+	host.services.userQuestions = { ask: (request) => new Promise((resolve) => {
+		setTimeout(() => { coldLateResolved = true; resolve({ answers: [{ id: request.questions[0].id, selected: ["允许"] }] }); }, 30);
+	}) };
+	const lateBefore = host.resumeCalls.filter((call) => call.resumeSessionId === coldLate).length;
+	const coldLateResult = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldLate, message: "cold late allow" }, sender, timeoutMs: 8, userQuestions: host.services.userQuestions });
+	await new Promise((resolve) => setTimeout(resolve, 45));
+	check("v2-phone-cold-timeout-late: 冷目标授权超时（8ms），stub 忽略 abort 并在 30ms 后返回「允许」→ 独立超时仍 auth-denied（迟到答案已忽略）；不调用 agents.resume、不唤醒、不投递",
+		coldLateResult.ok === false && coldLateResult.results[0].reason === "auth-denied" && coldLateResult.results[0].detail.includes("迟到") && coldLateResolved === true
+			&& host.resumeCalls.filter((call) => call.resumeSessionId === coldLate).length === lateBefore && host.live.get(coldLate) === undefined);
+	// live target + late allow after timeout => ignored, no delivery
+	const lateTarget = "s-pt-late";
+	host.live.set(lateTarget, makeAgent(lateTarget, "idle"));
+	host.addRecord(lateTarget);
+	let lateResolved = false;
+	host.services.userQuestions = { ask: (request) => new Promise((resolve) => {
+		setTimeout(() => { lateResolved = true; resolve({ answers: [{ id: request.questions[0].id, selected: ["允许"] }] }); }, 30);
+	}) };
+	const lateAllowed = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: lateTarget, message: "late live allow" }, sender: "s-late-sender", timeoutMs: 8, userQuestions: host.services.userQuestions });
+	await new Promise((resolve) => setTimeout(resolve, 45));
+	check("v2-phone-late-answer-ignored: live 目标确认超时 8ms，stub 忽略 abort 且 30ms 后返回「允许」→ auth-denied（detail 含迟到/默认拒绝），零投递、不写该发送方 grant",
+		lateAllowed.ok === false && lateAllowed.results[0].reason === "auth-denied" && lateAllowed.results[0].detail.includes("迟到") && lateResolved === true
+			&& host.live.get(lateTarget).followups.length === 0
+			&& isAuthorizedByGrants(await rt.authStore.getState(), "s-late-sender", lateTarget).allowed === false);
+	// exec.signal aborted while dialog ignores abort and answers allow late => denied
+	const abortTarget = "s-pt-abort";
+	host.live.set(abortTarget, makeAgent(abortTarget, "idle"));
+	host.addRecord(abortTarget);
+	const abortController = new AbortController();
+	host.services.userQuestions = { ask: (request) => new Promise((resolve) => {
+		setTimeout(() => resolve({ answers: [{ id: request.questions[0].id, selected: ["允许"] }] }), 30);
+	}) };
+	const abortTimer = setTimeout(() => abortController.abort(), 5);
+	const abortedResult = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: abortTarget, message: "abort signal" }, sender: "s-abort-sender", timeoutMs: 1000, signal: abortController.signal, userQuestions: host.services.userQuestions });
+	clearTimeout(abortTimer);
+	await new Promise((resolve) => setTimeout(resolve, 45));
+	check("v2-phone-signal-abort-ignores-late: exec.signal 5ms abort，stub 忽略 abort 并 30ms 后返回「允许」→ auth-denied（已取消/默认拒绝），迟到答案不投递",
+		abortedResult.ok === false && abortedResult.results[0].reason === "auth-denied" && host.live.get(abortTarget).followups.length === 0);
 	// no confirm service: cold target must NOT be woken
 	const coldNoService = "s-pcold2";
 	host.addRecord(coldNoService);
@@ -676,6 +819,36 @@ function answerFor(selected, calls) {
 	check("v2-team-delete-stale: 确认期间加角色 → 拒绝删除 team-changed，消息写明原因（新增角色：new-role），团队保留且新角色仍在（不完成删除）",
 		raceDelete.ok === false && raceDelete.error.code === "team-changed" && raceDelete.error.message.includes("新增角色") && raceDelete.error.message.includes("new-role")
 			&& raceTeam !== null && raceTeam.roles.some((r) => r.role === "new-role"));
+
+	// strict answer validation (exact question id + exactly one selected label)
+	const strictTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "del-strict", teamRoot: dir("del-strict-root") }, caller });
+	const strictId = strictTeam.team.id;
+	host.services.userQuestions = { ask: async () => ({ answers: [{ id: "other-question", selected: ["确认删除"] }] }) };
+	const wrongId = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, userQuestions: host.services.userQuestions });
+	host.services.userQuestions = { ask: async () => ({ answers: [{ id: "team-agency-v2-team-delete", selected: ["取消", "确认删除"] }] }) };
+	const multiSelect = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, userQuestions: host.services.userQuestions });
+	check("v2-team-delete-answer-strict: 收到不相关 question id 的「确认删除」或 selected=[\"取消\",\"确认删除\"] 多选答卷 → 均 confirmation-denied 且零删除（团队保留）",
+		wrongId.ok === false && wrongId.error.code === "confirmation-denied" && multiSelect.ok === false && multiSelect.error.code === "confirmation-denied" && (await rt.core.getTeam(strictId)) !== null);
+
+	// late confirm after independent timeout (stub ignores abort, resolves confirm at 30ms)
+	let lateDeleteResolved = false;
+	host.services.userQuestions = { ask: (request) => new Promise((resolve) => {
+		setTimeout(() => { lateDeleteResolved = true; resolve({ answers: [{ id: request.questions[0].id, selected: ["确认删除"] }] }); }, 30);
+	}) };
+	const lateDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, userQuestions: host.services.userQuestions, timeoutMs: 8 });
+	await new Promise((resolve) => setTimeout(resolve, 45));
+	// exec.signal aborted while dialog ignores abort and answers confirm at 30ms
+	const delAbort = new AbortController();
+	host.services.userQuestions = { ask: (request) => new Promise((resolve) => {
+		setTimeout(() => resolve({ answers: [{ id: request.questions[0].id, selected: ["确认删除"] }] }), 30);
+	}) };
+	const delAbortTimer = setTimeout(() => delAbort.abort(), 5);
+	const abortedDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, userQuestions: host.services.userQuestions, signal: delAbort.signal, timeoutMs: 1000 });
+	clearTimeout(delAbortTimer);
+	await new Promise((resolve) => setTimeout(resolve, 45));
+	check("v2-team-delete-late-answer-ignored: 确认超时 8ms 后 30ms 迟到「确认删除」或 exec.signal 5ms abort 后迟到「确认删除」→ 均 confirmation-denied、零删除（团队仍存在、迟到答案被忽略）",
+		lateDelete.ok === false && lateDelete.error.code === "confirmation-denied" && lateDeleteResolved === true
+			&& abortedDelete.ok === false && abortedDelete.error.code === "confirmation-denied" && (await rt.core.getTeam(strictId)) !== null);
 }
 
 // ---------------------------------------------------------------------------
@@ -789,6 +962,31 @@ function answerFor(selected, calls) {
 			&& typeof unbound.sessionId === "string" && unboundLive !== undefined && unboundLive.id === unbound.sessionId
 			&& afterUnboundTeam.roles.find((r) => r.role === "member").current === null
 			&& unbound.error.message.includes(unbound.sessionId) && unbound.error.message.includes("保留未删除"));
+
+	// two real runSummonV2 concurrently targeting the same vacant team/role, with a
+	// creation barrier so both pass the pre-check before either binds.
+	const hostB = makeHost();
+	const rtB = makeRuntime(hostB);
+	const cB = "s-race-caller";
+	hostB.live.set(cB, makeAgent(cB, "idle")); hostB.addRecord(cB);
+	hostB.addWorkspace("ws-race", dir("ws-race"));
+	const raceTeam = await rtB.core.createTeam({ name: "race-summon", teamRoot: dir("race-summon-root") }, cB);
+	await rtB.core.addRole(raceTeam.id, "seat", cB);
+	let arrived = 0;
+	let releaseBarrier;
+	const barrier = new Promise((resolve) => { releaseBarrier = resolve; });
+	hostB.createHooks.push(async () => { arrived += 1; if (arrived === 2) releaseBarrier(); await barrier; });
+	const raceCommon = { core: rtB.core, caller: cB, agents: hostB.agents, agentPresets: hostB.services.agentPresets, defaultModel: hostB.services.agentDefaultModel, workspaceRegistry: hostB.services.workspaceRegistry, sessionTitle: hostB.services.sessionTitle };
+	const [raceA, raceB] = await Promise.all([
+		runSummonV2({ ...raceCommon, args: { action: "create", name: "Racer A", workspaceId: "ws-race", team: "race-summon", role: "seat" } }),
+		runSummonV2({ ...raceCommon, args: { action: "create", name: "Racer B", workspaceId: "ws-race", team: "race-summon", role: "seat" } }),
+	]);
+	const raceAfter = await rtB.core.getTeam(raceTeam.id);
+	const winners = [raceA, raceB].filter((r) => r.ok === true && r.bound === true);
+	const losers = [raceA, raceB].filter((r) => r.ok === false && r.error?.code === "created-unbound");
+	check("v2-summon-concurrent-vacant: 两个真实 runSummonV2 并发同 team/role（agents.create 屏障保证同时通过 vacant 预检）→ 锁内 claimVacantRole 条件绑定：恰一个 ok:true bound:true，另一个 created-unbound(cause=role-occupied) 且已建会话保留不删；最终现任=胜者 sessionId，不被覆盖",
+		winners.length === 1 && losers.length === 1 && losers[0].error.cause === "role-occupied" && losers[0].created === true && typeof losers[0].sessionId === "string"
+			&& hostB.live.has(losers[0].sessionId) && raceAfter.roles.find((r) => r.role === "seat").current === winners[0].sessionId && hostB.createCalls.length === 2);
 }
 
 // ---------------------------------------------------------------------------
