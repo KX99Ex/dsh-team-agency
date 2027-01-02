@@ -71,6 +71,18 @@ All v2 tools are registered only by the v2 plugin; old tools (`team_agency_rotat
 - Strict answer parsing: exactly one item per known question id, no unknown/duplicate ids, `selected` must be `string[]`, `custom` optional string; name/root need non-empty free text with empty `selected`; mode must resolve to `compact` or `handoff-alert`; otherwise `confirmation-denied` / `invalid-args`, zero creation. Name/teamRoot are then validated by the core (`invalid-team-name`, `invalid-team-root`, uniqueness etc.).
 - Initial roles are not asked; add them afterwards with `add-role` / `set-role`. There is no separate confirm step after the form: the submitted form itself is the human confirmation.
 
+### Host dialogs and caller-agent binding (phone / team create / team delete)
+
+DSH 0.4.0-rc.1 `userQuestions.ask()` has two paths: with **no `request.agent`** it runs the root, globally-scoped `user-questions/request` waterfall; with **`request.agent`** it runs `validateAsk` → `assertLiveRoot` (`ctx.get("agents").get(agent.id) === agent`, `agent.session.header.origin !== "subagent"`) and then an **agent-scoped** waterfall (`scopeTarget(agent, agent)`). The Web UI answerer only listens on the agent-scoped path, so a neutral (agent-less) ask has no answerer on the real host (`NO_PROVIDER` → `no user-questions answerer accepted the request`).
+
+The v2 plugin therefore resolves the exact live root Agent of the calling session from the host registry (`runtime.agents.get(callerSessionId)` — the same object identity `assertLiveRoot` requires, not a look-alike `exec.agent` wrapper) and passes it as `request.agent` on all three dialogs:
+
+- `team_agency_phone` authorization: bound to the **sender/caller** agent (never the target — the target may be cold). Authorization still happens **before** any target `ensureLive`/resume; allow/always/pair then wake and deliver, while deny/timeout/late/abort/unknown still deny without waking or delivering.
+- `team_agency_team create`: the three-question creation form is bound to the caller agent.
+- `team_agency_team delete`: the `确认删除/取消` confirmation is bound to the caller agent.
+
+If the registry cannot provide a live root agent for the caller (missing/non-live/subagent), the plugin keeps the original neutral ask fallback (no `agent` in the request). On the real host that path has no global answerer, so the dialog fails closed: phone → `auth-denied`, create/delete → `confirmation-denied` with zero creation/deletion/wake; it never crashes and never executes without an answer. No DSH host files or patches are modified for this binding.
+
 ## Team model
 
 `Team { id, name, teamRoot, createdAt, topology, contextMode, contextWatch?, instructions, roles: [{ role, current, history, duty }] }`.
@@ -124,7 +136,7 @@ npm run test:all
 | Suite | Checks | Focus |
 | --- | --- | --- |
 | `test/v2-team-core.test.mjs` | **31** | team model/validation/locks/conflicts/legacy normalization (unit) |
-| `test/v2-tools.test.mjs` | **80** | delivery, send/phone/roster/team/summon/status, duty, rate limit, mute, task watchdog races, context watch (thresholds/config/alert cycle/cold skip/delivery retry/tier drift/no-reading/dip/timers/dispose/apply) |
+| `test/v2-tools.test.mjs` | **82** | delivery, send/phone/roster/team/summon/status, duty, rate limit, mute, task watchdog races, context watch (thresholds/config/alert cycle/cold skip/delivery retry/tier drift/no-reading/dip/timers/dispose/apply), userQuestions caller-agent binding (phone/team create/team delete) and neutral-ask fallback |
 | `test/v2-task-handoff.test.mjs` | **55** | task + handoff AGC contracts, activity/watchdog/gaps/atomic logs/short-write safety |
 | `test/v2-migration.test.mjs` | **13** | first-start migration from legacy policy.json: two teams, pending/provisional dropped, workspace→teamRoot mapping, shared-workspace teams mapped before root dedupe, strict current/history/coordinator consistency fail-closed with zero write, concurrent no-replace publish (first publisher's bytes/team ids preserved), read-only legacy bytes, idempotence/no overwrite, empty/missing/corrupt cases, post-migration roster/tasks/handoff t-1/h-1 |
 | `test/v2-create-form.test.mjs` | **3** | creation form via host userQuestions: three questions/free-text shapes/suggestions/answer authority, cancel/timeout/abort zero creation, strict answer parsing |

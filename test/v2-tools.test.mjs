@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { apply } from "../lib/index.js";
-import { createV2Runtime, applyV2, resolveV2Home } from "../lib/v2/plugin.js";
+import { createV2Runtime, applyV2, resolveV2Home, buildV2ToolDefinitions } from "../lib/v2/plugin.js";
 import { createAuthV2Store, authV2FilePath, isAuthorizedByGrants } from "../lib/v2/auth-v2.js";
 import { runSend, formatSendResult } from "../lib/v2/send.js";
 import { runPhone, formatPhoneResult, parsePhoneAnswer, PHONE_AUTH_OPTIONS } from "../lib/v2/phone.js";
@@ -495,6 +495,7 @@ function answerFor(selected, calls) {
 	host.live.set(sender, makeAgent(sender, "idle")); host.addRecord(sender);
 	const target = "s-pt";
 	host.live.set(target, makeAgent(target, "idle")); host.addRecord(target);
+	for (const id of ["s-timeout-sender", "s-late-sender", "s-abort-sender"]) { host.live.set(id, makeAgent(id, "idle")); }
 	// legacy policy with full auth fields sitting in the SAME home must never be read
 	const legacyPolicy = path.join(rt.home, "policy.json");
 	fs.mkdirSync(rt.home, { recursive: true });
@@ -571,7 +572,7 @@ function answerFor(selected, calls) {
 		request.signal.addEventListener("abort", () => { clearTimeout(keepAlive); reject(new Error("aborted")); }, { once: true });
 	}) };
 	const beforeTimeout = host.live.get(target).followups.length;
-	const timedOut = await runPhone({ authStore: createAuthV2Store({ dataFile: rt.authFile }), delivery: rt.delivery, args: { sessionId: target, message: "timeout" }, sender: "s-timeout-sender", timeoutMs: 15, userQuestions: host.services.userQuestions });
+	const timedOut = await runPhone({ authStore: createAuthV2Store({ dataFile: rt.authFile }), delivery: rt.delivery, args: { sessionId: target, message: "timeout" }, sender: "s-timeout-sender", agent: host.live.get("s-timeout-sender"), timeoutMs: 15, userQuestions: host.services.userQuestions });
 	check("v2-phone-timeout-deny: 确认框超时（signal abort）→ refused auth-denied（detail 含超时/默认拒绝），零投递",
 		timedOut.ok === false && timedOut.results[0].reason === "auth-denied" && timedOut.results[0].detail.includes("默认拒绝") && host.live.get(target).followups.length === beforeTimeout);
 
@@ -582,7 +583,8 @@ function answerFor(selected, calls) {
 		self.ok === false && (self.error?.code === "self" || self.results?.[0]?.reason === "self") && unknownKey.ok === false && unknownKey.error.code === "invalid-args");
 
 	// cold target with dialog: authorization MUST run BEFORE any wake-up; the dialog
-	// uses a neutral (agent-less) request, and only an authorized answer resumes/delivers.
+	// is bound to the caller's live root agent (request.agent; never the target), and
+	// only an authorized answer resumes/delivers.
 	const coldTarget = "s-pcold";
 	host.addRecord(coldTarget);
 	host.observe(coldTarget);
@@ -596,10 +598,11 @@ function answerFor(selected, calls) {
 		coldCalls.push(request);
 		return { answers: [{ id: request.questions[0].id, selected: ["允许"] }] };
 	} };
-	const coldPhone = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldTarget, message: "cold phone" }, sender, userQuestions: host.services.userQuestions });
-	check("v2-phone-authorize-before-wake: 无 grant 冷目标先弹中性对话框（request.agent===undefined；询问时目标未 resume 仍未 live），只有允许后才 ensureLive/resume（single-flight）并投递 followup 1",
+	const senderLiveAgent = host.live.get(sender);
+	const coldPhone = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldTarget, message: "cold phone" }, sender, agent: senderLiveAgent, userQuestions: host.services.userQuestions });
+	check("v2-phone-authorize-before-wake: 无 grant 冷目标先弹授权对话框，request.agent === 发送方 caller 的 live root agent（不是目标）；询问时目标未 resume 仍未 live，只有允许后才 ensureLive/resume（single-flight）并投递 followup 1",
 		coldPhone.ok === true && coldPhone.results[0].status === "delivered" && host.live.get(coldTarget).followups.length === 1
-			&& coldCalls[0]?.agent === undefined && liveAtDialog === false && resumeAtDialog === 0
+			&& coldCalls[0]?.agent === senderLiveAgent && coldCalls[0]?.agent !== undefined && coldCalls[0]?.agent !== host.live.get(coldTarget) && liveAtDialog === false && resumeAtDialog === 0
 			&& host.resumeCalls.filter((call) => call.resumeSessionId === coldTarget).length === coldResumeBefore + 1);
 	// cold + reject => no resume, no delivery
 	const coldReject = "s-pcold-rej";
@@ -607,7 +610,7 @@ function answerFor(selected, calls) {
 	host.observe(coldReject);
 	host.services.userQuestions = { ask: answerFor("拒绝", []) };
 	const rejBefore = host.resumeCalls.filter((call) => call.resumeSessionId === coldReject).length;
-	const coldRejected = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldReject, message: "cold reject" }, sender, userQuestions: host.services.userQuestions });
+	const coldRejected = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldReject, message: "cold reject" }, sender, agent: host.live.get(sender), userQuestions: host.services.userQuestions });
 	check("v2-phone-cold-reject-no-wake: 无 grant 冷目标 + 用户拒绝 → auth-denied，未调用 agents.resume、未唤醒/未投递",
 		coldRejected.ok === false && coldRejected.results[0].reason === "auth-denied"
 			&& host.resumeCalls.filter((call) => call.resumeSessionId === coldReject).length === rejBefore && host.live.get(coldReject) === undefined);
@@ -620,7 +623,7 @@ function answerFor(selected, calls) {
 		setTimeout(() => { coldLateResolved = true; resolve({ answers: [{ id: request.questions[0].id, selected: ["允许"] }] }); }, 30);
 	}) };
 	const lateBefore = host.resumeCalls.filter((call) => call.resumeSessionId === coldLate).length;
-	const coldLateResult = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldLate, message: "cold late allow" }, sender, timeoutMs: 8, userQuestions: host.services.userQuestions });
+	const coldLateResult = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldLate, message: "cold late allow" }, sender, agent: host.live.get(sender), timeoutMs: 8, userQuestions: host.services.userQuestions });
 	await new Promise((resolve) => setTimeout(resolve, 45));
 	check("v2-phone-cold-timeout-late: 冷目标授权超时（8ms），stub 忽略 abort 并在 30ms 后返回「允许」→ 独立超时仍 auth-denied（迟到答案已忽略）；不调用 agents.resume、不唤醒、不投递",
 		coldLateResult.ok === false && coldLateResult.results[0].reason === "auth-denied" && coldLateResult.results[0].detail.includes("迟到") && coldLateResolved === true
@@ -633,7 +636,7 @@ function answerFor(selected, calls) {
 	host.services.userQuestions = { ask: (request) => new Promise((resolve) => {
 		setTimeout(() => { lateResolved = true; resolve({ answers: [{ id: request.questions[0].id, selected: ["允许"] }] }); }, 30);
 	}) };
-	const lateAllowed = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: lateTarget, message: "late live allow" }, sender: "s-late-sender", timeoutMs: 8, userQuestions: host.services.userQuestions });
+	const lateAllowed = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: lateTarget, message: "late live allow" }, sender: "s-late-sender", agent: host.live.get("s-late-sender"), timeoutMs: 8, userQuestions: host.services.userQuestions });
 	await new Promise((resolve) => setTimeout(resolve, 45));
 	check("v2-phone-late-answer-ignored: live 目标确认超时 8ms，stub 忽略 abort 且 30ms 后返回「允许」→ auth-denied（detail 含迟到/默认拒绝），零投递、不写该发送方 grant",
 		lateAllowed.ok === false && lateAllowed.results[0].reason === "auth-denied" && lateAllowed.results[0].detail.includes("迟到") && lateResolved === true
@@ -648,7 +651,7 @@ function answerFor(selected, calls) {
 		setTimeout(() => resolve({ answers: [{ id: request.questions[0].id, selected: ["允许"] }] }), 30);
 	}) };
 	const abortTimer = setTimeout(() => abortController.abort(), 5);
-	const abortedResult = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: abortTarget, message: "abort signal" }, sender: "s-abort-sender", timeoutMs: 1000, signal: abortController.signal, userQuestions: host.services.userQuestions });
+	const abortedResult = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: abortTarget, message: "abort signal" }, sender: "s-abort-sender", agent: host.live.get("s-abort-sender"), timeoutMs: 1000, signal: abortController.signal, userQuestions: host.services.userQuestions });
 	clearTimeout(abortTimer);
 	await new Promise((resolve) => setTimeout(resolve, 45));
 	check("v2-phone-signal-abort-ignores-late: exec.signal 5ms abort，stub 忽略 abort 并 30ms 后返回「允许」→ auth-denied（已取消/默认拒绝），迟到答案不投递",
@@ -762,12 +765,13 @@ function answerFor(selected, calls) {
 	const rt = makeRuntime(host);
 	const caller = "s-caller";
 	host.live.set(caller, makeAgent(caller, "idle")); host.addRecord(caller);
+	const callerAgent = host.live.get(caller);
 	for (const id of ["s-a", "s-b", "s-c", "s-other", "s-other-2"]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
 
-	const create = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("teamx-root") }, caller, ...teamForm("teamx", dir("teamx-root")) });
-	const create2 = await runTeamAction({ core: rt.core, args: { action: "create", name: "teamy", teamRoot: dir("teamy-root") }, caller, ...teamForm("teamy", dir("teamy-root")) });
+	const create = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("teamx-root") }, caller, agent: callerAgent, ...teamForm("teamx", dir("teamx-root")) });
+	const create2 = await runTeamAction({ core: rt.core, args: { action: "create", name: "teamy", teamRoot: dir("teamy-root") }, caller, agent: callerAgent, ...teamForm("teamy", dir("teamy-root")) });
 	const createInstr = await runTeamAction({ core: rt.core, args: { action: "create", team: "bad-instr", teamRoot: dir("bad-instr-root"), instructions: "hack" }, caller });
-	const createDup = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("dup-root") }, caller, ...teamForm("teamx", dir("dup-root")) });
+	const createDup = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("dup-root") }, caller, agent: callerAgent, ...teamForm("teamx", dir("dup-root")) });
 	check("v2-team-create: action=create（team 或 name 均可）创建成功且创建者自动为 coordinator、instructions 恒空；传 instructions → instructions-human-only 零写入；重复队名 team-name-conflict；teams-v2.json 真实落盘且无 policy.json",
 		create.ok === true && create.action === "create" && create.team.name === "teamx" && create.team.roles.find((r) => r.role === "coordinator").current === caller
 			&& create.team.instructions === "" && create2.ok === true && create2.team.name === "teamy"
@@ -777,7 +781,7 @@ function answerFor(selected, calls) {
 			&& !fs.existsSync(path.join(rt.home, "policy.json")));
 
 	// second team for cross-team permission checks
-	const otherTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "other", teamRoot: dir("other-root") }, caller: "s-other", ...teamForm("other", dir("other-root")) });
+	const otherTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "other", teamRoot: dir("other-root") }, caller: "s-other", agent: host.live.get("s-other"), ...teamForm("other", dir("other-root")) });
 	const crossAdd = await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "worker" }, caller: "s-other" });
 	const ordinaryAdd = await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "x" }, caller: "s-a" });
 	const crossDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller: "s-other", userQuestions: host.services.userQuestions });
@@ -814,43 +818,43 @@ function answerFor(selected, calls) {
 
 	// delete confirm: no service / cancel / confirm label / confirm-period change
 	host.services.userQuestions = undefined;
-	const noService = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller, userQuestions: host.services.userQuestions });
+	const noService = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions });
 	const afterNoService = await rt.core.getTeam(create.team.id);
 	const dialogCalls = [];
 	host.services.userQuestions = { ask: answerFor("取消", dialogCalls) };
-	const cancelled = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller, userQuestions: host.services.userQuestions });
+	const cancelled = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions });
 	const dialog = dialogCalls[0]?.questions?.[0];
 	check("v2-team-delete-confirm-deny: 无 userQuestions → confirmation-denied 团队保留；弹框选「取消」→ confirmation-denied 团队保留；确认框含 action/teamName/teamRoot/detail 且选项为 确认删除/取消；teamRoot 文件不删",
 		noService.ok === false && noService.error.code === "confirmation-denied" && afterNoService !== null
 			&& cancelled.ok === false && cancelled.error.code === "confirmation-denied" && (await rt.core.getTeam(create.team.id)) !== null
 			&& JSON.stringify(dialog?.options?.map((o) => o.label)) === JSON.stringify(["确认删除", "取消"])
-			&& dialog?.detail?.includes("teamRoot") && dialog?.question?.includes("teamx"));
+			&& dialog?.detail?.includes("teamRoot") && dialog?.question?.includes("teamx") && dialogCalls[0]?.agent === callerAgent);
 
 	// delete confirmed — marker file in teamRoot must survive
 	const marker = path.join(create.team.teamRoot, "keep-me.md");
 	fs.writeFileSync(marker, "legacy teamRoot file");
 	host.services.userQuestions = { ask: answerFor("确认删除", []) };
-	const deleted = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller, userQuestions: host.services.userQuestions });
+	const deleted = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions });
 	check("v2-team-delete-confirmed: 确认框选「确认删除」→ 仅删 teams-v2 注册（getTeam null），teamRoot 文件保留不删；同名可重建新 id",
 		deleted.ok === true && deleted.action === "delete" && (await rt.core.getTeam(create.team.id)) === null && fs.readFileSync(marker, "utf8") === "legacy teamRoot file");
 
 	// confirm-period change: add role in ask callback → team-changed with reason, team kept
-	const t3 = await runTeamAction({ core: rt.core, args: { action: "create", team: "race", teamRoot: dir("race-root") }, caller, ...teamForm("race", dir("race-root")) });
+	const t3 = await runTeamAction({ core: rt.core, args: { action: "create", team: "race", teamRoot: dir("race-root") }, caller, agent: callerAgent, ...teamForm("race", dir("race-root")) });
 	let raceCalls = 0;
 	host.services.userQuestions = { ask: async () => { raceCalls += 1; await rt.core.addRole(t3.team.id, "new-role", caller); return { answers: [{ id: "team-agency-v2-team-delete", selected: ["确认删除"] }] }; } };
-	const raceDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "race" }, caller, userQuestions: host.services.userQuestions });
+	const raceDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "race" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions });
 	const raceTeam = await rt.core.getTeam(t3.team.id);
 	check("v2-team-delete-stale: 确认期间加角色 → 拒绝删除 team-changed，消息写明原因（新增角色：new-role），团队保留且新角色仍在（不完成删除）",
 		raceDelete.ok === false && raceDelete.error.code === "team-changed" && raceDelete.error.message.includes("新增角色") && raceDelete.error.message.includes("new-role")
 			&& raceTeam !== null && raceTeam.roles.some((r) => r.role === "new-role"));
 
 	// strict answer validation (exact question id + exactly one selected label)
-	const strictTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "del-strict", teamRoot: dir("del-strict-root") }, caller, ...teamForm("del-strict", dir("del-strict-root")) });
+	const strictTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "del-strict", teamRoot: dir("del-strict-root") }, caller, agent: callerAgent, ...teamForm("del-strict", dir("del-strict-root")) });
 	const strictId = strictTeam.team.id;
 	host.services.userQuestions = { ask: async () => ({ answers: [{ id: "other-question", selected: ["确认删除"] }] }) };
-	const wrongId = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, userQuestions: host.services.userQuestions });
+	const wrongId = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions });
 	host.services.userQuestions = { ask: async () => ({ answers: [{ id: "team-agency-v2-team-delete", selected: ["取消", "确认删除"] }] }) };
-	const multiSelect = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, userQuestions: host.services.userQuestions });
+	const multiSelect = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions });
 	check("v2-team-delete-answer-strict: 收到不相关 question id 的「确认删除」或 selected=[\"取消\",\"确认删除\"] 多选答卷 → 均 confirmation-denied 且零删除（团队保留）",
 		wrongId.ok === false && wrongId.error.code === "confirmation-denied" && multiSelect.ok === false && multiSelect.error.code === "confirmation-denied" && (await rt.core.getTeam(strictId)) !== null);
 
@@ -859,7 +863,7 @@ function answerFor(selected, calls) {
 	host.services.userQuestions = { ask: (request) => new Promise((resolve) => {
 		setTimeout(() => { lateDeleteResolved = true; resolve({ answers: [{ id: request.questions[0].id, selected: ["确认删除"] }] }); }, 30);
 	}) };
-	const lateDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, userQuestions: host.services.userQuestions, timeoutMs: 8 });
+	const lateDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions, timeoutMs: 8 });
 	await new Promise((resolve) => setTimeout(resolve, 45));
 	// exec.signal aborted while dialog ignores abort and answers confirm at 30ms
 	const delAbort = new AbortController();
@@ -867,7 +871,7 @@ function answerFor(selected, calls) {
 		setTimeout(() => resolve({ answers: [{ id: request.questions[0].id, selected: ["确认删除"] }] }), 30);
 	}) };
 	const delAbortTimer = setTimeout(() => delAbort.abort(), 5);
-	const abortedDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, userQuestions: host.services.userQuestions, signal: delAbort.signal, timeoutMs: 1000 });
+	const abortedDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions, signal: delAbort.signal, timeoutMs: 1000 });
 	clearTimeout(delAbortTimer);
 	await new Promise((resolve) => setTimeout(resolve, 45));
 	check("v2-team-delete-late-answer-ignored: 确认超时 8ms 后 30ms 迟到「确认删除」或 exec.signal 5ms abort 后迟到「确认删除」→ 均 confirmation-denied、零删除（团队仍存在、迟到答案被忽略）",
@@ -2328,6 +2332,89 @@ function answerFor(selected, calls) {
 			&& cacheStale?.pressureTokens === 100 && cacheStale?.tier === 0 && cacheStale?.alertCount === 1 && cacheStale?.above === false
 			&& snapStale.rows[0]?.above === false && snapStale.rows[0]?.alertCount === 1
 			&& m2.includes("第 2 次") && m2.includes("第 1 档") && cache2?.tier === 1 && cache2?.alertCount === 2 && snap2.rows[0]?.tier === 1 && snap2.rows[0]?.alertCount === 2 && bossAgent.followups.length === 2);
+}
+
+
+// ---------------------------------------------------------------------------
+// 26) userQuestions agent binding at the plugin tool boundary (phone / team
+//     create / team delete): request.agent is the exact live root Agent from
+//     runtime.agents.get(callerId), not a mere exec.agent wrapper.
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const caller = "s-ub-caller", target = "s-ub-target";
+	const registryCaller = makeAgent(caller, "idle");
+	host.live.set(caller, registryCaller); host.addRecord(caller);
+	host.live.set(target, makeAgent(target, "idle")); host.addRecord(target);
+	// exec.agent is a DIFFERENT object with the same id: the plugin must pass the registry instance.
+	const execAgentWrapper = { id: caller, status: "idle", session: registryCaller.session };
+	const exec = { agent: execAgentWrapper, signal: undefined };
+	const asks = [];
+	let responder = null;
+	host.services.userQuestions = { ask: async (request) => { asks.push(request); return responder(request); } };
+	const definitions = buildV2ToolDefinitions(rt);
+	const def = (name) => definitions.find((entry) => entry.name === name).definition;
+	const formAnswer = (request) => ({ answers: request.questions.map((q) => q.id === "team-agency-v2-create-name" ? { id: q.id, selected: [], custom: "ub-create" } : q.id === "team-agency-v2-create-root" ? { id: q.id, selected: [], custom: dir("ub-root") } : { id: q.id, selected: ["compact"] }) });
+	// team create form
+	responder = formAnswer;
+	const createdText = await def("team_agency_team").execute({ action: "create", team: "ub-suggested", teamRoot: dir("ub-suggested-root") }, exec);
+	const createAsk = asks.at(-1);
+	const createdTeam = (await rt.core.listTeams()).find((team) => team.name === "ub-create");
+	// team delete confirmation
+	responder = (request) => ({ answers: [{ id: request.questions[0].id, selected: ["确认删除"] }] });
+	const deleteText = await def("team_agency_team").execute({ action: "delete", team: "ub-create" }, exec);
+	const deleteAsk = asks.at(-1);
+	const deletedGone = (await rt.core.getTeam(createdTeam?.id)) === null;
+	// phone authorization (target live; no grant -> dialog)
+	responder = (request) => ({ answers: [{ id: request.questions[0].id, selected: ["允许"] }] });
+	const phoneText = await def("team_agency_phone").execute({ sessionId: target, message: "ub phone" }, exec);
+	const phoneAsk = asks.at(-1);
+	check("v2-userquestions-agent-binding: plugin 工具层三处对话框（team create 建队表单 / team delete 确认 / phone 授权）都把 request.agent 绑定为 runtime.agents.get(callerId) 返回的精确 live root Agent（=== registry 实例，且不等于仅有同 id 的 exec.agent 包装对象）；create 成功建队、delete 成功删队、phone 成功投递；ask 次数 3",
+		typeof createdText === "string" && createdText.includes("建队成功") && createdTeam !== undefined && createdTeam.roles.find((r) => r.role === "coordinator").current === caller
+			&& typeof deleteText === "string" && deleteText.includes("已删除团队") && deletedGone === true
+			&& typeof phoneText === "string" && phoneText.includes("已投递 1") && host.live.get(target).followups.length === 1
+			&& asks.length === 3 && createAsk?.agent === registryCaller && deleteAsk?.agent === registryCaller && phoneAsk?.agent === registryCaller
+			&& asks.every((request) => request.agent !== execAgentWrapper && request.agent !== undefined && request.agent !== host.live.get(target))
+			&& createAsk.questions.length === 3 && deleteAsk.questions[0]?.id === "team-agency-v2-team-delete" && Array.isArray(phoneAsk.questions[0]?.options));
+}
+
+// ---------------------------------------------------------------------------
+// 27) userQuestions agent unavailable -> neutral-ask fallback; simulated real
+//     host global answerer missing (NO_PROVIDER) => clear denial, zero action.
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const caller = "s-ua-caller"; // deliberately NOT in host.live registry
+	host.addRecord(caller);
+	const target = "s-ua-target";
+	host.live.set(target, makeAgent(target, "idle")); host.addRecord(target);
+	const team = await rt.core.createTeam({ name: "ua-team", teamRoot: dir("ua-root") }, caller);
+	let globalAsks = 0;
+	let agentScopedAsks = 0;
+	host.services.userQuestions = { ask: async (request) => {
+		if (request.agent === undefined) {
+			globalAsks += 1;
+			const error = new Error("no user-questions answerer accepted the request");
+			error.code = "NO_PROVIDER";
+			throw error;
+		}
+		agentScopedAsks += 1;
+		return { answers: [] };
+	} };
+	const definitions = buildV2ToolDefinitions(rt);
+	const def = (name) => definitions.find((entry) => entry.name === name).definition;
+	const exec = { agent: { id: caller, status: "idle" }, signal: undefined };
+	const phoneText = await def("team_agency_phone").execute({ sessionId: target, message: "no caller agent" }, exec);
+	const createText = await def("team_agency_team").execute({ action: "create", team: "ua-new", teamRoot: dir("ua-new-root") }, exec);
+	const deleteText = await def("team_agency_team").execute({ action: "delete", team: "ua-team" }, exec);
+	const teamsAfter = await rt.core.listTeams();
+	check("v2-userquestions-agent-unavailable-fallback: caller 非 live（agents.get 取不到）→ 三处保持原中性 ask（request.agent===undefined，无 agent scope）；模拟真实宿主全局无人应答（NO_PROVIDER）→ phone 拒绝（文本含 auth-denied）且目标 0 投递、建队拒绝（confirmation-denied）且 ua-new 未创建、删队拒绝（confirmation-denied）且团队仍在；ask 全走中性路径 3 次、无 agent-scoped 请求、不崩溃不误执行",
+		globalAsks === 3 && agentScopedAsks === 0
+			&& phoneText.includes("auth-denied") && host.live.get(target).followups.length === 0
+			&& createText.includes("confirmation-denied") && !teamsAfter.some((entry) => entry.name === "ua-new")
+			&& deleteText.includes("confirmation-denied") && (await rt.core.getTeam(team.id)) !== null);
 }
 
 const failed = checks.filter((entry) => !entry.ok);
