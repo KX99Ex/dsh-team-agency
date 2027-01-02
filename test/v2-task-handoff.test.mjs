@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { createV2Runtime } from "../lib/v2/plugin.js";
 import { createTaskStore, parseTaskEvents, tasksV2FilePath, TASKS_V2_FILENAME } from "../lib/v2/task-store.js";
 import { runTaskAction, formatTaskResult, verifyAssigneeUnavailable } from "../lib/v2/task-tools.js";
-import { parseHandoffEvents, handoffTemplatePath, handoffLogFile, handoffDir, HANDOFF_HARD_SECTIONS, HANDOFF_SOFT_SECTIONS, HANDOFF_TEMPLATE_MARKER, legacyHandoffTemplateText, handoffTemplateText } from "../lib/v2/handoff-store.js";
+import { createHandoffStore, parseHandoffEvents, handoffTemplatePath, handoffLogFile, handoffDir, HANDOFF_HARD_SECTIONS, HANDOFF_SOFT_SECTIONS, HANDOFF_TEMPLATE_MARKER, legacyHandoffTemplateText, handoffTemplateText } from "../lib/v2/handoff-store.js";
 import { runHandoffAction, formatHandoffResult, parseHandoffSections } from "../lib/v2/handoff-tools.js";
 import { runStatus, formatStatusResult } from "../lib/v2/status.js";
 
@@ -915,6 +915,155 @@ function makeRuntime(host, extra = {}) {
 			&& tmplAfterSpace === spacedTemplate);
 }
 
+// ---------------------------------------------------------------------------
+// 3f) handoff log atomic commit: fsync EIO AFTER write must leave old log prefix intact,
+//     clean the new content file and allow retry/deliver/read without corrupt or version skip
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "fs-boss", worker = "fs-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "logflush", teamRoot: dir("logflush-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const contentV1 = ["## Changed", "v1 changed", "## Verified", "v1 verified", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const contentV2 = contentV1.replaceAll("v1", "v2");
+	const submitWith = (store, content) => runHandoffAction({
+		core: rt.core, handoffStore: store, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "logflush", action: "submit", role: "worker", content }, caller: worker,
+	});
+	const first = await submitWith(rt.handoffStore, contentV1);
+	const logBefore = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const v1Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md");
+	const v2Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md");
+	const v1Bytes = fs.readFileSync(v1Path, "utf8");
+	const failingFsyncStore = createHandoffStore({
+		fsyncSync() { throw Object.assign(new Error("EIO: injected fsync failure after write"), { code: "EIO" }); },
+	});
+	const failed = await submitWith(failingFsyncStore, contentV2);
+	const logAfter = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const filesAfter = fs.readdirSync(handoffDir(team.teamRoot)).sort();
+	const v2ExistsAfterFailure = fs.existsSync(v2Path);
+	const retry = await submitWith(rt.handoffStore, contentV2);
+	const v2Stored = fs.readFileSync(v2Path, "utf8");
+	const deliver = await runHandoffAction({
+		core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "logflush", action: "deliver", handoffId: "h-1", targetRole: "worker" }, caller: boss,
+	});
+	const read = await runHandoffAction({
+		core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "logflush", action: "read", handoffId: "h-1" }, caller: worker,
+	});
+	check("v2-handoff-log-fsync-atomic: 日志临时文件 write 后 fsync 抛 EIO → submit 失败(EIO)，原日志字节不变（无半提交 v2 事件）、本次新建正文已清理、无临时文件残留；重试成功仍 h-1 v2、digest=sha256(存储文档)；随后真实 deliver v2 + read 成功（version 2、content=完整存储文档），无 handoff-corrupt、不跳版本", 
+		first.ok === true && failed.ok === false && failed.error?.code === "EIO" && logAfter === logBefore
+			&& v2ExistsAfterFailure === false && filesAfter.length === 2 && filesAfter.includes("handoff-v2.jsonl") && filesAfter.includes("handoff-h-1-v1.md")
+			&& fs.readFileSync(v1Path, "utf8") === v1Bytes
+			&& retry.ok === true && retry.handoffId === "h-1" && retry.version === 2 && retry.digest === sha256(v2Stored)
+			&& deliver.ok === true && deliver.version === 2 && read.ok === true && read.version === 2 && read.content === v2Stored && read.metadata.digest === sha256(v2Stored));
+}
+
+// ---------------------------------------------------------------------------
+// 3g) handoff log atomic commit: partial writeSync failure and closeSync failure
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "io-boss", worker = "io-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "logio", teamRoot: dir("logio-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const contentV1 = ["## Changed", "v1 changed", "## Verified", "v1 verified", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const contentV2 = contentV1.replaceAll("v1", "v2");
+	const submitWith = (store, content) => runHandoffAction({
+		core: rt.core, handoffStore: store, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "logio", action: "submit", role: "worker", content }, caller: worker,
+	});
+	const first = await submitWith(rt.handoffStore, contentV1);
+	const logBefore = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const v1Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md");
+	const v2Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md");
+	const partialWriteStore = createHandoffStore({
+		writeSync(fd, data, position, encoding) {
+			fs.writeSync(fd, String(data).slice(0, 25), position, encoding);
+			throw Object.assign(new Error("EIO: injected partial write"), { code: "EIO" });
+		},
+	});
+	const failedPartial = await submitWith(partialWriteStore, contentV2);
+	const logAfterPartial = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const filesAfterPartial = fs.readdirSync(handoffDir(team.teamRoot)).sort();
+	const closeFaultStore = createHandoffStore({
+		closeSync(fd) {
+			fs.closeSync(fd);
+			throw Object.assign(new Error("EIO: injected close failure after write+fsync"), { code: "EIO" });
+		},
+	});
+	const failedClose = await submitWith(closeFaultStore, contentV2);
+	const logAfterClose = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const filesAfterClose = fs.readdirSync(handoffDir(team.teamRoot)).sort();
+	const retry = await submitWith(rt.handoffStore, contentV2);
+	const v2Stored = fs.readFileSync(v2Path, "utf8");
+	const deliver = await runHandoffAction({
+		core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "logio", action: "deliver", handoffId: "h-1", targetRole: "worker" }, caller: boss,
+	});
+	const read = await runHandoffAction({
+		core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "logio", action: "read", handoffId: "h-1" }, caller: worker,
+	});
+	check("v2-handoff-log-write-close-atomic: writeSync 部分写入后抛 EIO → submit 失败(EIO)，原日志字节不变、正文与临时文件均清理（目录仅日志+v1）；closeSync 在写入+fsync 后抛错 → submit 失败(EIO)，原日志字节不变、正文/临时清理；随后重试成功仍 h-1 v2、digest 正确、deliver+read 成功且 content 一致（不跳号、不 handoff-corrupt）", 
+		first.ok === true
+			&& failedPartial.ok === false && failedPartial.error?.code === "EIO" && logAfterPartial === logBefore
+			&& filesAfterPartial.length === 2 && filesAfterPartial.includes("handoff-v2.jsonl") && filesAfterPartial.includes("handoff-h-1-v1.md")
+			&& failedClose.ok === false && failedClose.error?.code === "EIO" && logAfterClose === logBefore
+			&& filesAfterClose.length === 2 && filesAfterClose.includes("handoff-v2.jsonl") && filesAfterClose.includes("handoff-h-1-v1.md")
+			&& fs.existsSync(v2Path)
+			&& retry.ok === true && retry.handoffId === "h-1" && retry.version === 2 && retry.digest === sha256(v2Stored)
+			&& deliver.ok === true && deliver.version === 2 && read.ok === true && read.version === 2 && read.content === v2Stored && read.metadata.digest === sha256(v2Stored));
+}
+
+// ---------------------------------------------------------------------------
+// 3h) no-clobber: an unregistered same-name next-version file must never be overwritten or deleted
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "nc-boss", worker = "nc-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "noclob", teamRoot: dir("noclob-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const contentV1 = ["## Changed", "v1 changed", "## Verified", "v1 verified", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const contentV2 = contentV1.replaceAll("v1", "v2");
+	const submitWith = (store, content) => runHandoffAction({
+		core: rt.core, handoffStore: store, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "noclob", action: "submit", role: "worker", content }, caller: worker,
+	});
+	const first = await submitWith(rt.handoffStore, contentV1);
+	const logBefore = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const v1Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md");
+	const v1Bytes = fs.readFileSync(v1Path, "utf8");
+	const sentinelPath = path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md");
+	const sentinelText = "LEGACY UNREGISTERED ORPHAN SENTINEL\n";
+	fs.writeFileSync(sentinelPath, sentinelText);
+	// A store whose log append write would throw EIO: writeContent must already reject
+	// before any append, and the pre-existing sentinel must stay untouched.
+	const failingAppendStore = createHandoffStore({
+		writeSync() { throw Object.assign(new Error("EIO: injected log append failure"), { code: "EIO" }); },
+	});
+	const blockedFault = await submitWith(failingAppendStore, contentV2);
+	const blockedReal = await submitWith(rt.handoffStore, contentV2);
+	const logAfter = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const sentinelAfter = fs.readFileSync(sentinelPath, "utf8");
+	const filesAfter = fs.readdirSync(handoffDir(team.teamRoot)).sort();
+	check("v2-handoff-content-noclobber: 预先放置未登记的同名下一版哨兵 handoff-h-1-v2.md 时 submit v2 → 拒绝 handoff-content-exists（no-clobber，零覆盖零删除），哨兵字节原样、日志字节不变、无 tmp 残留；用会在日志 append 抛 EIO 的 store 也在覆盖前同样拒绝且哨兵原样；v1 文件与模板不受影响（不把同名遗留文件当作本次新建去 unlink）", 
+		first.ok === true && blockedFault.ok === false && blockedFault.error?.code === "handoff-content-exists"
+			&& blockedReal.ok === false && blockedReal.error?.code === "handoff-content-exists"
+			&& sentinelAfter === sentinelText && logAfter === logBefore
+			&& filesAfter.length === 3 && filesAfter.includes("handoff-v2.jsonl") && filesAfter.includes("handoff-h-1-v1.md") && filesAfter.includes("handoff-h-1-v2.md")
+			&& fs.readFileSync(v1Path, "utf8") === v1Bytes && fs.existsSync(handoffTemplatePath(team.teamRoot)));
+}
 // ---------------------------------------------------------------------------
 // 4) teamId isolation across delete + same-name/same-teamRoot recreation
 // ---------------------------------------------------------------------------
