@@ -2507,6 +2507,122 @@ function answerFor(selected, calls) {
 			&& !phoneToolDesc.includes("向接收方弹四选项") && !phoneToolDesc.includes("冷目标先 resume 再由接收方"));
 }
 
+// ---------------------------------------------------------------------------
+// 29) t-5: send rate limit default 10 points/60s; broadcast role:"*" costs a
+//     fixed 3 points per call (all-or-nothing, no per-target charge).
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_700_000_000;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("rl10-home"), now: () => clock,
+	});
+	const boss = "rl10-boss", worker = "rl10-worker", helper = "rl10-helper", cold = "rl10-cold";
+	for (const id of [boss, worker, helper]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.addRecord(cold);
+	host.observe(cold);
+	const team = await rt.core.createTeam({ name: "rl10", teamRoot: dir("rl10-root") }, boss);
+	for (const role of ["worker", "helper", "cold"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	await rt.core.setRole(team.id, "helper", helper, boss);
+	await rt.core.setRole(team.id, "cold", cold, boss);
+	const send = (sender, args) => runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "rl10", ...args }, sender });
+	const count = (id) => host.live.get(id)?.followups.length ?? 0;
+	const rem = () => rt.rateLimiter.remaining(boss);
+	const defaultOk = rt.rateLimiter.limit === 10 && rt.rateLimiter.windowMs === 60_000;
+	const b1 = await send(boss, { role: "*", message: "b1" });
+	const remAfterB1 = rem();
+	const b2 = await send(boss, { role: "*", message: "b2" });
+	const remAfterB2 = rem();
+	const b3 = await send(boss, { role: "*", message: "b3" });
+	const remAfterB3 = rem();
+	const w3 = count(worker), h3 = count(helper), c3 = count(cold), resumes3 = host.resumeCalls.length;
+	const b4 = await send(boss, { role: "*", message: "b4" });
+	const noWakeB4 = count(worker) === w3 && count(helper) === h3 && count(cold) === c3 && host.resumeCalls.length === resumes3;
+	const remAfterB4 = rem();
+	const s1 = await send(boss, { role: "worker", message: "s1" });
+	const remAfterS1 = rem();
+	const w4 = count(worker), h4 = count(helper);
+	const m1 = await send(boss, { roles: ["worker", "helper"], message: "m1" });
+	const mRefused = m1.ok === false && m1.delivered === 0 && m1.refused === 2 && m1.results.length === 2 && m1.results.every((r) => r.status === "refused" && r.reason === "rate-limited");
+	const noWakeM1 = count(worker) === w4 && count(helper) === h4;
+	const b0 = count(boss);
+	const wSend = await send(worker, { role: "coordinator", message: "from worker" });
+	clock += 60_001;
+	const remAfterWindow = rem();
+	const bAfterWindow = await send(boss, { role: "*", message: "b-window" });
+	const remAfterWindowB = rem();
+	check("v2-send-rate-limit-broadcast-default: send 限速默认 10 点/60s（不传 sendRateLimit 时 limit===10、windowMs===60000）；广播 role:\"*\" 一次固定扣 3 点且不逐目标扣——三次广播 rem 10→7→4→1 均 delivered 3（worker/helper/冷目标 cold；冷目标仅首次广播 resume 1 次）；剩余 1<3 第四次广播整次拒绝（顶层 rate-limited、results 空、零投递零唤醒、配额仍 1）；剩余 1 点单目标 send 仍可扣 1 成功（rem 0），随后 roles[] 逐目标各扣 1 均 refused rate-limited（不部分发）；per-sender 独立（worker 配额另计）；窗口滚过后 rem 恢复 10，广播再扣 3→7 并 delivered 3",
+		defaultOk === true
+			&& b1.ok === true && b1.delivered === 3 && b1.refused === 0 && remAfterB1 === 7
+			&& host.resumeCalls.length === 1
+			&& b2.ok === true && b2.delivered === 3 && remAfterB2 === 4
+			&& b3.ok === true && b3.delivered === 3 && remAfterB3 === 1
+			&& w3 === 3 && h3 === 3 && c3 === 3 && resumes3 === 1
+			&& b4.ok === false && b4.error?.code === "rate-limited" && Array.isArray(b4.results) && b4.results.length === 0
+			&& String(b4.error?.message ?? "").includes("整次广播拒绝") && remAfterB4 === 1 && noWakeB4 === true
+			&& s1.ok === true && s1.delivered === 1 && remAfterS1 === 0
+			&& mRefused === true && noWakeM1 === true
+			&& wSend.ok === true && wSend.delivered === 1 && count(boss) === b0 + 1
+			&& remAfterWindow === 10 && bAfterWindow.ok === true && bAfterWindow.delivered === 3 && remAfterWindowB === 7);
+}
+
+// ---------------------------------------------------------------------------
+// 30) t-5: configurable limit/window; broadcast needs exactly 3 remaining
+//     (rem 3 succeeds once, rem 2/1 reject the whole call with no wake).
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_800_000_000;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("rl7-home"), now: () => clock, sendRateLimit: { limit: 7, windowMs: 60_000 },
+	});
+	const boss = "rl7-boss", worker = "rl7-worker", helper = "rl7-helper", cold = "rl7-cold";
+	for (const id of [boss, worker, helper]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.addRecord(cold);
+	host.observe(cold);
+	const team = await rt.core.createTeam({ name: "rl7", teamRoot: dir("rl7-root") }, boss);
+	for (const role of ["worker", "helper", "cold"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	await rt.core.setRole(team.id, "helper", helper, boss);
+	await rt.core.setRole(team.id, "cold", cold, boss);
+	const send = (args) => runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "rl7", ...args }, sender: boss });
+	const count = (id) => host.live.get(id)?.followups.length ?? 0;
+	const rem = () => rt.rateLimiter.remaining(boss);
+	const cfgOk = rt.rateLimiter.limit === 7 && rt.rateLimiter.windowMs === 60_000;
+	for (let i = 0; i < 4; i += 1) await send({ role: "worker", message: `s${i}` });
+	const rem3 = rem();
+	const w3 = count(worker), h3 = count(helper), resumes3 = host.resumeCalls.length;
+	const bAt3 = await send({ role: "*", message: "b-at-3" });
+	const rem0 = rem();
+	const wAfterB3 = count(worker), hAfterB3 = count(helper), cAfterB3 = count(cold), resumesAfterB3 = host.resumeCalls.length;
+	const bAt0 = await send({ role: "*", message: "b-at-0" });
+	const remAfterB0 = rem();
+	clock += 60_001;
+	const remReset = rem();
+	for (let i = 0; i < 5; i += 1) await send({ role: "worker", message: `t${i}` });
+	const rem2 = rem();
+	const wT = count(worker), hT = count(helper), cT = count(cold), resumesT = host.resumeCalls.length;
+	const bAt2 = await send({ role: "*", message: "b-at-2" });
+	const remAfterB2 = rem();
+	const noWakeB2 = count(worker) === wT && count(helper) === hT && count(cold) === cT && host.resumeCalls.length === resumesT;
+	const singleAfter = await send({ role: "worker", message: "after-b2" });
+	const remAfterSingle = rem();
+	const bAt1 = await send({ role: "*", message: "b-at-1" });
+	const remAfterB1 = rem();
+	check("v2-send-rate-limit-broadcast-config: 配置覆盖生效（sendRateLimit {limit:7, windowMs:60000} → limit===7）；4 次单目标各扣 1（rem 7→3）后广播一次性扣 3 成功（delivered 3，冷目标 resume 1 次；rem 0），再广播（rem 0<3）整次拒绝；窗口滚过后 rem 7，5 次单目标扣至 rem 2，广播（剩 2<3）整次拒绝（顶层 rate-limited、results 空、零投递零唤醒、配额仍 2）；随后单目标仍可扣 1（rem 1），此时广播（剩 1<3）再拒（rem 仍 1）",
+		cfgOk === true && rem3 === 3
+			&& bAt3.ok === true && bAt3.delivered === 3 && bAt3.refused === 0 && rem0 === 0
+			&& wAfterB3 === w3 + 1 && hAfterB3 === h3 + 1 && cAfterB3 === 1 && resumesAfterB3 === resumes3 + 1
+			&& bAt0.ok === false && bAt0.error?.code === "rate-limited" && Array.isArray(bAt0.results) && bAt0.results.length === 0 && remAfterB0 === 0
+			&& remReset === 7 && rem2 === 2
+			&& bAt2.ok === false && bAt2.error?.code === "rate-limited" && Array.isArray(bAt2.results) && bAt2.results.length === 0 && noWakeB2 === true && remAfterB2 === 2
+			&& singleAfter.ok === true && singleAfter.delivered === 1 && remAfterSingle === 1
+			&& bAt1.ok === false && bAt1.error?.code === "rate-limited" && remAfterB1 === 1);
+}
+
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nV2 TOOLS TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
 if (failed.length > 0) {
