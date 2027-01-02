@@ -194,8 +194,8 @@ function answerFor(selected, calls) {
 		if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
 	}
 	const names = registered.map((d) => d.name).sort();
-	const expected = ["team_agency_phone", "team_agency_roster", "team_agency_send", "team_agency_status", "team_agency_summon", "team_agency_team"];
-	check("v2-flag-apply-surface: TEAM_AGENCY_V2=1 的 apply 只注册六个 v2 工具（无旧 send/status/roster/summon 冲突）；不创建旧 policy.json / lifecycle.json（旧路径整段跳过）",
+	const expected = ["team_agency_handoff", "team_agency_phone", "team_agency_roster", "team_agency_send", "team_agency_status", "team_agency_summon", "team_agency_task", "team_agency_team"];
+	check("v2-flag-apply-surface: TEAM_AGENCY_V2=1 的 apply 只注册八个 v2 工具（send/phone/roster/team/summon/status/task/handoff；无旧工具冲突）；不创建旧 policy.json / lifecycle.json（旧路径整段跳过）",
 		JSON.stringify(names) === JSON.stringify(expected)
 			&& !fs.existsSync(path.join(home, "team-agency", "policy.json"))
 			&& !fs.existsSync(path.join(home, "team-agency", "lifecycle.json")));
@@ -1035,9 +1035,9 @@ function answerFor(selected, calls) {
 
 	const help = await runStatus({ core: rt.core, args: { action: "help" }, caller: "s-nobody", agents: host.agents });
 	const helpText = formatStatusResult(help);
-	check("v2-status-help: action=help 重写 v2 帮助——提到六个 v2 工具、角色寻址/phone 新授权四选项/roster/team/summon/status、teams-v2.json 与 auth-v2.json；不含旧 rotate/recover/agent-team 形态/forensics 等旧口径",
+	check("v2-status-help: action=help 重写 v2 帮助——提到八个 v2 工具（含 task/handoff）、角色寻址/phone 新授权四选项/roster/team/summon/status/task/handoff、teams-v2.json 与 auth-v2.json；不含旧 rotate/recover/agent-team 形态/forensics 等旧口径",
 		help.ok === true && help.kind === "help" && helpText === v2HelpText()
-			&& ["team_agency_send", "team_agency_phone", "team_agency_roster", "team_agency_team", "team_agency_summon", "team_agency_status"].every((n) => helpText.includes(n))
+			&& ["team_agency_send", "team_agency_phone", "team_agency_roster", "team_agency_team", "team_agency_summon", "team_agency_status", "team_agency_task", "team_agency_handoff"].every((n) => helpText.includes(n))
 			&& helpText.includes("teams-v2.json") && helpText.includes("auth-v2.json") && helpText.includes("始终允许") && helpText.includes("配对")
 			&& !helpText.includes("team_agency_rotate") && !helpText.includes("team_agency_recover") && !helpText.includes("forensics") && !helpText.includes("agent-team"));
 }
