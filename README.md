@@ -40,8 +40,9 @@ Form rules:
 - **Skipping or leaving a question blank** (`selected: []` with `custom` missing/blank) **adopts that question's suggestion**. If a skipped question has no suggestion, the request is rejected with `invalid-args` and **zero creation** (`name`/`teamRoot` are required; `contextMode` is **not** silently defaulted to `compact`).
 - **teamRoot always carries a recommendation**: the `teamRoot` argument suggestion wins; when absent, the plugin derives `<caller live root agent session.header.cwd>/team/<final team name>` (the typed team name if entered, otherwise the `name` suggestion) and shows it in the question detail. If there is neither a `teamRoot` suggestion nor a usable absolute caller cwd, `create` returns `invalid-args` **before opening the form** (ask 0, zero creation).
 - Every question's detail includes the line `留空/跳过则使用建议值；没有建议值请填写。`
+- **Mode answer shape (strict)**: the mode `selected` must be either `[]` or exactly one valid option (`compact` / `handoff-alert`). Multi-select (including duplicates), unknown labels, or a valid+unknown mixture are rejected with `invalid-args` and zero creation **even when `custom` is present**. A legal single option may be overridden by a legal typed `custom` (both directions: `compact` selected + custom `handoff-alert` resolves to `handoff-alert`, and `handoff-alert` selected + custom `compact` resolves to `compact`). An empty `selected` with a legal `custom` (or a suggestion when the answer is blank) follows the existing custom/suggestion paths.
 - The submitted form is the human confirmation: there is no separate confirm step after it. The creator automatically becomes the team's **coordinator**.
-- `contextWatch`/`topology` still travel as optional arguments (`compact` + `contextWatch` → `invalid-context-watch`). Initial roles are not asked; add them afterwards.
+- `contextWatch`/`topology` still travel as optional `create` arguments (`topology` may be `{mode:"all"}` or `{mode:"custom",edges:[...]}` and is applied to routing; the creation form does not ask for topology; `compact` + `contextWatch` → `invalid-context-watch`). Initial roles are not asked; add them afterwards.
 
 Typical follow-up:
 
@@ -60,7 +61,7 @@ team_agency_send  team=<name>  roles=["worker"]  message="Please pick up task t-
 - `id` is opaque (`[A-Za-z0-9_-]{1,64}`, uuid by default); `name` matches `[a-z0-9-]{1,64}`; `teamRoot` is a normalized absolute path and must be unique (aliases resolved through the nearest existing ancestor).
 - A **role** is an addressable seat in a team. `current` is the incumbent session id or `null` (vacant); `history` records incumbent changes; `duty` is guidance text (see [Role duty](#role-duty)).
 - The **coordinator** is the role named `coordinator`. A session may hold only one ordinary role across teams; a coordinator may coordinate several teams but cannot also hold an ordinary role. In-flight open tasks block replacing, clearing or removing a role and deleting the team.
-- **Topology**: `{ mode: "all" }` (everyone can reach everyone) is the default and the effective/exposed mode. `{ mode: "custom", edges: [{from,to}] }` is a reserved wire capability understood by `canCommunicate`/send and accepted by `create`, but this release has **no editing entry and no read-only view**. Future editing will require user confirmation.
+- **Topology**: `{ mode: "all" }` (everyone can reach everyone) is the default. `{ mode: "custom", edges: [{from,to}] }` is also functional: `team_agency_team action=create` accepts a `topology` argument (including `custom`) and passes it through to the core; `send`/`canCommunicate` enforce the custom edges per target; `team_agency_roster action=get` displays the team's topology (`all` or the custom edges). The creation form does not ask for topology, and this release has **no topology editing entry and no dedicated UI** (future editing will require user confirmation).
 - **Context mode** is chosen at creation: `compact` (no watermark watching) or `handoff-alert` (context watch active). There is no entry yet to switch an existing team's mode.
 - **contextWatch** (`handoff-alert` only): `{ thresholdPercent: 70 default (integer 1–99), roles?: roleName[] }`; omitted `roles` means `"all"` = every incumbent non-coordinator role. The coordinator is never in scope. `team_agency_team action=set-context-watch` (coordinator only) patches threshold/roles.
 
@@ -70,7 +71,7 @@ team_agency_send  team=<name>  roles=["worker"]  message="Please pick up task t-
 | --- | --- |
 | `team_agency_send` | In-team send by role: `team` + exactly one of `role` (a role name or `"*"`) / `roles[]` + `message`. `role:"*"` is a **coordinator-only broadcast** over other incumbent roles. Role addressing only (no session ids/resident/task/meta). Topology is enforced per target; invalid/vacant/self/out-of-range/rate-limited targets are refused per target while legal targets proceed. A sender holding a temporarily muted role is rejected at routing (`member-blocked`, zero delivery/wake) for single/multi/broadcast sends; mute only blocks the muted role's own in-team sends — other members may still send **to** the muted role. See [Sending and rate limiting](#sending-and-rate-limiting) and [Temporary mute](#temporary-mute). |
 | `team_agency_phone` | Out-of-team direct message: single `sessionId` + `message`. Authorization lives only in `auth-v2.json`; default deny. Four choices: allow once / always allow / pair (bidirectional) / deny. See [Phone authorization](#phone-authorization-out-of-team). |
-| `team_agency_roster` | Read-only. `action=get` returns roles, duty, incumbent, vacant and history. `action=sessions` (coordinator only) lists root sessions with title snapshot, liveness, recent activity and paging. |
+| `team_agency_roster` | Read-only. `action=get` returns the team (`name`/`teamRoot`/`contextMode`/`topology` — `all` or the custom edges — plus `contextWatch` where applicable), roles, duty, incumbent, vacant and history. `action=sessions` (coordinator only) lists root sessions with title snapshot, liveness, recent activity and paging. |
 | `team_agency_team` | Coordinator-only writes: `create` (host form), `delete` (host confirmation `确认删除`/`取消`; changes during confirmation reject with `team-changed`; only the registry entry is deleted — old teamRoot files are not), `add-role` (optional `duty`), `remove-role`, `set-role` (binds an existing session; snapshots duty; in-flight tasks block replacement), `clear-role`, `set-role-duty`, `set-context-watch`, `block-member` / `unblock-member`. |
 | `team_agency_summon` | `action=create`: creates a normal host session (name, `workspaceId`, preset or provider+model) and optionally binds it to a vacant team role (coordinator only). Session-created-but-unbound keeps the session and reports `created-unbound`. |
 | `team_agency_task` | Durable task ledger: `start` (coordinator; one open task per role; delivers the brief and requires a receipt), `done` (bound assignee only), `abandon` (coordinator; only when the bound session/workspace is verified unavailable or no delivery ever succeeded), `get`. IDs run per teamRoot from `t-1`. |
@@ -91,7 +92,7 @@ team_agency_send  team=<name>  roles=["worker"]  message="Please pick up task t-
     - fewer than 3 points remaining → the **whole broadcast is rejected** with a top-level `error.code="rate-limited"` and empty `results` (zero delivery, zero wake, no points consumed, never a partial send);
     - at least 3 points → 3 points are consumed once and delivery then follows topology/incumbency with **no per-target charges**. An authorized broadcast call pays the fixed 3 points even if topology/incumbency leaves zero deliverable targets.
   - `phone`, `task` and `handoff` are **not** limited by this limiter.
-- **Activity**: only the assignee's own valid in-team send (to anyone) refreshes `lastActiveAt` of that assignee's open tasks via a durable `activity` event. Coordinator probes, other members, liveness/idle/tool activity and muted-send rejections do not count. Activity-write failure is advisory for send.
+- **Activity**: only the assignee's own valid in-team send (to anyone) refreshes `lastActiveAt` of that assignee's open tasks via a durable `activity` event. Coordinator probes, other members, liveness/idle/tool activity do not count. **A send rejected by the rate limiter still refreshes `lastActiveAt`** (single/`roles[]` refusal or a whole-broadcast rejection) — activity tracks liveness of a valid send; only muted-send rejections do not count. Activity-write failure is advisory for send.
 
 ### Phone authorization (out-of-team)
 
@@ -117,7 +118,7 @@ team_agency_send  team=<name>  roles=["worker"]  message="Please pick up task t-
 
 `team_agency_handoff` implements the AGC (agent-generated content) handoff contract. New handoff ids are team-scoped and start at `h-1` per teamRoot; the first submit for a `(teamId, role)` allocates the next id.
 
-- **submit** (caller must currently hold a role in the team): requires the **six evidence sections** to be present and non-empty: `Changed` / `Verified` / `Not verified` / `Open questions` / `Repository` / `Next action`, plus optional `Notes`. Boundary facts (team, role, previous/current holder, time, version, open tasks) are filled in by the plugin from the roster/task store; authors do not hand-write the header. The first submit for a `(teamId, role)` allocates a new handoff id at version 1; **later submits for the same `(teamId, role)` reuse that handoff id and increment the version** (a different role gets a new id). Submit is no-clobber and appends to `handoff-v2.jsonl` atomically (with short-write checks); previous content files are retained.
+- **submit** (caller must currently hold a role in the team): requires the **six evidence sections** to be present and non-empty: `Changed` / `Verified` / `Not verified` / `Open questions` / `Repository` / `Next action`, plus optional `Notes`. Boundary facts (team, role, previous/current holder, time, version, open tasks) are filled in by the plugin from the roster/task store; authors do not hand-write the header. The first submit for a `(teamId, role)` allocates a new handoff id at version 1; **later submits for the same `(teamId, role)` reuse that handoff id and increment the version** (a different role gets a new id). Submit is no-clobber and appends to `<teamRoot>/handoff/handoff-v2.jsonl` atomically (with short-write checks); previous content files are retained.
 - **deliver** (coordinator only): binds the latest version of a handoff to a target session or role; the target must be the current (incumbent) member/role. A received handoff must be checked against Repository and task records.
 - **read** (only the target bound by deliver): returns the bound version with metadata, verifies the content sha256, and records an ack (version + time). Ack is a **soft gate** — it proves the bound version was read, not a hard permission gate for other tools. Rechecking the target's incumbency happens on read.
 - **Template** (`<teamRoot>/reference/handoff-template.md`): created when absent (`status:"created"`), left alone when current (`"current"`), upgraded in place only when it is the byte-exact built-in 2b five-section template (`"upgraded"`, line endings normalized only), and **never overwritten** when user-modified/custom (`"custom-kept"`; submit surfaces this explicitly).
@@ -174,8 +175,7 @@ New layout under `$DSH_HOME/team-agency/` and each `<teamRoot>`:
 | `$DSH_HOME/team-agency/auth-v2.json` | out-of-team phone grants (starts empty on first v2 start — old pairs/trustedSenders/blocks are not migrated) |
 | `$DSH_HOME/team-agency/duty-snapshots-v2.json` | role-duty snapshot per bound session |
 | `<teamRoot>/tasks-v2.jsonl` | append-only task ledger (events start/delivery/done/abandon/activity) |
-| `<teamRoot>/handoff-v2.jsonl` | handoff metadata/event log |
-| `<teamRoot>/handoff/` | AGC handoff documents |
+| `<teamRoot>/handoff/` | AGC handoff documents and `handoff-v2.jsonl` (handoff metadata/event log) |
 | `<teamRoot>/reference/handoff-template.md` | handoff template (created/upgraded/kept as described above) |
 | `<teamRoot>/blocks-v2.json` | temporary mute records per teamId |
 
@@ -196,11 +196,11 @@ New layout under `$DSH_HOME/team-agency/` and each `<teamRoot>`:
 
 ## Tests
 
-Run with an isolated `DSH_HOME` (fresh temp directory per run) so host-bound state is never touched:
+Run with an isolated `DSH_HOME` (fresh temp directory per run) so host-bound state is never touched. The six test suites live in the repository checkout under `test/`; the published npm package does not include `test/`, so run these commands from a git checkout. Use your own fresh temporary directories (placeholders below):
 
 ```powershell
-$env:DSH_HOME = "D:\HarnessWorkspace\Team_Lanyi\t-188\tmp\test-home"
-$env:DSH_TA_V2_TEST_ROOT = "D:\HarnessWorkspace\Team_Lanyi\t-188\tmp\v2-run"
+$env:DSH_HOME = "<fresh empty temp directory>"
+$env:DSH_TA_V2_TEST_ROOT = "<fresh temp directory for this test run>"
 npm run test:all
 ```
 
@@ -219,7 +219,7 @@ npm run test:all
 
 ## Known limitations / Not in this release
 
-- **Topology**: the effective/exposed topology is `all`. `custom` edges exist only as a reserved wire capability (`create` may pass it; `canCommunicate`/send understand it) — there is no editing entry and no read-only view yet; future editing will require user confirmation.
+- **Topology**: `all` is the default, but `custom` edges are functional: `create` may pass `topology: {mode:"custom", edges:[...]}` (not asked by the creation form), routing enforces the edges, and `roster get` shows the topology. What is missing is a topology editing entry and a dedicated UI; future editing will require user confirmation.
 - **No UI**: there is no web client, panel or HTTP routes in this release; a UI is future work. All interaction is through the 8 tools and host "userQuestions" dialogs.
 - **No automatic replacement / rotation**: handoff-alert only reminds the coordinator (default 70% threshold, 5-percentage-point margin); auto role replacement is disabled in this first release. Task watchdog never auto-dones or auto-abandons.
 - **Context-watch tiers and task-watchdog reminder counts are runtime-local** (reset on restart; durable state is `lastActiveAt` and the task ledger). No auto poke.

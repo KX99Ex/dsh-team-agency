@@ -71,7 +71,7 @@
 | `team-core.js` | 43,623 | `task-tools.js` | 34,151 |
 | `plugin.js` | 36,572 | `context-watch.js` | 30,634 |
 | `team-admin.js` | 35,538 | `handoff-tools.js` | 29,053 |
-| `status.js` | 26,125 | `handoff-store.js` | 24,315 |
+| `status.js` | 26,124 | `handoff-store.js` | 24,315 |
 | `watchdog.js` | 19,551 | `task-store.js` | 17,152 |
 | `send.js` | 16,346 | `summon.js` | 13,978 |
 | `phone.js` | 14,115 | `duty.js` | 11,373 |
