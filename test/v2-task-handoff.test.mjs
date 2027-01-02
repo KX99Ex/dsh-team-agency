@@ -985,8 +985,8 @@ function makeRuntime(host, extra = {}) {
 	const v1Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md");
 	const v2Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md");
 	const partialWriteStore = createHandoffStore({
-		writeSync(fd, data, position, encoding) {
-			fs.writeSync(fd, String(data).slice(0, 25), position, encoding);
+		writeSync(fd, buffer, offset, length) {
+			fs.writeSync(fd, buffer, offset, Math.min(25, length));
 			throw Object.assign(new Error("EIO: injected partial write"), { code: "EIO" });
 		},
 	});
@@ -1002,6 +1002,14 @@ function makeRuntime(host, extra = {}) {
 	const failedClose = await submitWith(closeFaultStore, contentV2);
 	const logAfterClose = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
 	const filesAfterClose = fs.readdirSync(handoffDir(team.teamRoot)).sort();
+	const renameFaultStore = createHandoffStore({
+		renameSync() {
+			throw Object.assign(new Error("EIO: injected rename failure"), { code: "EIO" });
+		},
+	});
+	const failedRename = await submitWith(renameFaultStore, contentV2);
+	const logAfterRename = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const filesAfterRename = fs.readdirSync(handoffDir(team.teamRoot)).sort();
 	const retry = await submitWith(rt.handoffStore, contentV2);
 	const v2Stored = fs.readFileSync(v2Path, "utf8");
 	const deliver = await runHandoffAction({
@@ -1012,15 +1020,60 @@ function makeRuntime(host, extra = {}) {
 		core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery,
 		args: { team: "logio", action: "read", handoffId: "h-1" }, caller: worker,
 	});
-	check("v2-handoff-log-write-close-atomic: writeSync 部分写入后抛 EIO → submit 失败(EIO)，原日志字节不变、正文与临时文件均清理（目录仅日志+v1）；closeSync 在写入+fsync 后抛错 → submit 失败(EIO)，原日志字节不变、正文/临时清理；随后重试成功仍 h-1 v2、digest 正确、deliver+read 成功且 content 一致（不跳号、不 handoff-corrupt）", 
+	check("v2-handoff-log-write-close-atomic: writeSync 部分写入后抛 EIO、closeSync 在写入+fsync 后抛错、renameSync 在 tmp fsync/close 后抛 EIO → 三种情况 submit 均失败(EIO)、原日志字节不变、本次正文与临时文件均清理（目录仅日志+v1）；随后重试成功仍 h-1 v2、digest 正确、deliver+read 成功且 content 一致（不跳号、不 handoff-corrupt）", 
 		first.ok === true
 			&& failedPartial.ok === false && failedPartial.error?.code === "EIO" && logAfterPartial === logBefore
 			&& filesAfterPartial.length === 2 && filesAfterPartial.includes("handoff-v2.jsonl") && filesAfterPartial.includes("handoff-h-1-v1.md")
 			&& failedClose.ok === false && failedClose.error?.code === "EIO" && logAfterClose === logBefore
 			&& filesAfterClose.length === 2 && filesAfterClose.includes("handoff-v2.jsonl") && filesAfterClose.includes("handoff-h-1-v1.md")
+			&& failedRename.ok === false && failedRename.error?.code === "EIO" && logAfterRename === logBefore
+			&& filesAfterRename.length === 2 && filesAfterRename.includes("handoff-v2.jsonl") && filesAfterRename.includes("handoff-h-1-v1.md")
 			&& fs.existsSync(v2Path)
 			&& retry.ok === true && retry.handoffId === "h-1" && retry.version === 2 && retry.digest === sha256(v2Stored)
 			&& deliver.ok === true && deliver.version === 2 && read.ok === true && read.version === 2 && read.content === v2Stored && read.metadata.digest === sha256(v2Stored));
+}
+
+// ---------------------------------------------------------------------------
+// 3g2) short write returned NORMALLY (no exception): appendLineSync must reject short-write
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "sw-boss", worker = "sw-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "logshort", teamRoot: dir("logshort-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const contentV1 = ["## Changed", "v1 changed", "## Verified", "v1 verified", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const contentV2 = contentV1.replaceAll("v1", "v2");
+	const submitWith = (store, content) => runHandoffAction({
+		core: rt.core, handoffStore: store, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "logshort", action: "submit", role: "worker", content }, caller: worker,
+	});
+	const first = await submitWith(rt.handoffStore, contentV1);
+	const logBefore = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const v1Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md");
+	const v2Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md");
+	const shortWriteStore = createHandoffStore({
+		writeSync(fd, buffer, offset, length) {
+			// Write only a prefix and return the short count WITHOUT throwing.
+			return fs.writeSync(fd, buffer, offset, Math.min(25, length));
+		},
+	});
+	const failedShort = await submitWith(shortWriteStore, contentV2);
+	const logAfterShort = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const filesAfterShort = fs.readdirSync(handoffDir(team.teamRoot)).sort();
+	const shortV2Exists = fs.existsSync(v2Path);
+	const retry = await submitWith(rt.handoffStore, contentV2);
+	const v2Stored = fs.readFileSync(v2Path, "utf8");
+	const parsed = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8"));
+	check("v2-handoff-log-short-write-atomic: write hook 只写前缀且正常返回（不抛错、返回短写字节数）→ appendLineSync 校验 write 返回值 n !== buf.length 抛 short-write；submit 失败 code short-write，原日志字节不变（无截断/半行/丢事件）、本次新建正文与临时文件均清理（目录仅日志+v1）；重试成功仍 h-1 v2、digest 正确、日志合法含 2 条 submit", 
+		first.ok === true && failedShort.ok === false && failedShort.error?.code === "short-write"
+			&& logAfterShort === logBefore && shortV2Exists === false
+			&& filesAfterShort.length === 2 && filesAfterShort.includes("handoff-v2.jsonl") && filesAfterShort.includes("handoff-h-1-v1.md")
+			&& fs.readFileSync(v1Path, "utf8").length > 0
+			&& retry.ok === true && retry.handoffId === "h-1" && retry.version === 2 && retry.digest === sha256(v2Stored)
+			&& parsed.events.filter((e) => e.type === "submit").length === 2 && parsed.handoffs[0].latestVersion === 2);
 }
 
 // ---------------------------------------------------------------------------
