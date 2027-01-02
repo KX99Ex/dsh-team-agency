@@ -157,6 +157,8 @@ const rt = makeRuntime(host);
 		[variant((a) => { a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: [], custom: "weird" }; }), "invalid-args"],
 		[variant((a) => { a.answers[0].custom = "Bad Name"; }), "invalid-team-name"],
 		[variant((a) => { a.answers[1].custom = "relative/root"; }), "invalid-team-root"],
+		[variant((a) => { a.answers.push({ id: "extra-question", selected: [] }); }), "confirmation-denied"],
+		[variant((a) => { a.answers.push({ id: TEAM_CREATE_FORM_IDS.name, selected: [], custom: "extra-name" }); }), "confirmation-denied"],
 	];
 	const results = [];
 	for (const [answer, expected] of cases) {

@@ -83,6 +83,8 @@ The v2 plugin therefore resolves the exact live root Agent of the calling sessio
 
 If the registry cannot provide a live root agent for the caller (missing/non-live/subagent), the plugin keeps the original neutral ask fallback (no `agent` in the request). On the real host that path has no global answerer, so the dialog fails closed: phone → `auth-denied`, create/delete → `confirmation-denied` with zero creation/deletion/wake; it never crashes and never executes without an answer. No DSH host files or patches are modified for this binding.
 
+Single-question dialogs are strict: the answer batch must contain **exactly one item** (`answers.length === 1`) carrying the matching question id (`phone-auth` or `team-agency-v2-team-delete`). Duplicate or conflicting answers for the same id, unknown ids, mixed extra items, missing `answers`, or malformed `selected` are all rejected with zero action: phone → `auth-denied` (no grant write, no wake, no delivery); delete → `confirmation-denied` (no deletion). The creation form already enforces exactly one answer per known question and rejects unknown/duplicate/mixed extras. The phone authorization dialog is shown on the **sender/caller** agent-scoped surface, so its question, options, tool description and help name the **sender session** and the **target session** explicitly (never "本会话"/receiver-side framing); the cold target is resumed only after authorization succeeds.
+
 ## Team model
 
 `Team { id, name, teamRoot, createdAt, topology, contextMode, contextWatch?, instructions, roles: [{ role, current, history, duty }] }`.
@@ -136,7 +138,7 @@ npm run test:all
 | Suite | Checks | Focus |
 | --- | --- | --- |
 | `test/v2-team-core.test.mjs` | **31** | team model/validation/locks/conflicts/legacy normalization (unit) |
-| `test/v2-tools.test.mjs` | **82** | delivery, send/phone/roster/team/summon/status, duty, rate limit, mute, task watchdog races, context watch (thresholds/config/alert cycle/cold skip/delivery retry/tier drift/no-reading/dip/timers/dispose/apply), userQuestions caller-agent binding (phone/team create/team delete) and neutral-ask fallback |
+| `test/v2-tools.test.mjs` | **83** | delivery, send/phone/roster/team/summon/status, duty, rate limit, mute, task watchdog races, context watch (thresholds/config/alert cycle/cold skip/delivery retry/tier drift/no-reading/dip/timers/dispose/apply), userQuestions caller-agent binding (phone/team create/team delete), neutral-ask fallback, strict single-answer dialog parsing (duplicate/conflicting/unknown/mixed denied) and phone sender→target wording |
 | `test/v2-task-handoff.test.mjs` | **55** | task + handoff AGC contracts, activity/watchdog/gaps/atomic logs/short-write safety |
 | `test/v2-migration.test.mjs` | **13** | first-start migration from legacy policy.json: two teams, pending/provisional dropped, workspace→teamRoot mapping, shared-workspace teams mapped before root dedupe, strict current/history/coordinator consistency fail-closed with zero write, concurrent no-replace publish (first publisher's bytes/team ids preserved), read-only legacy bytes, idempotence/no overwrite, empty/missing/corrupt cases, post-migration roster/tasks/handoff t-1/h-1 |
 | `test/v2-create-form.test.mjs` | **3** | creation form via host userQuestions: three questions/free-text shapes/suggestions/answer authority, cancel/timeout/abort zero creation, strict answer parsing |

@@ -10,7 +10,7 @@ import { createAuthV2Store, authV2FilePath, isAuthorizedByGrants } from "../lib/
 import { runSend, formatSendResult } from "../lib/v2/send.js";
 import { runPhone, formatPhoneResult, parsePhoneAnswer, PHONE_AUTH_OPTIONS } from "../lib/v2/phone.js";
 import { runRosterGet, runRosterSessions, formatRosterGet, formatRosterSessions } from "../lib/v2/roster.js";
-import { runTeamAction } from "../lib/v2/team-admin.js";
+import { runTeamAction, parseTeamDeleteAnswer, TEAM_DELETE_DIALOG_ID } from "../lib/v2/team-admin.js";
 import { runSummonV2 } from "../lib/v2/summon.js";
 import { runStatus, formatStatusResult, v2HelpText } from "../lib/v2/status.js";
 import { createDutySnapshotStore, createRoleDutyInjector, parseDutySnapshots, dutySnapshotsFilePath } from "../lib/v2/duty.js";
@@ -2415,6 +2415,96 @@ function answerFor(selected, calls) {
 			&& phoneText.includes("auth-denied") && host.live.get(target).followups.length === 0
 			&& createText.includes("confirmation-denied") && !teamsAfter.some((entry) => entry.name === "ua-new")
 			&& deleteText.includes("confirmation-denied") && (await rt.core.getTeam(team.id)) !== null);
+}
+
+// ---------------------------------------------------------------------------
+// 28) t-187 follow-up: single-question answers must be EXACTLY one item
+//     (duplicate/conflicting/unknown/mixed rejected with zero action); phone
+//     authorization text names the target session (not "本会话" = sender UI).
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const caller = "s-sa-caller";
+	const callerAgent = makeAgent(caller, "idle"); host.live.set(caller, callerAgent); host.addRecord(caller);
+	const coldTarget = "s-sa-cold"; host.addRecord(coldTarget); host.observe(coldTarget);
+	const liveTarget = "s-sa-live"; host.live.set(liveTarget, makeAgent(liveTarget, "idle")); host.addRecord(liveTarget);
+	const phoneId = "phone-auth";
+	const phoneDenied = (answers) => parsePhoneAnswer({ answers }).kind === "denied";
+	const deleteNotConfirmed = (answers) => parseTeamDeleteAnswer({ answers }).confirmed === false;
+	const directOk = phoneDenied([{ id: phoneId, selected: ["始终允许"] }, { id: phoneId, selected: ["拒绝"] }])
+		&& phoneDenied([{ id: phoneId, selected: ["允许"] }, { id: phoneId, selected: ["允许"] }])
+		&& phoneDenied([{ id: phoneId, selected: ["允许"] }, { id: "other", selected: ["允许"] }])
+		&& phoneDenied([{ id: phoneId, selected: ["拒绝"] }, { id: "other", selected: [] }])
+		&& phoneDenied([{ id: "other", selected: ["允许"] }])
+		&& parsePhoneAnswer({ answers: null }).kind === "denied"
+		&& parsePhoneAnswer({ answers: [{ id: phoneId, selected: ["允许"] }] }).kind === "allow"
+		&& parsePhoneAnswer({ answers: [{ id: phoneId, selected: ["接收"] }] }).kind === "allow"
+		&& deleteNotConfirmed([{ id: TEAM_DELETE_DIALOG_ID, selected: ["确认删除"] }, { id: TEAM_DELETE_DIALOG_ID, selected: ["取消"] }])
+		&& deleteNotConfirmed([{ id: TEAM_DELETE_DIALOG_ID, selected: ["确认删除"] }, { id: TEAM_DELETE_DIALOG_ID, selected: ["确认删除"] }])
+		&& deleteNotConfirmed([{ id: TEAM_DELETE_DIALOG_ID, selected: ["确认删除"] }, { id: "other-question", selected: ["确认删除"] }])
+		&& deleteNotConfirmed([{ id: "other-question", selected: ["确认删除"] }])
+		&& deleteNotConfirmed([{ id: TEAM_DELETE_DIALOG_ID, selected: ["确认删除"] }, { id: "other-question", selected: [] }])
+		&& parseTeamDeleteAnswer({ answers: [{ id: TEAM_DELETE_DIALOG_ID, selected: ["确认删除"] }] }).confirmed === true;
+	// End-to-end phone: duplicate conflicting answer (always-allow then deny) for a cold target.
+	const phoneCalls = [];
+	host.services.userQuestions = { ask: async (request) => {
+		phoneCalls.push(request);
+		return { answers: [
+			{ id: request.questions[0].id, selected: ["始终允许"] },
+			{ id: request.questions[0].id, selected: ["拒绝"] },
+		] };
+	} };
+	const dupPhone = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldTarget, message: "dup always+deny" }, sender: caller, agent: callerAgent, userQuestions: host.services.userQuestions });
+	const coldWoken = host.live.get(coldTarget) !== undefined;
+	const coldResumes = host.resumeCalls.filter((call) => call.resumeSessionId === coldTarget).length;
+	const authAfterDup = await rt.authStore.checkAuthorization(caller, coldTarget);
+	const askQ = phoneCalls[0]?.questions?.[0];
+	const alwaysOption = (askQ?.options ?? []).find((option) => option.label === "始终允许");
+	const phoneToolDesc = buildV2ToolDefinitions(rt).find((entry) => entry.name === "team_agency_phone")?.definition?.description ?? "";
+	// duplicate same allow twice on a live target -> denied, zero delivery
+	host.services.userQuestions = { ask: async (request) => ({ answers: [
+		{ id: request.questions[0].id, selected: ["允许"] },
+		{ id: request.questions[0].id, selected: ["允许"] },
+	] }) };
+	const dupSame = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: liveTarget, message: "dup allow allow" }, sender: caller, agent: callerAgent, userQuestions: host.services.userQuestions });
+	// mixed unknown extra with allow -> denied, zero delivery
+	host.services.userQuestions = { ask: async (request) => ({ answers: [
+		{ id: request.questions[0].id, selected: ["允许"] },
+		{ id: "extra-question", selected: ["允许"] },
+	] }) };
+	const mixedPhone = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: liveTarget, message: "mixed extra" }, sender: caller, agent: callerAgent, userQuestions: host.services.userQuestions });
+	const liveFollowups = host.live.get(liveTarget).followups.length;
+	// Delete: duplicate conflicting answer / mixed unknown extra -> confirmation-denied, team remains.
+	const team = await rt.core.createTeam({ name: "sa-delete", teamRoot: dir("sa-delete-root") }, caller);
+	const deleteCalls = [];
+	host.services.userQuestions = { ask: async (request) => {
+		deleteCalls.push(request);
+		return { answers: [
+			{ id: request.questions[0].id, selected: ["确认删除"] },
+			{ id: request.questions[0].id, selected: ["取消"] },
+		] };
+	} };
+	const dupDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "sa-delete" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions });
+	host.services.userQuestions = { ask: async (request) => ({ answers: [
+		{ id: request.questions[0].id, selected: ["确认删除"] },
+		{ id: "other-question", selected: ["确认删除"] },
+	] }) };
+	const mixedDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "sa-delete" }, caller, agent: callerAgent, userQuestions: host.services.userQuestions });
+	const teamStill = await rt.core.getTeam(team.id);
+		check("v2-userquestions-single-answer-strict: 单问严格解析——phone duplicate（始终允许+拒绝 / 允许+允许）/unknown/mixed extra → denied；端到端 phone 矛盾答卷 auth-denied：不写 grant（仍 unauthorized）、冷目标未唤醒未 resume、0 投递；live 目标的重复允许与混入未知项亦 auth-denied 0 投递；delete duplicate（确认删除+取消 / 确认删除+确认删除）/unknown/mixed extra → confirmation-denied、登记仍在零删除；合法单项仍 allow/confirmed；phone 授权文案/选项/工具描述明确「发送方会话 → 目标会话」（含目标 id、称目标会话、全篇无“本会话/接收方弹框/冷目标先 resume”）",
+		directOk
+			&& dupPhone.ok === false && dupPhone.results[0]?.reason === "auth-denied" && coldWoken === false && coldResumes === 0 && authAfterDup?.allowed === false
+			&& dupSame.ok === false && dupSame.results[0]?.reason === "auth-denied"
+			&& mixedPhone.ok === false && mixedPhone.results[0]?.reason === "auth-denied" && liveFollowups === 0
+			&& dupDelete.ok === false && dupDelete.error?.code === "confirmation-denied" && mixedDelete.ok === false && mixedDelete.error?.code === "confirmation-denied" && teamStill !== null
+			&& deleteCalls[0]?.agent === callerAgent
+			&& askQ?.question?.includes(`发送方会话 ${caller}`) && askQ?.question?.includes(`目标会话 ${coldTarget}`)
+			&& askQ?.detail?.includes("目标会话") && askQ?.detail?.includes(coldTarget)
+			&& !askQ?.question?.includes("本会话") && !askQ?.detail?.includes("本会话")
+			&& alwaysOption?.description?.includes("目标会话") && !alwaysOption?.description?.includes("本会话") && !alwaysOption?.description?.includes("发给你")
+			&& phoneToolDesc.includes("发送方/调用方会话") && phoneToolDesc.includes("冷目标只在授权通过后")
+			&& !phoneToolDesc.includes("向接收方弹四选项") && !phoneToolDesc.includes("冷目标先 resume 再由接收方"));
 }
 
 const failed = checks.filter((entry) => !entry.ok);

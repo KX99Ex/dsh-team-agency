@@ -43,7 +43,7 @@
 - 原子写：`teams-v2.json`/授权/快照经 tmp + fsync + rename；task/handoff 日志经“旧内容+新行 → 临时文件 wx → 单次 write 全字节校验（短写抛 `short-write`）→ fsync → close → rename”，失败只清理临时文件、原日志字节不变。handoff 正文文件同样校验短写。
 - 删除：`team_agency_team delete` 经宿主 `userQuestions` 人工确认（`确认删除/取消`；独立超时/abort/迟到忽略），确认期任何团队变更→`team-changed` 零删除；teamRoot 旧文件不删。
 - 建队表单：`team_agency_team create` 经宿主 `userQuestions` 三问（团队名/teamRoot/上下文模式；rc.1 自由文本题 + 模式选项）；取消/无确认服务/超时/abort/迟到/异常答卷 → `confirmation-denied`/`invalid-args`，零创建。
-- userQuestions 对话框绑定（t-187）：phone 授权、team create 建队表单、team delete 确认均把 `request.agent` 设为 `runtime.agents.get(callerSessionId)` 返回的精确 live root Agent（满足 rc.1 `assertLiveRoot`：`agents.get(agent.id)===agent` 且 origin 非 subagent），使宿主走 agent-scoped waterfall 供 Web UI answerer 接收；phone 绑定发送方而非目标，授权仍先于目标 ensureLive/resume；caller agent 不可得时回退原中性 ask（真实宿主无全局应答者 → phone auth-denied / create、delete confirmation-denied，零操作）。未改宿主。
+- userQuestions 对话框绑定（t-187）：phone 授权、team create 建队表单、team delete 确认均把 `request.agent` 设为 `runtime.agents.get(callerSessionId)` 返回的精确 live root Agent（满足 rc.1 `assertLiveRoot`：`agents.get(agent.id)===agent` 且 origin 非 subagent），使宿主走 agent-scoped waterfall 供 Web UI answerer 接收；phone 绑定发送方而非目标，授权仍先于目标 ensureLive/resume；caller agent 不可得时回退原中性 ask（真实宿主无全局应答者 → phone auth-denied / create、delete confirmation-denied，零操作）。单问答卷严格恰一项（`answers.length===1`、id 匹配、无重复/未知/混入/矛盾）：phone 矛盾/重复/未知/混入 → auth-denied（零 grant/零唤醒/零投递）；delete 同类 → confirmation-denied（零删除）；question/选项/工具 description/help 明确发送方 caller（弹框）→ 目标会话，冷目标仅在授权通过后 resume。未改宿主。
 - 上下文换班预警只提醒 coordinator（不自动换人）；task watchdog 不自动 done/abandon；send/phone 无确认门（phone 默认拒绝授权）；不自动删除会话。
 - 测试临时目录：`DSH_TA_V2_TEST_ROOT` / `DSH_HOME` 指向临时目录；不触碰 live home/安装；测试不依赖网络。
 
@@ -86,4 +86,4 @@
 
 ## 七、现行验证（隔离 DSH_HOME）
 
-`npm run test:all`（= `npm test` = `npm run test:v2`，6 个纯 Node 套件）：`test/v2-team-core.test.mjs` **31/31**、`test/v2-tools.test.mjs` **82/82**、`test/v2-task-handoff.test.mjs` **55/55**、`test/v2-migration.test.mjs` **13/13**、`test/v2-create-form.test.mjs` **3/3**、`test/v2-entry.test.mjs` **3/3** —— 共 **187** 项断言，全绿（pre/post commit 日志见 `D:\HarnessWorkspace\Team_Lanyi\t-186\tmp\` 与 `docs/verification-log.md`）。0.10.2 版本 `package.json` = `0.10.2`；未发布 npm、未打 tag、未装 live。
+`npm run test:all`（= `npm test` = `npm run test:v2`，6 个纯 Node 套件）：`test/v2-team-core.test.mjs` **31/31**、`test/v2-tools.test.mjs` **83/83**、`test/v2-task-handoff.test.mjs` **55/55**、`test/v2-migration.test.mjs` **13/13**、`test/v2-create-form.test.mjs` **3/3**、`test/v2-entry.test.mjs` **3/3** —— 共 **188** 项断言，全绿（pre/post commit 日志见 `D:\HarnessWorkspace\Team_Lanyi\t-186\tmp\` 与 `docs/verification-log.md`）。0.10.2 版本 `package.json` = `0.10.2`；未发布 npm、未打 tag、未装 live。
