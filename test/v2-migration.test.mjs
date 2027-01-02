@@ -243,6 +243,87 @@ check("v2-migrate-post-roster-tasks: 迁移后 roster get（coordinator 可读�
 			&& doc.teams.find((t) => t.name === "lanyi-test").teamRoot === expectedRootL);
 }
 
+// ---------------------------------------------------------------------------
+// 6) review fix: two teams sharing one legacy workspace map to distinct teamRoots
+// ---------------------------------------------------------------------------
+{
+	const sharedWs = dir("shared-ws");
+	const homeShared = dir("mig-shared-home");
+	const mkTeam = (name, coord, worker) => ({
+		name, workspace: sharedWs, createdAt: 1_790_000_000_000,
+		roles: [
+			{ role: "coordinator", current: coord, history: [{ session: coord, from: 1_790_000_000_000, until: null }] },
+			{ role: "worker", current: worker, history: [{ session: worker, from: 1_790_000_000_000, until: null }] },
+		],
+	});
+	const sharedPolicy = {
+		policy: {
+			pairs: [{ a: "x", b: "y" }],
+			teams: [mkTeam("qa", "s-shared-coord-a", "s-shared-w-a"), mkTeam("qb", "s-shared-coord-b", "s-shared-w-b")],
+		},
+	};
+	const sharedPolicyBytes = Buffer.from(JSON.stringify(sharedPolicy, null, 2) + "\n", "utf8");
+	fs.writeFileSync(path.join(homeShared, "policy.json"), sharedPolicyBytes);
+	let rtShared = null;
+	let sharedErr = null;
+	try { rtShared = makeRuntime(host, homeShared); } catch (error) { sharedErr = error?.code ?? String(error); }
+	const sharedTeams = rtShared === null ? [] : await rtShared.core.listTeams();
+	const qa = sharedTeams.find((t) => t.name === "qa");
+	const qb = sharedTeams.find((t) => t.name === "qb");
+	const expectedQa = normalizeTeamRoot(path.join(sharedWs, "team", "qa")).path;
+	const expectedQb = normalizeTeamRoot(path.join(sharedWs, "team", "qb")).path;
+	check("v2-migrate-shared-workspace: 两队共享同一旧 workspace（映射前同根）→ 按最终映射 <workspace>/team/<name> 去重：qa/qb 均迁移成功（migrated=true,teamCount=2），teamRoot 分别 …/team/qa 与 …/team/qb 且互异；core.listTeams 可读；旧 policy 字节不变",
+		sharedErr === null && rtShared !== null && rtShared.migration?.migrated === true && rtShared.migration?.teamCount === 2
+			&& qa !== undefined && qb !== undefined && qa.teamRoot === expectedQa && qb.teamRoot === expectedQb && qa.teamRoot !== qb.teamRoot
+			&& qa.teamRoot.endsWith(path.join("team", "qa")) && qb.teamRoot.endsWith(path.join("team", "qb"))
+			&& fs.readFileSync(path.join(homeShared, "policy.json")).equals(sharedPolicyBytes));
+}
+
+// ---------------------------------------------------------------------------
+// 7) review fix: invalid legacy current/history/coordinator must not write a
+//    half-valid (poisoned) teams-v2.json; the next start retries and rejects the
+//    same way with invalid-legacy-* rather than store-corrupt.
+// ---------------------------------------------------------------------------
+{
+	const validCoord = (session) => ({ role: "coordinator", current: session, history: [{ session, from: 1, until: null }] });
+	const mkPolicy = (ws, roles) => ({ policy: { teams: [{ name: "badteam", workspace: ws, createdAt: 1, roles }] } });
+	const cases = [
+		["whitespace-current", (ws) => mkPolicy(ws, [validCoord("s-c"), { role: "worker", current: "   ", history: [{ session: "   ", from: 1, until: null }] }])],
+		["current-history-empty", (ws) => mkPolicy(ws, [validCoord("s-c"), { role: "worker", current: "s-w", history: [] }])],
+		["open-session-mismatch", (ws) => mkPolicy(ws, [validCoord("s-c"), { role: "worker", current: "s-w", history: [{ session: "s-other", from: 1, until: null }] }])],
+		["coordinator-vacant", (ws) => mkPolicy(ws, [{ role: "coordinator", current: null, history: [] }, { role: "worker", current: "s-w", history: [{ session: "s-w", from: 1, until: null }] }])],
+		["vacant-with-open-history", (ws) => mkPolicy(ws, [validCoord("s-c"), { role: "worker", current: null, history: [{ session: "s-old", from: 1, until: null }] }])],
+		["multiple-open-history", (ws) => mkPolicy(ws, [validCoord("s-c"), { role: "worker", current: "s-w", history: [{ session: "s-old", from: 1, until: null }, { session: "s-w", from: 2, until: null }] }])],
+	];
+	const results = [];
+	for (const [label, build] of cases) {
+		const homeBad = dir(`mig-bad-${label}`);
+		const ws = dir(`ws-bad-${label}`);
+		const policyPath = path.join(homeBad, "policy.json");
+		const bytes = Buffer.from(JSON.stringify(build(ws), null, 2) + "\n", "utf8");
+		fs.writeFileSync(policyPath, bytes);
+		let first = null;
+		let second = null;
+		try { makeRuntime(host, homeBad); first = "no-error"; } catch (error) { first = error?.code ?? "error"; }
+		const noFileAfterFirst = !fs.existsSync(path.join(homeBad, "teams-v2.json"));
+		try { makeRuntime(host, homeBad); second = "no-error"; } catch (error) { second = error?.code ?? "error"; }
+		results.push({
+			ok: first === "invalid-legacy-team" && second === "invalid-legacy-team" && noFileAfterFirst
+				&& !fs.existsSync(path.join(homeBad, "teams-v2.json")) && fs.readFileSync(policyPath).equals(bytes),
+			label, first, second, noFileAfterFirst,
+		});
+	}
+	// duplicate team names in the legacy policy must also fail closed with no file
+	const homeDup = dir("mig-bad-duplicate-name");
+	const wsDup = dir("ws-bad-duplicate-name");
+	const dupPolicy = { policy: { teams: [mkPolicy(wsDup, [validCoord("s-c1")]).policy.teams[0], { ...mkPolicy(wsDup, [validCoord("s-c2")]).policy.teams[0] }] } };
+	fs.writeFileSync(path.join(homeDup, "policy.json"), JSON.stringify(dupPolicy));
+	let dupFirst = null;
+	try { makeRuntime(host, homeDup); dupFirst = "no-error"; } catch (error) { dupFirst = error?.code ?? "error"; }
+	check("v2-migrate-invalid-consistency-failclosed: 非法旧数据一律 invalid-legacy-team 且零写（不产 teams-v2.json，下次启动仍报 invalid-legacy-team 而非 store-corrupt，旧 policy 字节不变）——current 纯空白、current 有值但 history=[]、开档 session 与 current 不符、coordinator 空缺、vacant 却有未关闭 history、多个未关闭 history；旧 policy 重复队名同样 fail-closed 不写",
+		results.every((entry) => entry.ok) && dupFirst === "invalid-legacy-team" && !fs.existsSync(path.join(homeDup, "teams-v2.json")));
+}
+
 const failed = checks.filter((entry) => !entry.ok);
 for (const entry of failed) console.log(`FAIL: ${entry.label}`);
 console.log(`V2 MIGRATION TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
