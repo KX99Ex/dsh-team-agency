@@ -89,7 +89,7 @@ const rt = makeRuntime(host);
 	const customWatchRoot = dir("custom-watch-root");
 	const customWatch = await runTeamAction({ core: rt.core, args: { action: "create", contextWatch: { thresholdPercent: 65 } }, caller: CALLER, userQuestions: { ask: async () => goodAnswer("custom-watch", customWatchRoot, "handoff-alert") }, agent: callerAgent });
 	const customTeam = await rt.core.getTeam(customWatch.team?.id);
-	check("v2-create-form-normal: create 无参也走 userQuestions 建队表单（恰 3 问：团队名/teamRoot 无选项自由文本、上下文模式有 compact/handoff-alert 选项；ask 收到 caller agent）；按答卷创建成功（创建者=coordinator、teamRoot 来自表单、compact 默认、contextWatch 不写入）；args 的 team/teamRoot/contextMode 仅作建议（题面 detail 含建议值），答卷覆盖建议（beta-form/beta-root/compact 而非建议值）；模式可自定义文本（handoff-alert→默认 contextWatch{70,\"all\"}）；args 的 contextWatch 在 handoff 表单下生效（65/all）",
+	check("v2-create-form-normal: create 无参也走 userQuestions 建队表单（恰 3 问：团队名/teamRoot 无选项自由文本、上下文模式有 compact/handoff-alert 选项；ask 收到 caller agent）；按答卷创建成功（创建者=coordinator、teamRoot 来自表单、compact（按答卷）、contextWatch 不写入）；args 的 team/teamRoot/contextMode 仅作建议（题面 detail 含建议值），答卷覆盖建议（beta-form/beta-root/compact 而非建议值）；模式可自定义文本（handoff-alert→默认 contextWatch{70,\"all\"}）；args 的 contextWatch 在 handoff 表单下生效（65/all）",
 		created.ok === true && created.team.name === "alpha-form" && created.team.teamRoot === alphaRoot && alpha.contextMode === "compact" && !("contextWatch" in alpha)
 			&& captured.length === 1 && Array.isArray(req?.questions) && req.questions.length === 3 && req.agent === callerAgent
 			&& qName !== undefined && qName.options === undefined && qRoot !== undefined && qRoot.options === undefined
@@ -157,6 +157,11 @@ const rt = makeRuntime(host);
 		// by v2-create-form-root-recommendation below.
 		[variant((a) => { a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["weird"] }; }), "invalid-args"],
 		[variant((a) => { a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["compact", "handoff-alert"] }; }), "invalid-args"],
+		[variant((a) => { a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["compact", "handoff-alert"], custom: "compact" }; }), "invalid-args"],
+		[variant((a) => { a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["handoff-alert", "compact"], custom: "handoff-alert" }; }), "invalid-args"],
+		[variant((a) => { a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["compact", "compact"], custom: "compact" }; }), "invalid-args"],
+		[variant((a) => { a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["weird"], custom: "compact" }; }), "invalid-args"],
+		[variant((a) => { a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["compact", "weird"], custom: "handoff-alert" }; }), "invalid-args"],
 		[variant((a) => { a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: [], custom: "weird" }; }), "invalid-args"],
 		[variant((a) => { a.answers[0].custom = "Bad Name"; }), "invalid-team-name"],
 		[variant((a) => { a.answers[1].custom = "relative/root"; }), "invalid-team-root"],
@@ -172,10 +177,27 @@ const rt = makeRuntime(host);
 	const watchConflict = await runTeamAction({ core: rt.core, args: { action: "create", contextWatch: { thresholdPercent: 70 } }, caller: CALLER, agent: callerAgent, userQuestions: { ask: async () => goodAnswer("strict-watch", dir("strict-watch-root"), "compact") } });
 	const after = fs.readFileSync(rt.dataFile);
 	const parsedCustom = parseTeamCreateFormAnswer(goodAnswer("parsed-form", "D:\\parsed-root", "handoff-alert", "custom"));
-	check("v2-create-form-strict-answers: 异常答卷全部拒绝且零创建——缺 answers/空/缺题/未知 id/重复 id/selected 非数组/custom 非字符串→confirmation-denied；name 用 selected 或空白/模式非法（weird/多选/空+非法 custom）→invalid-args；团队名非法→invalid-team-name；相对 teamRoot→invalid-team-root；compact 答卷 + contextWatch→invalid-context-watch；teams-v2 文件字节与团队数不变；parseTeamCreateFormAnswer 接受 custom 模式覆盖并输出 {name,teamRoot,contextMode}",
+	// legal single option + legal custom override still accepts the custom value
+	const parsedOverrideHandoff = parseTeamCreateFormAnswer((() => { const a = goodAnswer("parsed-override-h", "D:\\parsed-override-h", "compact"); a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["compact"], custom: "handoff-alert" }; return a; })());
+	const parsedOverrideCompact = parseTeamCreateFormAnswer((() => { const a = goodAnswer("parsed-override-c", "D:\\parsed-override-c", "handoff-alert"); a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["handoff-alert"], custom: "compact" }; return a; })());
+	// multi-select / unknown selected is rejected even with custom (custom must not short-circuit selected validation)
+	const parsedMultiCustom = parseTeamCreateFormAnswer((() => { const a = goodAnswer("parsed-multi-c", "D:\\parsed-multi-c", "compact"); a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["compact", "handoff-alert"], custom: "compact" }; return a; })());
+	const parsedUnknownCustom = parseTeamCreateFormAnswer((() => { const a = goodAnswer("parsed-unknown-c", "D:\\parsed-unknown-c", "compact"); a.answers[2] = { id: TEAM_CREATE_FORM_IDS.contextMode, selected: ["weird"], custom: "handoff-alert" }; return a; })());
+	// missing question item is NOT a skip (skip = selected=[] item); wording must not say skip does not create
+	const missingModeAnswer = goodAnswer("parsed-missing", "D:\\parsed-missing", "compact");
+	missingModeAnswer.answers = missingModeAnswer.answers.filter((x) => x.id !== TEAM_CREATE_FORM_IDS.contextMode);
+	const parsedMissing = parseTeamCreateFormAnswer(missingModeAnswer);
+	check("v2-create-form-strict-answers: 异常答卷全部拒绝且零创建——缺 answers/空/缺题/未知 id/重复 id/selected 非数组/custom 非字符串→confirmation-denied；name 用 selected 或空白/模式非法（weird/多选/空+非法 custom/多选或未知 selected 叠加 custom）→invalid-args；团队名非法→invalid-team-name；相对 teamRoot→invalid-team-root；compact 答卷 + contextWatch→invalid-context-watch；teams-v2 文件字节与团队数不变；parseTeamCreateFormAnswer 接受合法单选+custom 模式覆盖（两个方向）并输出 {name,teamRoot,contextMode}；多选/未知 selected+custom 仍 invalid-args；缺题错误不称“取消/跳过均不创建”（缺题≠跳过）",
 		results.every((r) => r.ok) && watchConflict.ok === false && watchConflict.error?.code === "invalid-context-watch"
 			&& fs.readFileSync(rt.dataFile).equals(before) && (await rt.core.listTeams()).length === countBefore
-			&& parsedCustom.ok === true && parsedCustom.value.name === "parsed-form" && parsedCustom.value.teamRoot === "D:\\parsed-root" && parsedCustom.value.contextMode === "handoff-alert");
+			&& parsedCustom.ok === true && parsedCustom.value.name === "parsed-form" && parsedCustom.value.teamRoot === "D:\\parsed-root" && parsedCustom.value.contextMode === "handoff-alert"
+			&& parsedOverrideHandoff.ok === true && parsedOverrideHandoff.value.contextMode === "handoff-alert"
+			&& parsedOverrideCompact.ok === true && parsedOverrideCompact.value.contextMode === "compact"
+			&& parsedMultiCustom.ok === false && parsedMultiCustom.error?.code === "invalid-args"
+			&& parsedUnknownCustom.ok === false && parsedUnknownCustom.error?.code === "invalid-args"
+			&& parsedMissing.ok === false && parsedMissing.error?.code === "confirmation-denied"
+			&& String(parsedMissing.error?.message ?? "").includes("答卷必须包含该题")
+			&& !String(parsedMissing.error?.message ?? "").includes("取消/跳过均不创建"));
 }
 
 // ---------------------------------------------------------------------------
@@ -221,11 +243,15 @@ const rt = makeRuntime(host);
 	const countAfterFailures = (await rt.core.listTeams()).length;
 	const bytesAfterFailures = fs.readFileSync(rt.dataFile);
 	const detailsText = (capturedA[0]?.questions ?? []).map((q) => q.detail ?? "").join("\n");
+	const capturedModeQuestion = (capturedA[0]?.questions ?? []).find((q) => q.id === TEAM_CREATE_FORM_IDS.contextMode);
 	check("v2-create-form-skip-suggestions: 建队三问留空/跳过=采用该题建议值——三题全跳过+三建议齐全（compact / handoff-alert）均按建议建队成功（teamRoot/contextMode/coordinator 正确；handoff 默认 contextWatch 70/all）；部分手填覆盖建议：name 手填 typed-name 覆盖 sugg-name、teamRoot 留空（空白 custom）用建议 root、mode 选 handoff-alert 覆盖 compact；三题 detail 均含「留空/跳过则使用建议值；没有建议值请填写」；跳过但缺建议值（全缺 / 缺 teamRoot / 缺 contextMode）→ invalid-args 零创建（mode 不默认 compact）；重复项/混入未知项→confirmation-denied、name selected 非空+手填矛盾→invalid-args，均零创建（teams-v2 字节与团队数不变）",
 		rAll.ok === true && teamAll !== null && teamAll.name === "skip-all" && teamAll.teamRoot === rootA && teamAll.contextMode === "compact" && teamAll.roles.find((r) => r.role === "coordinator").current === caller
 			&& capturedA.length === 1 && capturedA[0].questions.length === 3
 			&& (capturedA[0].questions ?? []).every((q) => String(q.detail ?? "").includes("留空/跳过则使用建议值；没有建议值请填写"))
 			&& detailsText.includes("skip-all") && detailsText.includes(rootA) && detailsText.includes("compact")
+			&& capturedModeQuestion !== undefined && String(capturedModeQuestion.detail ?? "").includes("不会默认 compact")
+			&& !String(capturedModeQuestion.detail ?? "").includes("compact：不监控上下文水位（默认）")
+			&& (capturedModeQuestion.options ?? []).every((o) => !String(o.description ?? "").includes("（默认）"))
 			&& rAllHandoff.ok === true && teamHandoff !== null && teamHandoff.contextMode === "handoff-alert" && teamHandoff.contextWatch.thresholdPercent === 70 && teamHandoff.contextWatch.roles === "all"
 			&& rPartial.ok === true && teamPartial !== null && teamPartial.name === "typed-name" && teamPartial.teamRoot === suggRoot && teamPartial.contextMode === "handoff-alert"
 			&& rNoSugg.ok === false && rNoSugg.error?.code === "invalid-args" && rNoRoot.ok === false && rNoRoot.error?.code === "invalid-args" && noRootAsks === 0
