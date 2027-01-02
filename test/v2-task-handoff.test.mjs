@@ -428,6 +428,63 @@ function makeRuntime(host, extra = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// 2c2) start suspended in ensureLive while coordinator abandons (no-delivery-record):
+//      after ensureLive resolves, start must re-check task state under the lock,
+//      NOT enqueue/wake the target, record delivery(assign) refused(task-abandoned)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "x-boss", worker = "x-worker";
+	host.live.set(boss, makeAgent(boss, "idle")); host.addRecord(boss);
+	const workerAgent = makeAgent(worker, "idle");
+	host.live.set(worker, workerAgent); host.addRecord(worker);
+	const team = await rt.core.createTeam({ name: "window", teamRoot: dir("window-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const arrived = Promise.withResolvers();
+	const gate = Promise.withResolvers();
+	const slowDelivery = {
+		...rt.delivery,
+		async ensureLive(id, opts) {
+			const live = await rt.delivery.ensureLive(id, opts);
+			arrived.resolve();
+			await gate.promise;
+			return live;
+		},
+	};
+	const env = { core: rt.core, taskStore: rt.taskStore, agents: host.agents, sessionQuery: host.sessionQuery };
+	const pendingStart = runTaskAction({ ...env, delivery: slowDelivery, args: { action: "start", team: "window", role: "worker", brief: "abandon window brief" }, caller: boss });
+	await arrived.promise;
+	// While start is suspended in ensureLive, coordinator abandons the open task
+	// (no successful delivery(assign, delivered) record exists yet -> eligible).
+	const duringAbandon = await runTaskAction({ ...env, delivery: rt.delivery, args: { action: "abandon", team: "window", taskId: "t-1" }, caller: boss });
+	gate.resolve();
+	const windowStart = await pendingStart;
+	const state = parseTaskEvents(fs.readFileSync(tasksV2FilePath(team.teamRoot), "utf8"));
+	const t1 = state.tasks.find((t) => t.taskId === "t-1");
+	const queuedCount = workerAgent.followups.length + workerAgent.steers.length;
+	const assignDeliveries = state.events.filter((e) => e.taskId === "t-1" && e.type === "delivery" && e.purpose === "assign");
+	const terminalCount = state.events.filter((e) => e.taskId === "t-1" && (e.type === "done" || e.type === "abandon")).length;
+	const freeAfter = await rt.core.clearRole(team.id, "worker", boss);
+	// Delivery-layer pre-enqueue callback: refusal must not touch the agent.
+	const probeAgent = makeAgent("probe-agent", "idle");
+	const probe = rt.delivery.enqueue(probeAgent, {
+		senderId: boss, text: "never delivered", kind: "team", teamName: "window", fromRole: "coordinator",
+		beforeEnqueue: () => ({ allow: false, reason: "probe-refused", detail: "pre-enqueue refused" }),
+	});
+	check("v2-task-start-abandon-window: start 卡在 ensureLive 时 coordinator 按 no-delivery-record 成功 abandon；放行后 start 在任务锁内重读状态发现已 abandoned → 不入队、不唤醒（worker followup/steer 计数 0）、记录 delivery(assign) refused(task-abandoned)；start 返回 ok:false task-abandoned/status abandoned/task abandoned；无 delivered 记录、恰 1 条 abandon 终态、clearRole 放行；delivery 层 beforeEnqueue 拒绝时不触碰 agent",
+		duringAbandon.ok === true && duringAbandon.status === "abandoned" && duringAbandon.verification?.reason === "no-delivery-record"
+			&& windowStart.ok === false && windowStart.error?.code === "task-abandoned" && windowStart.status === "abandoned" && windowStart.task?.status === "abandoned"
+			&& windowStart.delivery?.status === "refused" && windowStart.delivery?.reason === "task-abandoned"
+			&& queuedCount === 0 && t1?.status === "abandoned" && terminalCount === 1
+			&& (t1.deliveries ?? []).every((entry) => entry.outcome !== "delivered")
+			&& assignDeliveries.length === 1 && assignDeliveries[0].outcome === "refused" && assignDeliveries[0].reason === "task-abandoned"
+			&& freeAfter.ok !== false
+			&& probe.status === "refused" && probe.reason === "probe-refused" && probeAgent.followups.length === 0 && probeAgent.steers.length === 0);
+}
+
+// ---------------------------------------------------------------------------
 // 2d) abandon without any successful delivery(assign, delivered) record:
 //     coordinator may abandon directly to release the role lock (residual open task)
 // ---------------------------------------------------------------------------

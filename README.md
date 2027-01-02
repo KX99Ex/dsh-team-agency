@@ -300,7 +300,7 @@ node test/policy-migration.test.mjs     # A1 单写策略/离线迁移
 node test/release-0101.test.mjs         # t-171/t-173/t-175/t-176 0.10.1：名册/招人/面板读数/文本与复核修复 + revive-batch 回归（48 条）
 node test/v2-team-core.test.mjs         # 0.10.2 第一步：团队结构/核心函数/旧 policy 归一化契约（31 条；独立新存储，不触旧工具/旧数据）
 node test/v2-tools.test.mjs             # 0.10.2 第二步 2a：v2 投递层 + send/phone/roster/team/summon/status 契约（52 条；真实 v2 store 落盘 + stub 宿主，不碰 live）
-node test/v2-task-handoff.test.mjs       # 0.10.2 第二步 2b：v2 task + handoff + inFlightTasks + status 在飞任务契约（34 条；真实新文件存储 + stub 宿主）
+node test/v2-task-handoff.test.mjs       # 0.10.2 第二步 2b：v2 task + handoff + inFlightTasks + status 在飞任务契约（35 条；真实新文件存储 + stub 宿主）
 npm run test:refactor                   # 仅以上新增重构定向测试
 npm run test:lifecycle                  # lifecycle + policy-migration
 npm run test:all                        # 以上全部套件依次运行
