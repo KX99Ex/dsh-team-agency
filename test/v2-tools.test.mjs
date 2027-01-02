@@ -13,6 +13,8 @@ import { runRosterGet, runRosterSessions, formatRosterGet, formatRosterSessions 
 import { runTeamAction } from "../lib/v2/team-admin.js";
 import { runSummonV2 } from "../lib/v2/summon.js";
 import { runStatus, formatStatusResult, v2HelpText } from "../lib/v2/status.js";
+import { createDutySnapshotStore, createRoleDutyInjector, parseDutySnapshots, dutySnapshotsFilePath } from "../lib/v2/duty.js";
+import { runTaskAction } from "../lib/v2/task-tools.js";
 
 const checks = [];
 function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log(`${ok ? "PASS" : "FAIL"}  ${label}`); }
@@ -1202,6 +1204,101 @@ function answerFor(selected, calls) {
 			&& afterCore.roles.find((r) => r.role === "worker").current === null && afterCore.roles.find((r) => r.role === "worker").history.length === 0
 			&& workerRole.current === null && workerRole.history.length === 0 && workerRole.duty === "职责：注入失败测试"
 			&& promptAfterFail === "" && !fs.existsSync(path.join(home, "duty-snapshots-v2.json")));
+}
+
+// ---------------------------------------------------------------------------
+// 7c) setRole vs task.start race reopened by the async duty snapshot write:
+//     final in-flight recheck before the roster write + snapshot rollback
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const home = dir("duty-race-home");
+	const sections = [];
+	const systemPrompt = { getSectionOrder: () => 600, section(spec) { sections.push(spec); return () => {}; } };
+	let tick = 1_800_300_000_000;
+	const dutyStore = createDutySnapshotStore({ dataFile: dutySnapshotsFilePath(home), now: () => (tick += 1000) });
+	const realInject = createRoleDutyInjector({ store: dutyStore, now: () => (tick += 1000) });
+	const boss = "dr-boss", old = "dr-old", replacement = "dr-replace";
+	for (const id of [boss, old, replacement]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const arrived = Promise.withResolvers();
+	const gate = Promise.withResolvers();
+	let paused = false;
+	const injectRoleDuty = async (info) => {
+		const injection = await realInject(info);
+		// Pause AFTER the snapshot atomic write succeeded, only for the replacement bind.
+		if (!paused && info.sessionId === replacement && info.role === "worker") {
+			paused = true;
+			arrived.resolve();
+			await gate.promise;
+		}
+		return injection;
+	};
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home, now: () => (tick += 1000), systemPrompt, dutyStore, injectRoleDuty,
+	});
+	const team = await rt.core.createTeam({ name: "dutyrace", teamRoot: dir("duty-race-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss, "职责 A：仅测试");
+	await rt.core.setRole(team.id, "worker", old, boss);
+	const spec = sections.find((s) => s.name === "team-agency:role-duty");
+	const promptFor = (id) => spec.text({ agent: { id, session: { id } }, session: { id } });
+	const oldPromptBefore = promptFor(old);
+	const env = { core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
+	const pendingSet = rt.core.setRole(team.id, "worker", replacement, boss);
+	await arrived.promise;
+	// While setRole is paused after the snapshot atomic rename, the real task.start succeeds.
+	const startDuring = await runTaskAction({ ...env, args: { action: "start", team: "dutyrace", role: "worker", brief: "start during duty snapshot write" }, caller: boss });
+	gate.resolve();
+	let setError = null;
+	try { await pendingSet; } catch (error) { setError = error; }
+	const after = await rt.core.getTeam(team.id);
+	const workerRole = after.roles.find((r) => r.role === "worker");
+	const snapshots = dutyStore.readState();
+	check("v2-duty-setrole-start-race: setRole 过完所有 guard 后在 duty 快照原子写期间暂停；此时真实 task.start(worker) 成功 open 绑到旧现任 old；放行后 binder.commit 写名册前复检 in-flight → setRole 以 in-flight-task 拒绝、名册零写（现任仍 old、history 不变），快照 rollback（无 replacement 条目、old 仍原职责 prompt、replacement 无 prompt），任务仍 open 绑 old", 
+		startDuring.ok === true && startDuring.status === "open" && setError?.code === "in-flight-task"
+			&& workerRole.current === old && workerRole.history.length === 1 && workerRole.history[0].session === old && workerRole.history[0].until === null
+			&& snapshots.snapshots.some((s) => s.sessionId === old && s.role === "worker" && s.duty === "职责 A：仅测试")
+			&& !snapshots.snapshots.some((s) => s.sessionId === replacement)
+			&& promptFor(old) === oldPromptBefore && promptFor(replacement) === ""
+			&& startDuring.task?.assigneeSessionId === old && startDuring.task?.status === "open");
+}
+
+// ---------------------------------------------------------------------------
+// 7d) duty snapshot corruption: existing 0-byte file is NOT an empty store
+// ---------------------------------------------------------------------------
+{
+	const snapA = { sessionId: "s-1", teamId: "t-1", teamName: "x", role: "w", duty: "A", boundAt: "2027-01-02T00:00:00.000Z" };
+	const validDoc = JSON.stringify({ schema: "dsh-team-agency/duty-snapshots-v2", snapshots: [snapA] }) + "\n";
+	const parseCode = (text) => { try { parseDutySnapshots(text); return "resolved"; } catch (error) { return error?.code; } };
+	const parsedEmpty = parseCode("");
+	const parsedDup = parseCode(JSON.stringify({ schema: "dsh-team-agency/duty-snapshots-v2", snapshots: [snapA, snapA] }) + "\n");
+	const parsedTrunc = parseCode(validDoc.slice(0, -1));
+	const parsedBadSchema = parseCode(JSON.stringify({ schema: "wrong", snapshots: [] }) + "\n");
+	const parsedOk = parseDutySnapshots(validDoc);
+	const host = makeHost();
+	const home = dir("duty-empty-home");
+	fs.writeFileSync(dutySnapshotsFilePath(home), "");
+	const sections = [];
+	const systemPrompt = { getSectionOrder: () => 600, section(spec) { sections.push(spec); return () => {}; } };
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home, now: () => 1_800_400_000_000, systemPrompt,
+	});
+	const boss = "de-boss", worker = "de-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "dutyempty", teamRoot: dir("duty-empty-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss, "职责：空文件测试");
+	const setRes = await runTeamAction({ core: rt.core, args: { team: "dutyempty", action: "set-role", role: "worker", sessionId: worker }, caller: boss });
+	const after = await rt.core.getTeam(team.id);
+	const wr = after.roles.find((r) => r.role === "worker");
+	const fileAfter = fs.readFileSync(dutySnapshotsFilePath(home), "utf8");
+	const spec = sections.find((s) => s.name === "team-agency:role-duty");
+	const promptAfter = spec.text({ agent: { id: worker, session: { id: worker } }, session: { id: worker } });
+	check("v2-duty-snapshots-corrupt-empty: parseDutySnapshots('') 不再当空库 → duty-snapshots-corrupt（只有文件缺失才是空库；重复 sessionId/缺末尾换行/错误 schema 同样 duty-snapshots-corrupt，合法文档可解析）；现存 0 字节快照文件时 team set-role → ok:false duty-inject-failed，名册零变更（worker vacant、history 0、duty 原样），快照文件保持 0 字节不被覆盖，prompt 为空", 
+		parsedEmpty === "duty-snapshots-corrupt" && parsedDup === "duty-snapshots-corrupt" && parsedTrunc === "duty-snapshots-corrupt" && parsedBadSchema === "duty-snapshots-corrupt" && parsedOk.snapshots.length === 1
+			&& setRes.ok === false && setRes.error?.code === "duty-inject-failed"
+			&& wr.current === null && wr.history.length === 0 && wr.duty === "职责：空文件测试"
+			&& fileAfter === "" && promptAfter === "");
 }
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nV2 TOOLS TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);

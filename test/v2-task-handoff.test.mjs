@@ -795,6 +795,127 @@ function makeRuntime(host, extra = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// 3c) stale submit facts: roster/tasks re-read INSIDE the submit lock; role lost -> reject zero write
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "st-boss", author = "st-author", replacement = "st-replace", helper = "st-helper";
+	for (const id of [boss, author, replacement, helper]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "stalehand", teamRoot: dir("stalehand-root") }, boss);
+	await rt.core.addRole(team.id, "old", boss);
+	await rt.core.addRole(team.id, "helper", boss);
+	await rt.core.setRole(team.id, "old", author, boss);
+	await rt.core.setRole(team.id, "helper", helper, boss);
+	const handoff = (args, who = boss) => runHandoffAction({ core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery, args: { team: "stalehand", ...args }, caller: who });
+	const agcContent = ["## Changed", "c", "## Verified", "v", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const release = Promise.withResolvers();
+	const held = rt.handoffStore.withLockedState(team.teamRoot, async () => { await release.promise; });
+	const pendingSubmit = handoff({ action: "submit", role: "old", content: agcContent }, author);
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	const swap = await rt.core.setRole(team.id, "old", replacement, boss);
+	const startDuring = await runTaskAction({
+		core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery,
+		args: { action: "start", team: "stalehand", role: "helper", brief: "new task while submit waits" }, caller: boss,
+	});
+	release.resolve();
+	await held;
+	const staleRes = await pendingSubmit;
+	const logExistsAfterStale = fs.existsSync(handoffLogFile(team.teamRoot));
+	const filesAfterStale = fs.existsSync(handoffDir(team.teamRoot)) ? fs.readdirSync(handoffDir(team.teamRoot)) : [];
+	const templateExistsAfterStale = fs.existsSync(handoffTemplatePath(team.teamRoot));
+	const freshSubmit = await handoff({ action: "submit", role: "old", content: agcContent }, replacement);
+	const stored = freshSubmit.ok === true ? fs.readFileSync(path.join(handoffDir(team.teamRoot), freshSubmit.fileName), "utf8") : "";
+	check("v2-handoff-stale-submit-facts: 持 handoffStore 锁让 submit 等待期间角色 old 作者→replacement 且新开任务（helper）；放锁后旧作者 submit 以 not-role-incumbent 拒绝（零内容/日志/模板写入）；新现任 replacement submit 成功，头部事实用锁内新鲜值（Current=replacement、Previous=旧作者、Open tasks 含新开任务）", 
+		swap.ok !== false && startDuring.ok === true && staleRes.ok === false && staleRes.error?.code === "not-role-incumbent"
+			&& logExistsAfterStale === false && filesAfterStale.length === 0 && templateExistsAfterStale === false
+			&& freshSubmit.ok === true && freshSubmit.facts?.current === replacement && freshSubmit.facts?.previous?.startsWith(`${author}（任期至 `)
+			&& freshSubmit.facts?.openTasks?.length === 1 && freshSubmit.facts.openTasks[0].taskId === startDuring.taskId
+			&& stored.includes(`- Current (author): ${replacement}`) && stored.includes(`- Previous: ${author}（任期至 `)
+			&& stored.includes(`- Open tasks: ${startDuring.taskId} helper（${helper}）since `));
+}
+
+// ---------------------------------------------------------------------------
+// 3d) submit log-append failure must remove the just-written content file (no orphan)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "lf-boss", worker = "lf-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "logfail", teamRoot: dir("logfail-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const contentV1 = ["## Changed", "v1 changed", "## Verified", "v1 verified", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const contentV2 = contentV1.replaceAll("v1", "v2");
+	const env = () => ({ core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery });
+	const first = await runHandoffAction({ ...env(), args: { team: "logfail", action: "submit", role: "worker", content: contentV1 }, caller: worker });
+	const logBefore = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const v1Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md");
+	const v1Bytes = fs.readFileSync(v1Path, "utf8");
+	const flakyStore = {
+		...rt.handoffStore,
+		update(teamRoot, mutator) {
+			return rt.handoffStore.update(teamRoot, (ctx) => mutator({
+				...ctx,
+				emit(fields) {
+					if (fields.type === "submit") throw Object.assign(new Error("EIO: injected log append failure"), { code: "EIO" });
+					return ctx.emit(fields);
+				},
+			}));
+		},
+	};
+	const failed = await runHandoffAction({
+		core: rt.core, handoffStore: flakyStore, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "logfail", action: "submit", role: "worker", content: contentV2 }, caller: worker,
+	});
+	const logAfter = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const v2Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md");
+	const orphanExists = fs.existsSync(v2Path);
+	const retry = await runHandoffAction({ ...env(), args: { team: "logfail", action: "submit", role: "worker", content: contentV2 }, caller: worker });
+	check("v2-handoff-log-append-failure: 内容文件写成功但日志 append 抛 EIO → submit 返回 ok:false error.code=EIO；本次新建的 handoff-h-1-v2.md 已清理（无孤儿），handoff-v2.jsonl 字节不变、v1 文件完好；随后重试成功且仍为 h-1 v2（版本不跳号）、digest=sha256(存储文档)", 
+		first.ok === true && failed.ok === false && failed.error?.code === "EIO" && orphanExists === false
+			&& logAfter === logBefore && fs.readFileSync(v1Path, "utf8") === v1Bytes
+			&& retry.ok === true && retry.handoffId === "h-1" && retry.version === 2 && retry.digest === sha256(fs.readFileSync(v2Path, "utf8")));
+}
+
+// ---------------------------------------------------------------------------
+// 3e) template update policy: no side effects on corrupt log; exact old-template matching (no trim)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "ts-boss", w1 = "ts-w1", w2 = "ts-w2";
+	for (const id of [boss, w1, w2]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const agc = ["## Changed", "c", "## Verified", "v", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const env = () => ({ core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery });
+	// (a) existing corrupt log + old built-in template -> handoff-corrupt, template untouched, no content file
+	const teamCorrupt = await rt.core.createTeam({ name: "tplcorrupt", teamRoot: dir("tpl-corrupt-root") }, boss);
+	await rt.core.addRole(teamCorrupt.id, "worker", boss);
+	await rt.core.setRole(teamCorrupt.id, "worker", w1, boss);
+	fs.mkdirSync(path.dirname(handoffTemplatePath(teamCorrupt.teamRoot)), { recursive: true });
+	fs.writeFileSync(handoffTemplatePath(teamCorrupt.teamRoot), legacyHandoffTemplateText());
+	fs.mkdirSync(handoffDir(teamCorrupt.teamRoot), { recursive: true });
+	fs.writeFileSync(handoffLogFile(teamCorrupt.teamRoot), "not-json\n");
+	const resCorrupt = await runHandoffAction({ ...env(), args: { team: "tplcorrupt", action: "submit", role: "worker", content: agc }, caller: w1 });
+	const tmplAfterCorrupt = fs.readFileSync(handoffTemplatePath(teamCorrupt.teamRoot), "utf8");
+	const corruptDirFiles = fs.readdirSync(handoffDir(teamCorrupt.teamRoot)).sort();
+	// (b) old built-in template with 4 leading spaces is a modification -> custom-kept, never overwritten
+	const teamSpace = await rt.core.createTeam({ name: "tplspace", teamRoot: dir("tpl-space-root") }, boss);
+	await rt.core.addRole(teamSpace.id, "worker", boss);
+	await rt.core.setRole(teamSpace.id, "worker", w2, boss);
+	fs.mkdirSync(path.dirname(handoffTemplatePath(teamSpace.teamRoot)), { recursive: true });
+	const spacedTemplate = `    ${legacyHandoffTemplateText()}`;
+	fs.writeFileSync(handoffTemplatePath(teamSpace.teamRoot), spacedTemplate);
+	const resSpace = await runHandoffAction({ ...env(), args: { team: "tplspace", action: "submit", role: "worker", content: agc }, caller: w2 });
+	const tmplAfterSpace = fs.readFileSync(handoffTemplatePath(teamSpace.teamRoot), "utf8");
+	check("v2-handoff-template-no-side-effect: 既有损坏 handoff-v2.jsonl + 旧内置模板 → submit 失败 handoff-corrupt，模板逐字未被升级、无内容文件（日志校验先于模板升级；失败零副作用）；旧内置模板首行仅前置 4 空格的修改版 → 不判 upgraded，custom-kept、文件逐字保留、warning；均非 trim 归一", 
+		resCorrupt.ok === false && resCorrupt.error?.code === "handoff-corrupt" && tmplAfterCorrupt === legacyHandoffTemplateText() && corruptDirFiles.join(",") === "handoff-v2.jsonl"
+			&& resSpace.ok === true && resSpace.templateStatus === "custom-kept" && resSpace.templateUpdated === false && typeof resSpace.warning === "string" && resSpace.warning.includes("未覆盖")
+			&& tmplAfterSpace === spacedTemplate);
+}
+
+// ---------------------------------------------------------------------------
 // 4) teamId isolation across delete + same-name/same-teamRoot recreation
 // ---------------------------------------------------------------------------
 {
