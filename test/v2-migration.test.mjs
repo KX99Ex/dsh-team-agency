@@ -324,6 +324,54 @@ check("v2-migrate-post-roster-tasks: 迁移后 roster get（coordinator 可读�
 		results.every((entry) => entry.ok) && dupFirst === "invalid-legacy-team" && !fs.existsSync(path.join(homeDup, "teams-v2.json")));
 }
 
+// ---------------------------------------------------------------------------
+// 8) review fix: concurrent migration publishes with atomic no-replace; the
+//    first publisher's teams-v2 bytes and team ids are never overwritten.
+// ---------------------------------------------------------------------------
+{
+	const wsRace = dir("collision-ws");
+	const homeRace = dir("mig-collision-home");
+	const raceCoord = "s-race-coord", raceWorker = "s-race-worker";
+	const raceFixture = {
+		policy: {
+			pairs: [{ a: "s-a", b: "s-b" }],
+			teams: [{
+				name: "raceteam", workspace: wsRace, createdAt: 1_790_000_000_000,
+				roles: [
+					{ role: "coordinator", current: raceCoord, history: [{ session: raceCoord, from: 1_790_000_000_000, until: null }] },
+					{ role: "worker", current: raceWorker, history: [{ session: raceWorker, from: 1_790_000_000_000, until: null }] },
+				],
+			}],
+		},
+	};
+	const racePolicyBytes = Buffer.from(JSON.stringify(raceFixture, null, 2) + "\n", "utf8");
+	fs.writeFileSync(path.join(homeRace, "policy.json"), racePolicyBytes);
+	const raceTarget = path.join(homeRace, "teams-v2.json");
+	let bRuntime = null, bBytes = null, bId = null, hookCalls = 0, hookSawNoTarget = false;
+	// A writes/fsyncs/closes its temp file, passes its own exists check, then
+	// pauses at the publish boundary; B (a real runtime) migrates the same home
+	// to completion; A resumes and must not overwrite B.
+	const resultA = migrateLegacyTeams({
+		home: homeRace,
+		beforePublish: ({ target }) => {
+			hookCalls += 1;
+			hookSawNoTarget = !fs.existsSync(target);
+			bRuntime = makeRuntime(host, homeRace);
+			bBytes = fs.readFileSync(target);
+			bId = JSON.parse(bBytes.toString()).teams[0].id;
+		},
+	});
+	const afterBytes = fs.readFileSync(raceTarget);
+	const tmpLeftovers = fs.readdirSync(homeRace).filter((name) => name.startsWith("teams-v2.json.tmp-"));
+	const bTeams = bRuntime === null ? [] : await bRuntime.core.listTeams();
+	check("v2-migrate-concurrent-no-replace: A 写完 fsync/close 并通过 exists 检查后、发布前暂停；B 真实 createV2Runtime 同 home 完成迁移 → A 放行后以 hard-link no-replace 发布遇 EEXIST：A 返回 migrated=false/reason=already-initialized，不覆盖 B 的 teams-v2（字节不变、team id 仍 B 的 UUID）；B runtime core.listTeams 读到该 id；A 临时文件已清理；旧 policy 字节不变",
+		hookCalls === 1 && hookSawNoTarget === true && bRuntime !== null && bBytes !== null && bId !== null
+			&& resultA.migrated === false && resultA.reason === "already-initialized"
+			&& afterBytes.equals(bBytes) && JSON.parse(afterBytes.toString()).teams[0].id === bId
+			&& bTeams.length === 1 && bTeams[0].id === bId && tmpLeftovers.length === 0
+			&& fs.readFileSync(path.join(homeRace, "policy.json")).equals(racePolicyBytes));
+}
+
 const failed = checks.filter((entry) => !entry.ok);
 for (const entry of failed) console.log(`FAIL: ${entry.label}`);
 console.log(`V2 MIGRATION TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);

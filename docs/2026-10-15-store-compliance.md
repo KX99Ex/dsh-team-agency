@@ -38,7 +38,7 @@
 
 ## 四、失败边界（摘要）
 
-- 迁移写前校验：teamRoot 唯一性在 `<workspace>/team/<name>` 映射后检查（共享 workspace 不同队名映射到不同根可迁移；映射后同根 fail-closed）；coordinator 必须非空缺；在任角色必须恰有一条与 current 匹配的未关闭 history，vacant 不得有未关闭 history，current 不得为空白/未 trim；最终文档再过 v2 读取同款严格 shape 校验；失败→`invalid-legacy-team` 等且不写 `teams-v2.json`（不产毒化文件）。
+- 迁移写前校验：teamRoot 唯一性在 `<workspace>/team/<name>` 映射后检查（共享 workspace 不同队名映射到不同根可迁移；映射后同根 fail-closed）；coordinator 必须非空缺；在任角色必须恰有一条与 current 匹配的未关闭 history，vacant 不得有未关闭 history，current 不得为空白/未 trim；最终文档再过 v2 读取同款严格 shape 校验；失败→`invalid-legacy-team` 等且不写 `teams-v2.json`（不产毒化文件）。迁移发布用 **hard-link no-replace**（`linkSync(tmp, target)`；目标已存在→EEXIST：丢弃 tmp、返回 already-initialized、保留先提交者的 teams-v2 字节/UUID；无 exists→rename 覆盖窗口；并发回归 `v2-migrate-concurrent-no-replace`）。
 - 存储损坏 fail-closed：`teams-v2.json`（`store-corrupt`）、`auth-v2.json`（`auth-v2-corrupt`）、`duty-snapshots-v2.json`、`tasks-v2.jsonl`（`tasks-v2-corrupt`）、`handoff-v2.jsonl`（`handoff-corrupt`）、`blocks-v2.json`（`blocks-v2-corrupt`）；解析器严格校验字段/时间戳/引用关系，不猜测。旧 `policy.json` 损坏时不写 `teams-v2.json`（`invalid-legacy-policy`/`invalid-legacy-team`）。
 - 原子写：`teams-v2.json`/授权/快照经 tmp + fsync + rename；task/handoff 日志经“旧内容+新行 → 临时文件 wx → 单次 write 全字节校验（短写抛 `short-write`）→ fsync → close → rename”，失败只清理临时文件、原日志字节不变。handoff 正文文件同样校验短写。
 - 删除：`team_agency_team delete` 经宿主 `userQuestions` 人工确认（`确认删除/取消`；独立超时/abort/迟到忽略），确认期任何团队变更→`team-changed` 零删除；teamRoot 旧文件不删。
@@ -85,4 +85,4 @@
 
 ## 七、现行验证（隔离 DSH_HOME）
 
-`npm run test:all`（= `npm test` = `npm run test:v2`，6 个纯 Node 套件）：`test/v2-team-core.test.mjs` **31/31**、`test/v2-tools.test.mjs` **80/80**、`test/v2-task-handoff.test.mjs` **55/55**、`test/v2-migration.test.mjs` **12/12**、`test/v2-create-form.test.mjs` **3/3**、`test/v2-entry.test.mjs` **3/3** —— 共 **184** 项断言，全绿（pre/post commit 日志见 `D:\HarnessWorkspace\Team_Lanyi\t-186\tmp\` 与 `docs/verification-log.md`）。0.10.2 版本 `package.json` = `0.10.2`；未发布 npm、未打 tag、未装 live。
+`npm run test:all`（= `npm test` = `npm run test:v2`，6 个纯 Node 套件）：`test/v2-team-core.test.mjs` **31/31**、`test/v2-tools.test.mjs` **80/80**、`test/v2-task-handoff.test.mjs` **55/55**、`test/v2-migration.test.mjs` **13/13**、`test/v2-create-form.test.mjs` **3/3**、`test/v2-entry.test.mjs` **3/3** —— 共 **185** 项断言，全绿（pre/post commit 日志见 `D:\HarnessWorkspace\Team_Lanyi\t-186\tmp\` 与 `docs/verification-log.md`）。0.10.2 版本 `package.json` = `0.10.2`；未发布 npm、未打 tag、未装 live。
