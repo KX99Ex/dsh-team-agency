@@ -11,6 +11,7 @@ import { runTaskAction, formatTaskResult, verifyAssigneeUnavailable } from "../l
 import { createHandoffStore, parseHandoffEvents, handoffTemplatePath, handoffLogFile, handoffDir, HANDOFF_HARD_SECTIONS, HANDOFF_SOFT_SECTIONS, HANDOFF_TEMPLATE_MARKER, legacyHandoffTemplateText, handoffTemplateText } from "../lib/v2/handoff-store.js";
 import { runHandoffAction, formatHandoffResult, parseHandoffSections } from "../lib/v2/handoff-tools.js";
 import { runStatus, formatStatusResult } from "../lib/v2/status.js";
+import { runSend } from "../lib/v2/send.js";
 
 const checks = [];
 function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log(`${ok ? "PASS" : "FAIL"}  ${label}`); }
@@ -1209,6 +1210,227 @@ function makeRuntime(host, extra = {}) {
 			&& handState.handoffs.find((h) => h.handoffId === newSubmit.handoffId).teamId === teamB.id);
 }
 
+// ---------------------------------------------------------------------------
+// 5) Step 3a: task activity event (persisted lastActiveAt, strict parser)
+// ---------------------------------------------------------------------------
+{
+	const startEvt = { seq: 1, type: "start", taskId: "t-1", teamId: "team-a", team: "ta", assigneeRole: "w", assigneeSessionId: "s-w", startedAt: "2027-01-02T00:00:00.000Z", brief: "b" };
+	const actEvt = { seq: 2, type: "activity", taskId: "t-1", teamId: "team-a", sessionId: "s-w", at: "2027-01-02T00:05:00.000Z" };
+	const text = (events) => events.map((event) => JSON.stringify(event)).join("\n") + "\n";
+	const parsed = parseTaskEvents(text([startEvt, actEvt]));
+	const corruptCode = (events) => { try { parseTaskEvents(text(events)); return "resolved"; } catch (error) { return error?.code; } };
+	const wrongSession = corruptCode([startEvt, { ...actEvt, sessionId: "s-other" }]);
+	const wrongTeam = corruptCode([startEvt, { ...actEvt, teamId: "team-b" }]);
+	const unknownTask = corruptCode([startEvt, { ...actEvt, taskId: "t-9" }]);
+	const badAt = corruptCode([startEvt, { ...actEvt, at: "not-a-date" }]);
+	const extraField = corruptCode([startEvt, { ...actEvt, extra: 1 }]);
+	const afterDone = corruptCode([startEvt, { seq: 2, type: "done", taskId: "t-1", teamId: "team-a", sessionId: "s-w", at: "2027-01-02T00:04:00.000Z", result: "r" }, { ...actEvt, seq: 3 }]);
+	check("v2-task-activity-event: activity 事件 append-only 严格解析——start+activity 后 derived task.lastActiveAt=activity.at（初始=startedAt），seq 连续、事件 2 条；错误 sessionId / 错误 teamId / 引用未知任务 / 非法 at / 未知字段 / 终态后再 activity 均 tasks-v2-corrupt", 
+		parsed.tasks.length === 1 && parsed.tasks[0].lastActiveAt === actEvt.at && parsed.tasks[0].status === "open" && parsed.events.length === 2
+			&& parsed.events[1].type === "activity" && parsed.events[1].seq === 2
+			&& wrongSession === "tasks-v2-corrupt" && wrongTeam === "tasks-v2-corrupt" && unknownTask === "tasks-v2-corrupt"
+			&& badAt === "tasks-v2-corrupt" && extraField === "tasks-v2-corrupt" && afterDone === "tasks-v2-corrupt");
+}
+
+// ---------------------------------------------------------------------------
+// 6) Step 3a: task watchdog — only assignee's own send refreshes; per-cycle
+//    reminders to coordinator with session readings; done stops; timer dispose
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_800_000_000;
+	const timers = [];
+	const cleared = [];
+	const setTimer = (fn, ms) => { const handle = { fn, ms, cleared: false }; timers.push(handle); return handle; };
+	const clearTimer = (handle) => { if (handle) { handle.cleared = true; cleared.push(handle); } };
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("wd-home"), now: () => clock,
+		watchdogMinutes: 10, watchdogGraceMs: 5000, watchdogPollIntervalMs: 1000, setTimer, clearTimer,
+	});
+	const boss = "wd-boss", worker = "wd-worker", other = "wd-other";
+	for (const id of [boss, worker, other]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.observe(worker, { contextPressure: 42, sessionListMetadata: { lastPromptAt: clock } }, { cwd: DEFAULT_CWD });
+	const team = await rt.core.createTeam({ name: "wd", teamRoot: dir("wd-root") }, boss);
+	for (const role of ["worker", "other"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	await rt.core.setRole(team.id, "other", other, boss);
+	const env = { core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
+	const readTask = (id) => parseTaskEvents(fs.readFileSync(tasksV2FilePath(team.teamRoot), "utf8")).tasks.find((task) => task.taskId === id);
+	const start1 = await runTaskAction({ ...env, args: { action: "start", team: "wd", role: "worker", brief: "watchdog task" }, caller: boss });
+	const startedMs = Date.parse(start1.task.startedAt);
+	const wd = rt.watchdog;
+	await wd.start();
+	const timersAfterStart = timers.length;
+	const boss0 = host.live.get(boss).followups.length;
+	const initialTask = readTask(start1.taskId);
+	// before period: no reminder
+	clock = startedMs + 4000;
+	await wd.tick();
+	const bossAt4s = host.live.get(boss).followups.length;
+	// at 10 minutes (cycle 1): one reminder with task/role/session/readings
+	clock = startedMs + 10 * 60_000;
+	await wd.tick();
+	const bossAfterR1 = host.live.get(boss).followups.length;
+	const msg1 = host.live.get(boss).followups.at(-1)?.content?.[0]?.text ?? "";
+	const r1 = wd.readingsFor(team.id).find((entry) => entry.taskId === start1.taskId);
+	const st = await runStatus({ core: rt.core, taskStore: rt.taskStore, args: { team: "wd" }, caller: boss, agents: host.agents, watchdog: rt.watchdog, blockStore: rt.blockStore });
+	const stText = formatStatusResult(st);
+	// same cycle again: no second reminder
+	clock = startedMs + 10 * 60_000 + 60_000;
+	await wd.tick();
+	const bossAfterR1Extra = host.live.get(boss).followups.length;
+	// coordinator probe does NOT refresh lastActiveAt
+	const probe = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "wd", role: "worker", message: "probe" }, sender: boss });
+	const afterProbe = readTask(start1.taskId);
+	// another member's send to assignee does NOT refresh
+	const otherSend = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "wd", role: "worker", message: "from other" }, sender: other });
+	const afterOther = readTask(start1.taskId);
+	// at 20 minutes (cycle 2): second reminder
+	clock = startedMs + 20 * 60_000;
+	await wd.tick();
+	const bossAfterR2 = host.live.get(boss).followups.length;
+	const msg2 = host.live.get(boss).followups.at(-1)?.content?.[0]?.text ?? "";
+	const r2 = wd.readingsFor(team.id).find((entry) => entry.taskId === start1.taskId);
+	// assignee's own send (even to a non-coordinator role) refreshes lastActiveAt (persisted activity)
+	clock = startedMs + 25 * 60_000;
+	const workerSend = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "wd", role: "other", message: "from worker" }, sender: worker });
+	const afterActivity = readTask(start1.taskId);
+	const activityEvents1 = parseTaskEvents(fs.readFileSync(tasksV2FilePath(team.teamRoot), "utf8")).events.filter((event) => event.type === "activity");
+	// next reminder is 35 min (25+10), NOT 30 min
+	clock = startedMs + 30 * 60_000;
+	await wd.tick();
+	const bossAt30 = host.live.get(boss).followups.length;
+	clock = startedMs + 35 * 60_000;
+	await wd.tick();
+	const bossAfterR3 = host.live.get(boss).followups.length;
+	const msg3 = host.live.get(boss).followups.at(-1)?.content?.[0]?.text ?? "";
+	const r3 = wd.readingsFor(team.id).find((entry) => entry.taskId === start1.taskId);
+	// second assignee send resets again
+	clock = startedMs + 40 * 60_000;
+	const workerSend2 = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "wd", role: "other", message: "second" }, sender: worker });
+	const afterActivity2 = readTask(start1.taskId);
+	// done stops watchdog reminders (and notification is the only extra boss followup)
+	clock = startedMs + 45 * 60_000;
+	const done = await runTaskAction({ ...env, args: { action: "done", team: "wd", taskId: start1.taskId, result: "done" }, caller: worker });
+	const bossAfterDoneNotify = host.live.get(boss).followups.length;
+	clock = startedMs + 20 * 60_000 * 3;
+	await wd.tick();
+	const bossAfterDoneTick = host.live.get(boss).followups.length;
+	const readingsAfterDone = wd.readingsFor(team.id);
+	// dispose clears the poll timer
+	const liveTimersBeforeDispose = timers.filter((handle) => !handle.cleared).length;
+	wd.dispose();
+	const timersAfterDispose = timers.length;
+	await wd.tick();
+	const timersAfterDisposeTick = timers.length;
+	check("v2-task-watchdog-cycle: open 任务从 start 起、lastActiveAt=startedAt；看门狗 10 分钟周期（测试时钟/假定时器）——10/20 分钟各经 delivery 提醒 coordinator 一次（含 taskId/角色/绑定 session/已持续/距上次活跃/提醒次数/存活·运行态·最近活动·上下文水位读数）；同周期再 tick 不重复；coordinator probe 与 other→assignee 均不刷新 lastActiveAt；assignee 自己 send（发给非 coordinator 也算）追加持久 activity 并重置周期（30 分钟不提醒、35 分钟第 3 次）；done 后不再提醒且 readings 清空；dispose 清理定时器且不再排新定时器", 
+		initialTask.lastActiveAt === start1.task.startedAt && timersAfterStart >= 1 && bossAt4s === boss0
+			&& bossAfterR1 === boss0 + 1 && msg1.includes("任务看门狗提醒") && msg1.includes(start1.taskId) && msg1.includes("角色：worker") && msg1.includes(`绑定会话：${worker}`) && msg1.includes("已持续：10.0 分钟") && msg1.includes("距上次活跃：10.0 分钟") && msg1.includes("提醒次数：第 1 次") && msg1.includes("存活=存活") && msg1.includes("运行态=idle") && msg1.includes("上下文水位=42") && msg1.includes("最近活动=")
+			&& r1?.reminderCount === 1 && r1?.lastActiveAt === start1.task.startedAt && r1?.lastReminderAt === new Date(startedMs + 10 * 60_000).toISOString() && r1?.nextRemindAt === new Date(startedMs + 20 * 60_000).toISOString()
+			&& st.ok === true && st.teams[0].openTasks[0].lastActiveAt === start1.task.startedAt && st.teams[0].openTasks[0].reminderCount === 1 && st.teams[0].openTasks[0].nextRemindAt === new Date(startedMs + 20 * 60_000).toISOString() && stText.includes("任务看门狗：已接入（周期 10 分钟") && stText.includes("提醒 1 次；下次提醒")
+			&& bossAfterR1Extra === bossAfterR1
+			&& probe.ok === true && afterProbe.lastActiveAt === start1.task.startedAt && otherSend.ok === true && afterOther.lastActiveAt === start1.task.startedAt
+			&& bossAfterR2 === bossAfterR1 + 1 && msg2.includes("提醒次数：第 2 次") && r2?.reminderCount === 2
+			&& workerSend.ok === true && afterActivity.lastActiveAt === new Date(startedMs + 25 * 60_000).toISOString() && activityEvents1.length === 1 && activityEvents1[0].sessionId === worker && activityEvents1[0].taskId === start1.taskId
+			&& bossAt30 === bossAfterR2 && bossAfterR3 === bossAfterR2 + 1 && msg3.includes("提醒次数：第 3 次") && r3?.reminderCount === 3 && r3?.lastActiveAt === new Date(startedMs + 25 * 60_000).toISOString() && r3?.nextRemindAt === new Date(startedMs + 45 * 60_000).toISOString()
+			&& workerSend2.ok === true && afterActivity2.lastActiveAt === new Date(startedMs + 40 * 60_000).toISOString()
+			&& done.ok === true && done.task.status === "done" && bossAfterDoneTick === bossAfterDoneNotify && readingsAfterDone.length === 0
+			&& liveTimersBeforeDispose >= 1 && timersAfterDispose === timersAfterDisposeTick && wd.running === false && timers.every((handle) => handle.cleared));
+}
+
+// ---------------------------------------------------------------------------
+// 6b) watchdog restart recovery: cleanup catch-up reminder AFTER startup grace, once
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_900_000_000;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("wdr-home"), now: () => clock, watchdogMinutes: 10, watchdogGraceMs: 5000, watchdogPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "wdr-boss", worker = "wdr-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "wdr", teamRoot: dir("wdr-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const start = await runTaskAction({ core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery, args: { action: "start", team: "wdr", role: "worker", brief: "restart task" }, caller: boss });
+	const startedMs = Date.parse(start.task.startedAt);
+	const boss0 = host.live.get(boss).followups.length;
+	// restart at lastActive+25min: overdue (cycle 2), but must wait for startup grace then catch up ONCE
+	clock = startedMs + 25 * 60_000;
+	const rt2 = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: rt.home, now: () => clock, watchdogMinutes: 10, watchdogGraceMs: 5000, watchdogPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	await rt2.watchdog.start();
+	const bossDuringGrace = host.live.get(boss).followups.length;
+	const rGrace = rt2.watchdog.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+	clock = startedMs + 25 * 60_000 + 5000;
+	await rt2.watchdog.tick();
+	const bossAfterCatchup = host.live.get(boss).followups.length;
+	const catchupMsg = host.live.get(boss).followups.at(-1)?.content?.[0]?.text ?? "";
+	const rAfterCatchup = rt2.watchdog.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+	await rt2.watchdog.tick();
+	const bossAfterCatchupExtra = host.live.get(boss).followups.length;
+	// next aligned boundary is startedAt+30min (cycle 3) — NOT grace+10min
+	clock = startedMs + 30 * 60_000;
+	await rt2.watchdog.tick();
+	const bossAfterNextBoundary = host.live.get(boss).followups.length;
+	const msgNext = host.live.get(boss).followups.at(-1)?.content?.[0]?.text ?? "";
+	check("v2-task-watchdog-restart-grace: 重启后从 tasks-v2 的 open 任务+lastActiveAt 恢复；已超时 25 分钟的任务在启动宽限内（默认 5s，测试注入）不提醒（nextRemindAt=graceUntil）；宽限到期后只补一次提醒（提醒次数第 1 次，非按错过周期连发）；同周期再 tick 不重复；下一次提醒回到对齐周期边界 startedAt+30min（第 2 次）", 
+		rt2.watchdog.minutes === 10 && rt2.watchdog.graceMs === 5000
+			&& bossDuringGrace === boss0 && rGrace?.inStartupGrace === true && rGrace?.reminderCount === 0 && rGrace?.nextRemindAt === new Date(startedMs + 25 * 60_000 + 5000).toISOString()
+			&& bossAfterCatchup === boss0 + 1 && catchupMsg.includes("提醒次数：第 1 次") && catchupMsg.includes("已持续：25.1 分钟") && rAfterCatchup?.reminderCount === 1 && rAfterCatchup?.lastReminderAt === new Date(startedMs + 25 * 60_000 + 5000).toISOString() && rAfterCatchup?.nextRemindAt === new Date(startedMs + 30 * 60_000).toISOString()
+			&& bossAfterCatchupExtra === bossAfterCatchup
+			&& bossAfterNextBoundary === bossAfterCatchup + 1 && msgNext.includes("提醒次数：第 2 次"));
+}
+
+// ---------------------------------------------------------------------------
+// 6c) watchdog reminder delivery failure: recorded, retried next poll, never marks task done
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_950_000_000;
+	const baseRt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("wdf-home"), now: () => clock, watchdogMinutes: 10, watchdogGraceMs: 0, watchdogPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "wdf-boss", worker = "wdf-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await baseRt.core.createTeam({ name: "wdf", teamRoot: dir("wdf-root") }, boss);
+	await baseRt.core.addRole(team.id, "worker", boss);
+	await baseRt.core.setRole(team.id, "worker", worker, boss);
+	const start = await runTaskAction({ core: baseRt.core, taskStore: baseRt.taskStore, delivery: baseRt.delivery, agents: host.agents, sessionQuery: host.sessionQuery, args: { action: "start", team: "wdf", role: "worker", brief: "failure task" }, caller: boss });
+	const startedMs = Date.parse(start.task.startedAt);
+	let failNext = true;
+	const flakyDelivery = {
+		...baseRt.delivery,
+		async ensureLive(id, opts) {
+			if (id === boss && failNext) return { ok: false, reason: "resume-failed", detail: "injected watchdog delivery failure" };
+			return baseRt.delivery.ensureLive(id, opts);
+		},
+	};
+	clock = startedMs + 10 * 60_000;
+	const rtFail = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: baseRt.home, now: () => clock, delivery: flakyDelivery,
+		watchdogMinutes: 10, watchdogGraceMs: 0, watchdogPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss0 = host.live.get(boss).followups.length;
+	await rtFail.watchdog.start();
+	const bossAfterFail = host.live.get(boss).followups.length;
+	const rFail = rtFail.watchdog.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+	const taskAfterFail = parseTaskEvents(fs.readFileSync(tasksV2FilePath(team.teamRoot), "utf8")).tasks.find((task) => task.taskId === start.taskId);
+	failNext = false;
+	await rtFail.watchdog.tick();
+	const bossAfterRetry = host.live.get(boss).followups.length;
+	const rRetry = rtFail.watchdog.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+	const taskAfterRetry = parseTaskEvents(fs.readFileSync(tasksV2FilePath(team.teamRoot), "utf8")).tasks.find((task) => task.taskId === start.taskId);
+	check("v2-task-watchdog-delivery-failure: 提醒投递失败（ensureLive refused）不崩溃、不把任务当 done/abandoned（仍 open）；失败记录 lastError 且不计提醒次数、不标记本周期已提醒；下一次轮询重试成功，提醒次数=1、lastError 清空、任务仍 open", 
+		bossAfterFail === boss0 && rFail?.reminderCount === 0 && typeof rFail?.lastError === "string" && rFail.lastError.includes("resume-failed") && taskAfterFail?.status === "open"
+			&& bossAfterRetry === boss0 + 1 && rRetry?.reminderCount === 1 && rRetry?.lastError === null && taskAfterRetry?.status === "open");
+}
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nV2 TASK/HANDOFF TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
 if (failed.length > 0) {

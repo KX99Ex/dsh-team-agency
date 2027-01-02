@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { apply } from "../lib/index.js";
-import { createV2Runtime, isV2Enabled, resolveV2Home } from "../lib/v2/plugin.js";
+import { createV2Runtime, applyV2, isV2Enabled, resolveV2Home } from "../lib/v2/plugin.js";
 import { createAuthV2Store, authV2FilePath, isAuthorizedByGrants } from "../lib/v2/auth-v2.js";
 import { runSend, formatSendResult } from "../lib/v2/send.js";
 import { runPhone, formatPhoneResult, parsePhoneAnswer, PHONE_AUTH_OPTIONS } from "../lib/v2/phone.js";
@@ -15,6 +15,8 @@ import { runSummonV2 } from "../lib/v2/summon.js";
 import { runStatus, formatStatusResult, v2HelpText } from "../lib/v2/status.js";
 import { createDutySnapshotStore, createRoleDutyInjector, parseDutySnapshots, dutySnapshotsFilePath } from "../lib/v2/duty.js";
 import { runTaskAction } from "../lib/v2/task-tools.js";
+import { runHandoffAction } from "../lib/v2/handoff-tools.js";
+import { parseBlockState, blocksV2FilePath } from "../lib/v2/block-store.js";
 
 const checks = [];
 function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log(`${ok ? "PASS" : "FAIL"}  ${label}`); }
@@ -1016,9 +1018,9 @@ function answerFor(selected, calls) {
 	const worker = alphaCard.roles.find((r) => r.role === "worker");
 	const helper = alphaCard.roles.find((r) => r.role === "helper");
 	const vacant = alphaCard.roles.find((r) => r.role === "vacant-role");
-	check("v2-status-card: 我所在 team 的角色/现任/vacant 与活/冷（worker s-a 活、helper s-b 冷、vacant-role vacant）；含看门狗/水位占位说明；不含旧 pending/forensics/形态/alerting；指定 team 可读；不存在 team-not-found；非成员为空提示",
+	check("v2-status-card: 我所在 team 的角色/现任/vacant 与活/冷（worker s-a 活、helper s-b 冷、vacant-role vacant）；任务看门狗读数已接入（3a）、上下文水位仍占位、显示禁言中的角色（无）；不含旧 pending/forensics/形态/alerting；指定 team 可读；不存在 team-not-found；非成员为空提示",
 		full.ok === true && full.kind === "full" && alphaCard !== undefined && worker?.current === "s-a" && worker?.live === true && helper?.current === "s-b" && helper?.live === false && vacant?.vacant === true
-			&& text.includes("任务看门狗：未接入（第三步）") && text.includes("上下文水位：未接入（第三步）") && text.includes("vacant（空缺）") && text.includes("[活]") && text.includes("[冷]")
+			&& text.includes("任务看门狗：已接入（周期 10 分钟") && text.includes("上下文水位：未接入（第三步）") && text.includes("禁言中的角色：（无）") && text.includes("vacant（空缺）") && text.includes("[活]") && text.includes("[冷]")
 			&& !text.includes("forensics") && !text.includes("pending") && !text.includes("形态") && !text.includes("alerting")
 			&& specified.ok === true && specified.teams.length === 1 && specified.teams[0].name === "beta"
 			&& nobody.ok === true && nobody.teams.length === 0 && formatStatusResult(nobody).includes("不是任何团队的现任成员")
@@ -1300,6 +1302,225 @@ function answerFor(selected, calls) {
 			&& wr.current === null && wr.history.length === 0 && wr.duty === "职责：空文件测试"
 			&& fileAfter === "" && promptAfter === "");
 }
+// ---------------------------------------------------------------------------
+// 9) Step 3a: send rate limiting (send only, per sender, per target, before ensureLive)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_500_000_000;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("rl-home"), now: () => clock, sendRateLimit: { limit: 3, windowMs: 60_000 },
+	});
+	const boss = "rl-boss", worker = "rl-worker", helper = "rl-helper", cold = "rl-cold";
+	for (const id of [boss, worker, helper]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.addRecord(cold); // cold target: must never be resumed for a rate-limited target
+	const team = await rt.core.createTeam({ name: "rl", teamRoot: dir("rl-root") }, boss);
+	for (const role of ["worker", "helper", "cold"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	await rt.core.setRole(team.id, "helper", helper, boss);
+	await rt.core.setRole(team.id, "cold", cold, boss);
+	const send = (sender, args) => runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "rl", ...args }, sender });
+	const w0 = host.live.get(worker).followups.length, h0 = host.live.get(helper).followups.length, b0 = host.live.get(boss).followups.length;
+	const c1 = await send(boss, { role: "worker", message: "c1" });
+	const wAfterC1 = host.live.get(worker).followups.length;
+	const c2 = await send(boss, { roles: ["worker", "helper", "cold"], message: "c2" });
+	const wAfterC2 = host.live.get(worker).followups.length, hAfterC2 = host.live.get(helper).followups.length;
+	const c3 = await send(boss, { role: "worker", message: "c3" });
+	const wAfterC3 = host.live.get(worker).followups.length;
+	const workerSend = await send(worker, { role: "coordinator", message: "hi from worker" });
+	const bAfterWorkerSend = host.live.get(boss).followups.length;
+	clock += 60_001;
+	const c4 = await send(boss, { role: "worker", message: "c4" });
+	const wAfterC4 = host.live.get(worker).followups.length;
+	const exhaust1 = await send(boss, { role: "helper", message: "c5" });
+	const hAfterExhaust1 = host.live.get(helper).followups.length;
+	const exhaust2 = await send(boss, { role: "worker", message: "c6" });
+	const wAfterExhaust2 = host.live.get(worker).followups.length;
+	const blockedSend = await send(boss, { role: "helper", message: "c7" });
+	const hAfterBlockedSend = host.live.get(helper).followups.length;
+	const helperBeforeTask = host.live.get(helper).followups.length;
+	const startAfter = await runTaskAction({ core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery, args: { action: "start", team: "rl", role: "helper", brief: "task not rate limited" }, caller: boss });
+	const hAfterTaskStart = host.live.get(helper).followups.length;
+	check("v2-send-rate-limit: 仅 send 按发送方 session 滑动窗口限速（配置 3/60s）；逐目标扣费——coordinator 先 1 对 1 消耗 1，再 roles[worker,helper,cold]：worker/helper delivered（第 2/3 次），cold 第 4 次 refused(reason=rate-limited) 且未 resume/未唤醒；1 对 1 超限同样 refused rate-limited 且目标 followup 不增；每 sender 独立（worker 配额未用可发）；窗口滚过后恢复；task.start 不受 send 限速影响（仍投递）", 
+		rt.rateLimiter.limit === 3 && rt.rateLimiter.windowMs === 60_000
+			&& c1.ok === true && c1.delivered === 1 && c1.results[0].status === "delivered"
+			&& c2.ok === true && c2.delivered === 2 && c2.refused === 1 && c2.results[0].status === "delivered" && c2.results[1].status === "delivered" && c2.results[2].status === "refused" && c2.results[2].reason === "rate-limited" && c2.results[2].role === "cold"
+			&& host.resumeCalls.length === 0 && wAfterC1 === w0 + 1 && wAfterC2 === w0 + 2 && hAfterC2 === h0 + 1
+			&& c3.ok === false && c3.delivered === 0 && c3.refused === 1 && c3.results[0].status === "refused" && c3.results[0].reason === "rate-limited" && wAfterC3 === w0 + 2
+			&& workerSend.ok === true && workerSend.delivered === 1 && bAfterWorkerSend === b0 + 1
+			&& c4.ok === true && c4.delivered === 1 && wAfterC4 === w0 + 3
+			&& exhaust1.ok === true && exhaust2.ok === true && hAfterExhaust1 === h0 + 2 && wAfterExhaust2 === w0 + 4
+			&& blockedSend.ok === false && blockedSend.results[0].reason === "rate-limited" && hAfterBlockedSend === h0 + 2
+			&& startAfter.ok === true && startAfter.status === "open" && hAfterTaskStart === helperBeforeTask + 1);
+}
+
+// ---------------------------------------------------------------------------
+// 10) Step 3a: coordinator temporary mute (block-member / unblock-member, routing-level send-only)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_600_000_000;
+	const home = dir("mute-home");
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home, now: () => clock,
+	});
+	const boss = "mt-boss", worker = "mt-worker", helper = "mt-helper";
+	for (const id of [boss, worker, helper]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "mute", teamRoot: dir("mute-root") }, boss);
+	for (const role of ["worker", "helper"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	await rt.core.setRole(team.id, "helper", helper, boss);
+	const teamTool = (args, who = boss) => runTeamAction({ core: rt.core, blockStore: rt.blockStore, args: { team: "mute", ...args }, caller: who });
+	const send = (sender, args, runtime = rt) => runSend({ core: runtime.core, delivery: runtime.delivery, rateLimiter: runtime.rateLimiter, blockStore: runtime.blockStore, taskStore: runtime.taskStore, args: { team: "mute", ...args }, sender });
+
+	// validation/authorization
+	const notCoord = await teamTool({ action: "block-member", role: "worker" }, worker);
+	const blockCoord = await teamTool({ action: "block-member", role: "coordinator" });
+	const ghost = await teamTool({ action: "block-member", role: "ghost" });
+	const badDur1 = await teamTool({ action: "block-member", role: "worker", durationMinutes: 0 });
+	const badDur2 = await teamTool({ action: "block-member", role: "worker", durationMinutes: 1441 });
+	const badDur3 = await teamTool({ action: "block-member", role: "worker", durationMinutes: "30" });
+	const badReason = await teamTool({ action: "block-member", role: "worker", reason: "   " });
+	const unknownField = await teamTool({ action: "block-member", role: "worker", extra: true });
+
+	const bossFollowupsBefore = host.live.get(boss).followups.length;
+	const helperFollowupsBefore = host.live.get(helper).followups.length;
+	const workerFollowupsBefore = host.live.get(worker).followups.length;
+	const b1 = await teamTool({ action: "block-member", role: "worker", reason: "too chatty" });
+	const expectedUntil30 = new Date(clock + 30 * 60_000).toISOString();
+	const wSend1 = await send(worker, { role: "coordinator", message: "blocked single" });
+	const wSendRoles = await send(worker, { roles: ["coordinator", "helper"], message: "blocked multi" });
+	const wBroadcast = await send(worker, { role: "*", message: "blocked broadcast" });
+	const bossAfterMutedSends = host.live.get(boss).followups.length;
+	const helperAfterMutedSends = host.live.get(helper).followups.length;
+	const hSend = await send(helper, { role: "worker", message: "helper can still send to muted worker" });
+	const workerAfterHSend = host.live.get(worker).followups.length;
+
+	// blocked member can still done tasks and submit handoff (only send is muted)
+	const taskStart = await runTaskAction({ core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery, args: { action: "start", team: "mute", role: "worker", brief: "muted but working" }, caller: boss });
+	const taskDone = await runTaskAction({ core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery, args: { action: "done", team: "mute", taskId: taskStart.taskId, result: "done while muted" }, caller: worker });
+	const agc = ["## Changed", "c", "## Verified", "v", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const handoffSubmit = await runHandoffAction({ core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery, args: { team: "mute", action: "submit", role: "worker", content: agc }, caller: worker });
+
+	// status shows blocked role + expiry
+	const stFull = await runStatus({ core: rt.core, taskStore: rt.taskStore, args: { team: "mute" }, caller: boss, agents: host.agents, watchdog: rt.watchdog, blockStore: rt.blockStore });
+	const stFullText = formatStatusResult(stFull);
+	const stCompact = await runStatus({ core: rt.core, taskStore: rt.taskStore, args: { team: "mute", view: "compact", limit: 20 }, caller: boss, agents: host.agents, watchdog: rt.watchdog, blockStore: rt.blockStore });
+
+	// repeat block updates until (single entry per teamId+role)
+	clock += 60_000;
+	const b2 = await teamTool({ action: "block-member", role: "worker", durationMinutes: 5, reason: "again" });
+	const expectedUntil5 = new Date(clock + 5 * 60_000).toISOString();
+	const blockState = rt.blockStore.readState(team.teamRoot);
+	const workerEntries = blockState.blocks.filter((entry) => entry.teamId === team.id && entry.role === "worker");
+
+	// restart persistence: a new runtime (same home/teamRoot) still sees the mute
+	const rt2 = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home, now: () => clock,
+	});
+	const wSendAfterRestart = await send(worker, { role: "coordinator", message: "still muted after restart" }, rt2);
+	// expiry auto-lifts
+	clock = Date.parse(expectedUntil5) + 1;
+	const wSendAfterExpiry = await send(worker, { role: "coordinator", message: "mute expired" }, rt2);
+	const activeAfterExpiry = rt2.blockStore.listActive(team.teamRoot, team.id);
+	// early unblock
+	const blockHelper = await teamTool({ action: "block-member", role: "helper", durationMinutes: 30 });
+	const helperBlockedSend = await send(helper, { role: "coordinator", message: "helper muted" });
+	const unblockHelper = await teamTool({ action: "unblock-member", role: "helper" });
+	const helperAfterUnblock = await send(helper, { role: "coordinator", message: "helper free" });
+	const unblockAgain = await teamTool({ action: "unblock-member", role: "helper" });
+	const unblockByMember = await teamTool({ action: "unblock-member", role: "worker" }, worker);
+
+	check("v2-block-member-unblock: block/unblock 仅该队现任 coordinator（worker→not-coordinator；block coordinator→coordinator-protected；未知角色 role-not-found；duration 0/1441/字符串与空 reason/未知字段→invalid-args）；block worker 默认 30 分钟、写 blocks-v2.json、结果写清禁言至 ISO；被禁言 worker 的队内单发/多选/广播均 refused member-blocked 且零投递零唤醒，helper 发消息仍可达被禁言者；task.done 与 handoff.submit 不被拦；status full/compact 显示禁言角色与到期；重复 block 更新 until 且只保留一条；新 runtime 重启仍生效；到期自动解除；unblock 提前解除且幂等", 
+		notCoord.ok === false && notCoord.error?.code === "not-coordinator"
+			&& blockCoord.error?.code === "coordinator-protected" && ghost.error?.code === "role-not-found"
+			&& badDur1.error?.code === "invalid-args" && badDur2.error?.code === "invalid-args" && badDur3.error?.code === "invalid-args" && badReason.error?.code === "invalid-args" && unknownField.error?.code === "invalid-args"
+			&& b1.ok === true && b1.blocked.role === "worker" && b1.blocked.blockedUntil === expectedUntil30 && b1.blocked.reason === "too chatty" && typeof b1.message === "string" && b1.message.includes("禁言至") && b1.message.includes("仅阻止") && b1.message.includes("向用户报告")
+			&& wSend1.ok === false && wSend1.error?.code === "member-blocked" && wSend1.results.length === 0 && wSendRoles.ok === false && wSendRoles.error?.code === "member-blocked" && wBroadcast.ok === false && wBroadcast.error?.code === "member-blocked"
+			&& bossAfterMutedSends === bossFollowupsBefore && helperAfterMutedSends === helperFollowupsBefore
+			&& hSend.ok === true && workerAfterHSend === workerFollowupsBefore + 1
+			&& taskStart.ok === true && taskDone.ok === true && taskDone.task.status === "done" && handoffSubmit.ok === true && handoffSubmit.handoffId === "h-1"
+			&& stFull.ok === true && stFull.teams[0].blocks.length === 1 && stFull.teams[0].blocks[0].role === "worker" && stFull.teams[0].blocks[0].blockedUntil === expectedUntil30
+			&& stFullText.includes("禁言中的角色") && stFullText.includes("worker：禁言至 " + expectedUntil30) && stFullText.includes("too chatty")
+			&& stCompact.ok === true && stCompact.data.lines.some((line) => line.includes("mute/block:worker until=" + expectedUntil30))
+			&& b2.ok === true && b2.blocked.blockedUntil === expectedUntil5 && workerEntries.length === 1 && workerEntries[0].blockedUntil === expectedUntil5 && workerEntries[0].reason === "again"
+			&& wSendAfterRestart.ok === false && wSendAfterRestart.error?.code === "member-blocked"
+			&& wSendAfterExpiry.ok === true && wSendAfterExpiry.delivered === 1 && activeAfterExpiry.length === 0
+			&& blockHelper.ok === true && helperBlockedSend.ok === false && helperBlockedSend.error?.code === "member-blocked"
+			&& unblockHelper.ok === true && unblockHelper.removed === true && unblockHelper.wasActive === true && helperAfterUnblock.ok === true && helperAfterUnblock.delivered === 1
+			&& unblockAgain.ok === true && unblockAgain.removed === false && unblockByMember.ok === false && unblockByMember.error?.code === "not-coordinator");
+}
+
+// ---------------------------------------------------------------------------
+// 10b) block store: strict parse fail-closed + teamId isolation across recreate
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_700_000_000;
+	const home = dir("muteiso-home");
+	const rt = createV2Runtime({ ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] }, home, now: () => clock });
+	const boss = "bi-boss", worker = "bi-worker", boss2 = "bi-boss2";
+	for (const id of [boss, worker, boss2]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const root = dir("muteiso-root");
+	const teamA = await rt.core.createTeam({ name: "muteiso", teamRoot: root }, boss);
+	await rt.core.addRole(teamA.id, "worker", boss);
+	await rt.core.setRole(teamA.id, "worker", worker, boss);
+	const b = await runTeamAction({ core: rt.core, blockStore: rt.blockStore, args: { team: "muteiso", action: "block-member", role: "worker", durationMinutes: 30 }, caller: boss });
+	const deleted = await rt.core.deleteTeam(teamA.id, boss, { confirm: () => true });
+	const teamB = await rt.core.createTeam({ name: "muteiso", teamRoot: root }, boss2);
+	await rt.core.addRole(teamB.id, "worker", boss2);
+	await rt.core.setRole(teamB.id, "worker", worker, boss2);
+	const sendNew = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "muteiso", role: "coordinator", message: "new team send" }, sender: worker });
+	const newActive = rt.blockStore.listActive(root, teamB.id);
+	// strict parse fail-closed: corrupt blocks file blocks send before any wake; tool returns blocks-v2-corrupt
+	fs.writeFileSync(blocksV2FilePath(root), "{not-json}\n");
+	const beforeSend = host.live.get(boss2).followups.length;
+	const corruptSend = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "muteiso", role: "coordinator", message: "must fail closed" }, sender: worker });
+	const corruptBlock = await runTeamAction({ core: rt.core, blockStore: rt.blockStore, args: { team: "muteiso", action: "unblock-member", role: "worker" }, caller: boss2 });
+	const parsedEmpty = (() => { try { parseBlockState(""); return "resolved"; } catch (error) { return error?.code; } })();
+	const parsedTrunc = (() => { try { parseBlockState(JSON.stringify({ schema: "dsh-team-agency/blocks-v2", blocks: [] })); return "resolved"; } catch (error) { return error?.code; } })();
+	check("v2-block-teamid-and-corrupt: 同名同 teamRoot 重建的新 team（新 teamId）不继承旧队禁言（worker 在新队可发送，listActive 为空）；blocks-v2.json 损坏（非法 JSON/0 字节/缺末尾换行）→ send 以 blocks-v2-corrupt fail-closed 拒绝且零投递零唤醒，unblock team 工具返回 blocks-v2-corrupt；旧记录仍按旧 teamId 隔离", 
+		b.ok === true && deleted.deleted === true && teamA.id !== teamB.id && sendNew.ok === true && sendNew.delivered === 1 && newActive.length === 0
+			&& corruptSend.ok === false && corruptSend.error?.code === "blocks-v2-corrupt" && host.live.get(boss2).followups.length === beforeSend
+			&& corruptBlock.ok === false && corruptBlock.error?.code === "blocks-v2-corrupt"
+			&& parsedEmpty === "blocks-v2-corrupt" && parsedTrunc === "blocks-v2-corrupt");
+}
+
+// ---------------------------------------------------------------------------
+// 11) Step 3a: applyV2 starts the watchdog inside ctx.effect and dispose clears it
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const home = dir("apply-3a-home");
+	const registered = [];
+	const disposers = [];
+	const oldHome = process.env.DSH_HOME;
+	process.env.DSH_HOME = home;
+	const ctx = {
+		agents: host.agents, sessionQuery: host.sessionQuery,
+		get: (name) => host.services[name],
+		effect(fn, label) { const dispose = fn(); disposers.push({ label, dispose }); return () => { if (typeof dispose === "function") dispose(); }; },
+		tools: { register(definition) { registered.push(definition); return () => {}; } },
+		logger: { warn() {} },
+	};
+	let runtime;
+	try {
+		runtime = applyV2(ctx);
+	} finally {
+		if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
+	}
+	await new Promise((resolve) => setImmediate(resolve));
+	const watchdogDisposer = disposers.find((entry) => typeof entry.label === "string" && entry.label.includes("task-watchdog"));
+	const runningBeforeDispose = runtime.watchdog?.running === true;
+	if (watchdogDisposer !== undefined && typeof watchdogDisposer.dispose === "function") watchdogDisposer.dispose();
+	check("v2-watchdog-apply-lifecycle: applyV2 在 ctx.effect 中启动 task watchdog（runtime.watchdog.running=true，定时器 unref）并在卸载/dispose 时清理（running=false）；工具注册仍为 8 个", 
+		runtime !== undefined && runtime.watchdog !== null && runtime.watchdog !== undefined && runningBeforeDispose === true && watchdogDisposer !== undefined
+			&& runtime.watchdog.running === false && registered.length === 8);
+}
+
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nV2 TOOLS TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
 if (failed.length > 0) {
