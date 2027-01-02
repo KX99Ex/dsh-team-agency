@@ -1,24 +1,41 @@
 # Changelog
 
-## 0.10.2 — 2027-01-02（v2 收口：默认启用 + 清理旧 0.10.1 + 一次性迁移 + 建队表单）
+## [0.11.0] — 2027-01-02（首个 v2-only 正式版）
+
+**一句话**：以 0.11.0 发布首个 v2-only 正式版——8 个 v2 工具默认注册、无环境开关、无 web client；0.10.2 是开发期版本（从未发布），其全部改动与 t-187 系列对话框修复、t-5 限速调整均归并到本版。
+
+- **v2-only / 8 工具**：`team_agency_send / phone / roster / team / summon / task / handoff / status`；旧 0.10.1 工具面、HTTP 路由、看门狗/取证/lifecycle、客户端面板与旧测试从仓库移除、不再注册或加载。**本包不含任何宿主 DSH 补丁**（session/page 兼容补丁属宿主侧，未写入本 changelog）。
+- **一次性迁移**：首次启动只读 `$DSH_HOME/team-agency/policy.json`，抽取现役团队并把旧 workspace 映射为 `<workspace>/team/<name>`；pending/provisional、旧授权、旧看门狗/轮换/alerting 不迁移；写前严格校验，失败 fail-closed 不写 `teams-v2.json`；发布为 tmp+fsync+hard-link no-replace（需卷支持硬链接）；已有 teams-v2（含损坏）不读旧 policy；旧 tasks/decisions/roster/handoff 文件留盘不读不删。
+- **role duty 快照注入**：`set-role`/`summon` 绑定时快照当前 duty 到 `duty-snapshots-v2.json`，`team-agency:role-duty` 系统提示段按会话读取；改 duty/清岗/删角色不回溯已绑会话 prompt；注入失败 `duty-inject-failed` 零变更并回滚部分快照；duty 纯指导不参与权限/拓扑。完整 wire 撤回/原地更新依赖宿主 `system-prompt-rebuild-in-place` 补丁（非 stock、非本包）；仅按会话段文本是 stock rc.1 能力。
+- **handoff AGC**：submit 要求六节 Changed / Verified / Not verified / Open questions / Repository / Next action 非空 + 可选 Notes；头部事实由插件填；模板四态 created / current / upgraded（仅内置 2b 五节模板）/ custom-kept（不覆盖）；原子日志与短写校验；deliver 由 coordinator 绑定最新版本到目标会话/角色；read 仅绑定目标、校验内容 sha256、重验现任并 ack（软门）。
+- **任务看门狗**：`tasks-v2.jsonl` 严格解析/原子 append；activity 仅 assignee 自己的有效队内 send 刷 `lastActiveAt`；默认 10 分钟对齐周期、启动宽限 5s、每周期最多提醒 coordinator 一次；投递失败记 lastError 下轮重试；不自动 done/abandon；重启重扫；运行期计数本地、lastActiveAt 持久。
+- **上下文换班预警（handoff-alert）**：`contextWatch={thresholdPercent:70 默认（1–99）, roles?:...}`，coordinator 不入 scope；仅活动会话 `contextPressure`，冷会话跳过；仅 `{surfaceTokens}` 视为无读数；`A=ceil(W*p/100)`、`T=floor(min(W*r,W-H))`（默认 r=0.9/H=32768，可读 compaction 配置/modelPolicies），要求 `100A+5W<100T`（5 个百分点余量），`invalid-threshold` 零写入；只提醒 coordinator、不自动换人；上下文模式在建队时不默认 compact。
+- **发送限速**：默认 **10 点/60s**（可配 `sendRateLimit {limit,windowMs}`）；单目标 1 点、roles[] 逐目标 1 点；广播 `role:"*"` 一次调用固定扣 3 点（剩余<3 整次顶层 `rate-limited` 拒绝、空 results、零投递零唤醒、不扣点、不部分发；≥3 一次扣 3 后按拓扑/现任投递，不再逐目标扣）；per-sender 内存滑动窗口、重启清零；超限早于 verify/ensureLive；phone/task/handoff 不受限。
+- **临时禁言**：`block-member`/`unblock-member`（coordinator-only，默认 30 分钟，上限 1440，到期自动解除，持久 blocks-v2.json）；被禁言角色现任队内 send（单发/多选/广播）`member-blocked` 零投递零唤醒；ensureLive 前后重验；不拦 task.done/handoff.submit/名册变更。
+- **宿主对话框（t-187 系列）**：phone 授权/建队三问/删队确认经 `userQuestions` 绑定 caller live root agent（agent-scoped，发起/发送方会话弹框）；phone 四选项（允许本次/始终允许/配对/拒绝）默认拒绝、目标仅在授权通过后 resume；单问答卷严格恰一项、重复/矛盾/未知/混入拒绝零操作；建队留空/跳过=采用该题建议值（name/teamRoot/contextMode），**contextMode 不默认 compact**；teamRoot 恒有推荐（args 建议优先，否则 `<caller session.header.cwd>/team/<团队名>`，无 cwd 且无建议→弹表单前 invalid-args）；缺题/取消/超时/迟到/abort 零创建。
+- **测试**：六套件 `v2-team-core` **31/31**、`v2-tools` **85/85**、`v2-task-handoff` **55/55**、`v2-migration` **13/13**、`v2-create-form` **5/5**、`v2-entry` **3/3** = **192 断言**；`npm run test:all`（= `npm test` = `npm run test:v2`）全绿（隔离 DSH_HOME）。
+- **版本说明**：原 0.10.2 开发期条目与后置修复（t-187、t-2、t-3、t-4、t-5）全部并入本版，明细见下；旧 0.10.1 及更早历史保留。
+
+### 归并明细：原 0.10.2 开发期（2027-01-02；从未发布，并入 0.11.0）
+
 
 **一句话**：`dsh-team-agency` 成为 v2-only 插件——不再需要 `TEAM_AGENCY_V2`，8 个 v2 工具默认注册；旧 0.10.1 工具/路由/看门狗/取证/lifecycle/客户端面板与旧测试全部移除；首次启动只读迁移旧 `policy.json` 的现役团队；建队通过宿主 `userQuestions` 三问表单完成；版本号到 0.10.2、文档与打包清单同步。**未发布 npm、未打 tag、未装 live、未重启、未动 live 数据。**
 
-### 0.10.2 第二步（2a/2b/2c）
+#### 第二步（2a/2b/2c）
 
 - v2 runtime（`lib/v2/`）：8 工具 `team_agency_send / phone / roster / team / summon / task / handoff / status`；独立新存储 `teams-v2.json`、`auth-v2.json`、`duty-snapshots-v2.json`、`tasks-v2.jsonl`、`handoff-v2.jsonl`、`handoff/`、`blocks-v2.json`。旧 `policy.json` 在 v2 正常运行时不读不写（仅 3c 首次迁移只读一次）；旧 tasks/decisions/roster/handoff 文件不读不写不删。
 - `send` 按角色寻址、`all`/`custom` 拓扑、多目标逐个拒绝并继续、广播仅 coordinator；`phone` 队外按 sessionId + 新授权四选项（默认拒绝；旧 pairs/trustedSenders/blocks 不迁移）；`roster get/sessions`；`team` 写动作 + 删除确认 + 在飞任务保护；`summon create`；`status` full/compact/help。
 - `task` 台账（start/done/abandon/get，新号从 t-1 起，同角色最多 1 open，投递失败自动 abandon 回滚）；`handoff` AGC（六项证据硬节、插件生成头部事实、模板升级、no-clobber、日志原子提交与短写校验、deliver/read/ack）。
 - **2c role duty 快照注入**：Role 增 `duty`（`add-role` 可带、`set-role-duty` 仅 coordinator）；`set-role`/summon 绑定那一刻把当前 duty 快照写入 `duty-snapshots-v2.json`，`team-agency:role-duty` 段（`ctx.systemPrompt.section()`，order=`TEAM_POLICY`+1，`interpolate:false`）按会话读取快照；改 duty/清岗/删角色不回头改已绑会话 prompt；注入失败 `duty-inject-failed` 零变更并回滚部分快照；duty 纯指导不参与权限/拓扑。system-prompt 原地重建补丁边界沿用 t-183（本版不新增/修改 DSH 安装或补丁）。
 
-### 0.10.2 第三步 3a（任务看门狗 + 发送限速 + 临时禁言）
+#### 第三步 3a（任务看门狗 + 发送限速 + 临时禁言；限速后由 t-5 调整为默认 10 点/60s、广播固定 3 点）
 
 - `tasks-v2.jsonl` 新增严格校验的 `activity` 事件（仅 assignee 自己的有效队内 send 刷新持久 `lastActiveAt`；coordinator probe/他人/session 活跃不算；被禁言拒绝不算）；所有 task 事件原子 append（tmp + 全字节校验 + fsync + close + rename；短写/EIO 不损原日志），严格 ISO 时间戳。
 - `lib/v2/watchdog.js`：默认 10 分钟对齐周期、启动宽限 5s、每周期最多提醒 coordinator 一次（session 读数含压力）；投递失败记 lastError 下轮重试、不自动 done/abandon；await 后检查代次、最终 enqueue 前重读任务重验（刷活/done 放弃旧提醒）、dispose 不复活读数、status 以账本为准、瞬时 listOpen 失败保留去重状态。
 - `lib/v2/rate-limit.js`：仅 send 的 per-sender 滑动窗口（默认 30 目标/60s），逐目标扣费，超限 `refused(reason=rate-limited)` 早于 ensureLive。
 - `lib/v2/block-store.js` + `block-member`/`unblock-member`：coordinator-only、默认 30 分钟、上限 1440、最小 1ms 归一、持久 `blocks-v2.json`、到期自动失效；被禁言角色 send（单发/多选/广播）`error.code=member-blocked` 零投递零唤醒；ensureLive 前后重验禁言；不拦 task.done/handoff.submit/名册变更。
 
-### 0.10.2 第三步 3b（上下文换班预警 · handoff-alert）
+#### 第三步 3b（上下文换班预警 · handoff-alert）
 
 - `contextWatch={thresholdPercent:70 默认（整数 1–99）, roles?: 角色名数组（省略=所有非 coordinator 现任角色）}`；`team` create 收 contextWatch，新增 `set-context-watch`（coordinator only）；旧 handoff-alert 档缺省归一 70/all；compact 不携带/不监控。
 - 阈值：`W=contextWindow`，`A=ceil(W×p/100)`，`T=floor(min(W×r,W−H))`（默认 r=0.9/H=32768；compaction config/modelPolicies 可读即用，E3 真实 preset isolate 不可得时用默认）；要求 `0<A` 且 `100A+5W<100T`（5 个百分点余量）；设置时对活动可见窗口校验，违反 `invalid-threshold` 零写入；运行时非法窗口不报警并在 status 标注。
@@ -26,7 +43,7 @@
 - `lib/v2/context-watch.js`：pressure≥A 经公共 delivery 提醒 coordinator（角色/会话/tokens/W/percent/阈值 A/T/档位/次数/建议 handoff + 用户确认后 set-role；不自动换人）；同档一次、回落再升/涨档（阈值上每 5%W 一档）/换人/配置变更可再报；无读数/非法窗口/冷/暂时 vacant 不清档位；投递失败记 lastError 不计数重试；实际投递档位 `outcome.tier` 写回；stale 压力回落采纳最终读数并重置去重；dispose 竞态保护；`applyV2` ctx.effect 启动/清理（`team-agency-v2: context-watch`，默认 30s 轮询，timer unref）。
 - status full/compact 显示 handoff-alert 团队活动会话水位读数/越线档位/提醒次数/配置不合法/无读数/冷跳过，compact 团队标注模式不监控；help 更新。
 
-### 0.10.2 第三步 3c（默认切换 + 清理 + 迁移 + 建队表单 + 版本）
+#### 第三步 3c（默认切换 + 清理 + 迁移 + 建队表单；开发期版本 0.10.2，未发布，并入 0.11.0）
 
 - **默认 v2**：`lib/index.js` 直接 `applyV2(ctx)`；移除 `TEAM_AGENCY_V2` flag 及其分支；仍只注册 8 个 v2 工具；任务看门狗与上下文水位监控在 `ctx.effect` 启动、卸载 dispose。
 - **清理旧 0.10.1**：删除 `lib/` 顶层 39 个旧模块（含 `client.js`、旧工具/路由/watchdog/forensics/lifecycle/rotation/recovery/recover-shell/policy-store/registration/messaging/handover/read-surface/team-session-*/resident-*/sections* 等）；删除旧 CLI `scripts/`；删除 `dsh-open.cmd`、`register-protocol.ps1`、`verify-D.mjs`；删除旧测试 `host-half.test.mjs`、`client-half.test.mjs` 与 `test/` 下 12 个旧套件。`lib/` 仅剩 `index.js`、`shared.js`、`state-io.js` + `lib/v2/`（21 档，最大 `team-core.js` 43,623 B；新增 `migrate.js` 9,418 B）。`package.json`：`version: 0.10.2`，移除 `./client` export、`dsh.client` 注入配置、`schemastery` 依赖与旧 scripts；`files` 去掉 scripts/dsh-open/register-protocol。`cordis.patch.yml` 仍只 insert `team-agency`/`dsh-team-agency`。旧 0.10.1 工具/路由/面板不再注册或加载。
@@ -34,7 +51,7 @@
 - **建队表单（rc.1 `userQuestions`）**：DSH 0.4.0-rc.1 `userQuestions` 支持自由文本题（`AskUserQuestionItem.options?` 可省略、Web UI 无选项即渲染文本输入、答案 `answers[].custom`；上下文模式同时给 compact/handoff-alert 两个选项并接受自定义文本）。`team_agency_team action=create` 弹中性三问：团队名、teamRoot、上下文模式；`team/name/teamRoot/contextMode` 参数仅作建议预填并展示在题目 detail，答卷为准、缺失由表单补齐；`contextWatch`/`topology` 仍由 args 传入。成功创建者=coordinator；取消/无确认服务/超时/调用方 abort/迟到答案忽略/答非所问/非法值 → `confirmation-denied`/`invalid-args` 等且**零创建**；独立超时默认 180s 可配；严格答卷解析（每问恰一答、无未知/重复 id、selected 字符串数组、name/root 需非空 custom 且 selected 空、mode 只能 compact/handoff-alert）。
 - **文档/测试**：README 重写为 0.10.2 最终形态；interfaces 追加 §6.6；compliance 更新为 v2-only 现状（lib 顶层 3 档 + lib/v2 21 档、最大 43,623 B、无 client/无运行时依赖/旧文件已删清单）；verification-log 追加 t-186 节。测试：原 v2 三套保持 v2-team-core 31、v2-tools 80（t-187 后为 82）、v2-task-handoff 55；新增 v2-migration 13（含共享 workspace 映射后去重、current/history/coordinator 严格一致性零写、并发迁移 no-replace 发布不覆盖先提交者回归）、v2-create-form 3、v2-entry 3；`npm run test:all` = 这 6 个 v2 套件全量（隔离 DSH_HOME 下 exit 0）。
 
-### 0.10.2 后置修复（t-187：userQuestions ask 绑定 caller live root agent）
+#### 后置修复（t-187：userQuestions ask 绑定 caller live root agent）
 
 - **根因**：rc.1 `dsh-user-questions/lib/index.js` 的 `ask()`：`request.agent===undefined` → 根全局 `ctx.waterfall("user-questions/request",…)`（无 agent scope）；`request.agent` 存在 → `validateAsk`/`assertLiveRoot`（要求 `ctx.get("agents").get(agent.id) === agent` 且 `agent.session.header.origin !== "subagent"`）→ `dispatch` 走 `scopeTarget(agent, agent)` 的 agent-scoped waterfall（带 withPause）。Web UI answerer 只在 agent-scoped 接收，故无 agent 的中性 ask 在真实宿主会 `NO_PROVIDER`（phone 首次授权已实证 auth-denied）；v2 的 phone 授权、team create 建队三问、team delete 确认三处均受影响。
 - **修复（`lib/v2/plugin.js`、`phone.js`、`team-admin.js`）**：plugin 新增 `resolveCallerLiveAgent(callerId)`，从 `runtime.agents.get(callerId)` 解析**精确 live root Agent**（校验 id 一致、有 session/header、origin 非 subagent、异常返回 undefined）并作为 `request.agent` 传给三处 `askDialog`：phone 授权绑定**发送方/caller**（绝不绑定目标；授权仍在目标 ensureLive/resume 之前，允许/始终允许/配对后才唤醒投递；拒绝/超时/迟到/abort/未识别仍 auth-denied 不唤醒不投递）；team create 建队三问表单与 team delete 确认同样绑定 caller agent。若 caller agent 取不到（缺失/非 live/subagent）→ 保持原中性 ask（无 agent，真实宿主无全局应答者→ phone auth-denied / create、delete confirmation-denied，零创建/零删除/零唤醒，不崩不误执行）。`runPhone`/`askPhoneAuth` 增 `agent` 参数；`team-admin` 处 `agent` 由 plugin 解析后传入（不再用 `exec.agent` 包装对象）；未改宿主 DSH。
@@ -44,7 +61,7 @@
 - **t-4 追加修复（verifier 反例 `selected=['compact','handoff-alert']`+`custom='compact'` 仍建队成功）**：`parseTeamCreateFormAnswer` 对 mode 题**先校验 selected、再应用 custom 优先**——`selected` 只允许空或恰一个有效选项（`compact` / `handoff-alert`）；多选（如两选项、重复项）、未知标签、或未知+有效混选一律 `invalid-args` 零创建，即使同时手填 custom；合法“单选+custom 覆盖”仍保留（单选项合法且 custom 合法时按 custom；custom 非法仍 `invalid-args`），空 selected+合法 custom/建议值路径不变。文案：缺题错误改为「答卷必须包含该题；留空/跳过须以该项 selected=[] 提交，不能省略该题」（缺题≠跳过，不再称“取消/跳过均不创建”）；建队 mode 题 detail/选项、`plugin.js` 的 team create 描述与 team/teamRoot/contextMode 参数说明、`status.js` help 均移除「预填补齐 / compact 默认 / 默认表单默认 compact」，改为与 t-3 一致（留空/跳过采用建议值、跳过无建议 invalid-args、contextMode 不默认 compact、teamRoot 恒有推荐：args 建议优先或由 caller cwd 推导、无 cwd 且无建议弹表单前 invalid-args）。测试仍 `v2-create-form` **5/5**（新增用例：双选+custom（compact/handoff-alert 两个方向）、重复 multi+custom、未知 selected+custom、有效+未知混选+custom → 均 invalid-args；合法单选+custom 覆盖两个方向仍 ok；缺题错误文案断言；mode detail/选项不含「（默认）」）。
 - **验证**：六套件 v2-team-core **31/31**、v2-tools **85/85**、v2-task-handoff **55/55**、v2-migration **13/13**、v2-create-form **5/5**、v2-entry **3/3**（共 **192** 断言）；全量 `npm run test:all` pre/post exit 0（隔离 DSH_HOME）；文档 README/interfaces §6.8/§6.9/verification-log 同步；报告 `D:\HarnessWorkspace\Team_Lanyi\t-187\report.md`。版本仍 0.10.2；未装 live、未改宿主。
 
-### 0.10.2 后置修复（t-5：send 限速默认 10 点/60s、广播固定扣 3 点）
+#### 后置修复（t-5：send 限速默认 10 点/60s、广播固定扣 3 点）
 
 - **源定（3a 调整）**：per-sender 内存滑动窗口默认额度 30→**10 点/60s**（仍可配 `sendRateLimit {limit, windowMs}`）；扣费：单目标 send 扣 1 点；`roles[]` 多选逐目标各扣 1 点（维持现状）；**广播 `role:"*"` 一次调用固定扣 3 点**（不论目标角色多少）。
 - **实现**：`lib/v2/rate-limit.js`：`DEFAULT_SEND_RATE_LIMIT={limit:10,windowMs:60_000}`，新增 `BROADCAST_SEND_RATE_COST=3`；`tryConsume(sender, cost=1)` 原子扣 cost 点（`kept.length + cost > limit` → false 不消费；允许时压入 cost 个相同时间戳；默认 cost=1 兼容原行为）；`remaining`/`reset` 不变。`lib/v2/plugin.js` 默认值改用 `DEFAULT_SEND_RATE_LIMIT`（不再硬编码 30）。`lib/v2/send.js`：广播在参数/成员/广播资格/禁言检查及 activity 记录之后、目标解析与任何 verify/ensureLive 之前，一次性 `tryConsume(sender, 3)`——配额 <3 立即返回顶层 `{ok:false,error:{code:"rate-limited",...,"整次广播拒绝，未投递、未唤醒任何目标、未扣点"},results:[],broadcast:true}`（零投递零唤醒、不扣点、不部分发）；≥3 扣 3 后照常按拓扑/现任投递，循环内**不再逐目标扣**（授权通过的广播调用即使拓扑/现任命中为 0 个可投目标也按一次调用计 3 点）。单发/`roles[]` 仍逐目标 `tryConsume(sender, 1)`，超限目标 `refused(reason=rate-limited)` 早于 verify/ensureLive，其余合法目标继续、被拒目标不扣。

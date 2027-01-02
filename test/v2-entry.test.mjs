@@ -89,7 +89,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 }
 
 // ---------------------------------------------------------------------------
-// 3) static entry/package/config: no env flag or legacy references; package 0.10.2;
+// 3) static entry/package/config: no env flag or legacy references; package 0.11.0;
 //    exports/files/scripts only reference existing v2 targets
 // ---------------------------------------------------------------------------
 {
@@ -102,10 +102,10 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 	const expectedCommands = ["test/v2-team-core.test.mjs", "test/v2-tools.test.mjs", "test/v2-task-handoff.test.mjs", "test/v2-migration.test.mjs", "test/v2-create-form.test.mjs", "test/v2-entry.test.mjs"];
 	const cordis = fs.readFileSync(path.join(REPO, "cordis.patch.yml"), "utf8");
 	const oldScripts = ["test:fork", "test:refactor", "test:lifecycle", "test:release", "test:adaptation", "test:adaptation:040"].filter((key) => key in (pkg.scripts ?? {}));
-	check("v2-entry-package-config: lib/index.js 直接 applyV2（无 TEAM_AGENCY_V2/旧 import/旧 sessionReferenceResolver）；lib/v2 无旧 flag 读取；package version=0.10.2、无 ./client export、无 dsh.client、files/exports 指向均存在、scripts 只保留 v2 套件（test/test:all/test:v2 列出同一组 6 个文件）；cordis.patch.yml 仍 insert team-agency/dsh-team-agency；旧 scripts 键不存在；help 不再称旧 0.10.1 机制/面板",
+	check("v2-entry-package-config: lib/index.js 直接 applyV2（无 TEAM_AGENCY_V2/旧 import/旧 sessionReferenceResolver）；lib/v2 无旧 flag 读取；package version=0.11.0、无 ./client export、无 dsh.client、files/exports 指向均存在、scripts 只保留 v2 套件（test/test:all/test:v2 列出同一组 6 个文件）；cordis.patch.yml 仍 insert team-agency/dsh-team-agency；旧 scripts 键不存在；help 不再称旧 0.10.1 机制/面板",
 		indexSource.includes("applyV2") && !indexSource.includes("TEAM_AGENCY_V2") && !indexSource.includes("sessionReferenceResolver") && !indexSource.includes("policy-store") && !indexSource.includes("lifecycle")
 			&& Buffer.byteLength(indexSource, "utf8") < 8000 && v2Source.split("TEAM_AGENCY_V2").length === 1
-			&& pkg.version === "0.10.2" && pkg.main === "lib/index.js" && pkg.exports?.["./client"] === undefined && pkg.dsh?.client === undefined
+			&& pkg.version === "0.11.0" && pkg.main === "lib/index.js" && pkg.exports?.["./client"] === undefined && pkg.dsh?.client === undefined
 			&& filesExist && exportsExist && !("dependencies" in pkg)
 			&& JSON.stringify(testCommands) === JSON.stringify(expectedCommands) && oldScripts.length === 0
 			&& JSON.stringify([...String(pkg.scripts?.test ?? "").matchAll(/node\s+([^\s&]+)/g)].map((m) => m[1])) === JSON.stringify(expectedCommands)

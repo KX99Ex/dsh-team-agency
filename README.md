@@ -1,14 +1,18 @@
-# dsh-team-agency 0.10.2
+# dsh-team-agency 0.11.0
 
 A team of agents — multi-session team collaboration for **DeepSeek Harness (dsh)**, maintained fork of `dsh-team-link`.
 
-0.10.2 is the **v2-only** release line. The host plugin registers exactly **8 tools** and no longer contains the 0.10.1 tool surface, HTTP routes/panel, watchdogs, forensics, lifecycle timers or web client bundle. **No environment flag is needed**: installing/loading the plugin always enters the v2 runtime (`lib/index.js` → `applyV2`).
+**0.11.0** is the first **v2-only** release: exactly **8 tools**, **no environment flag**, and **no web client/panel**. Loading the plugin always enters the v2 runtime (`lib/index.js` → `applyV2`); the old 0.10.1 tool surface, HTTP routes, watchdogs, forensics, lifecycle timers and client bundle are no longer part of this package.
 
-- **Host entry**: [`lib/index.js`](lib/index.js) (`apply` / `inject` / `name`), tested against DSH **0.4.0-rc.1**.
-- **Runtime modules**: [`lib/v2/`](lib/v2) (21 files) + shared helpers [`lib/shared.js`](lib/shared.js), [`lib/state-io.js`](lib/state-io.js).
-- **No web client half**: `lib/client.js`, `./client` export and the old panel are gone.
-- **Node.js**: `>=22`. **DSH**: `>=0.4.0-rc.1`.
-- **Runtime dependencies**: none (only host-provided `@deepseek-ai/dsh-tools` and `@deepseek-ai/cordis` peers).
+> Version note: `0.10.2` was a development-only version that was never published; all of its changes (including the t-187 dialog series and t-5 rate-limit adjustment) are included in 0.11.0.
+
+## Requirements
+
+| Requirement | Version / note |
+| --- | --- |
+| Node.js | `>=22` (`engines.node`) |
+| DeepSeek Harness (dsh) | `>=0.4.0-rc.1` (`engines.dsh`); tested against 0.4.0-rc.1 |
+| Runtime dependencies | **None.** Only host-provided peers `@deepseek-ai/dsh-tools` and `@deepseek-ai/cordis` |
 
 ## Install / activation
 
@@ -17,123 +21,186 @@ dsh plugin --profile web add dsh-team-agency   # or a local link/path to this ch
 # restart the profile; no TEAM_AGENCY_V2 variable is read
 ```
 
-`package.json` ships `lib/`, `cordis.patch.yml`, licenses, README, CHANGELOG and `docs/`. The bundle patch only inserts this package's own row (`id: team-agency`, `name: 'dsh-team-agency'`) — the upstream `session-reference` service already ships with the desktop shell. On load, `applyV2` registers the 8 tools, starts the **task watchdog** and **context watch** inside `ctx.effect`, and registers the optional role-duty prompt section through `ctx.inject(["systemPrompt"], ...)`; unloading disposes the timers and sections.
+`package.json` ships `lib/`, `cordis.patch.yml`, licenses, `README.md`, `CHANGELOG.md` and `docs/`. The bundle patch only inserts this package's own row (`id: team-agency`, `name: 'dsh-team-agency'`).
 
-## Data files and one-time migration
+On load, `applyV2` registers the 8 tools, starts the **task watchdog** and **context watch** inside `ctx.effect`, and registers the optional role-duty prompt section through `ctx.inject(["systemPrompt"], ...)`; unloading disposes timers and sections. No DSH host files or patches are modified by this package.
 
-New layout (`$DSH_HOME/team-agency/`):
+## Quick start: create a team
 
-| File | Content |
-| --- | --- |
-| `teams-v2.json` | teams/roles/contextWatch (`dsh-team-agency/teams-v2`) |
-| `auth-v2.json` | out-of-team phone grants (empty on first v2 start — old pairs/trustedSenders/blocks are not migrated) |
-| `duty-snapshots-v2.json` | role-duty snapshot per bound session |
-| `<teamRoot>/tasks-v2.jsonl` | append-only task ledger (events start/delivery/done/abandon/activity) |
-| `<teamRoot>/handoff-v2.jsonl`, `<teamRoot>/handoff/` | handoff QC log + AGC documents |
-| `<teamRoot>/blocks-v2.json` | temporary mute records |
+`team_agency_team action=create` opens the host's `userQuestions` dialog with **three questions** in one batch:
 
-**One-time automatic migration** (in `lib/v2/migrate.js`, called by `createV2Runtime` before the team core reads anything):
-
-- Trigger: `teams-v2.json` **does not exist** and the legacy `$DSH_HOME/team-agency/policy.json` exists. `policy.json` is opened **read-only** for this one migration and never modified.
-- Extract active `policy.teams`: `name`, `roles` (`role`, `current`, `history`; role-level `pending`/`provisional`/`recoveries`/rotation fields are dropped), `createdAt`. The old `workspace` field is the parent workspace; the real old blackboard root is `<workspace>/team/<name>`, so `teamRoot` is normalized from that path (e.g. `D:\DSH_Workspace` + `lanyi-test` → `D:\DSH_Workspace\team\lanyi-test`). Nothing is hard-coded.
-- Coordinator is that team's `coordinator` current session. Defaults: `topology:{mode:"all"}`, `contextMode:"compact"` (old teams had no context preference, so watermarks stay off; compact teams carry no `contextWatch` — a handoff-alert team normalizes to `{thresholdPercent:70, roles:"all"}`), `instructions:""`, `duty:""`. Old pending/provisional creations, pairs, trusted senders, blocks, watchdogs, alerting, rotation backups are **not** migrated.
-- **Pre-write validation**: teamRoot uniqueness is checked **after** the `<workspace>/team/<name>` mapping (two teams sharing one legacy workspace but mapping to different roots are accepted; a genuine mapped-root collision fails closed). Every team must have a non-vacant coordinator; each incumbent role must have exactly one open history entry whose session equals `current`; a vacant role must have no open entry; whitespace-only/untrimmed current is rejected. The final document is also validated with the same strict shape checks used for reading `teams-v2.json`. Any failure → `invalid-legacy-team` (etc.) with **no teams-v2.json written**, so the next start retries the same rejection instead of reading a poisoned store as `store-corrupt`.
-- The write is atomic and **no-replace**: temp file in the same directory + full write loop + fsync + close, then a hard link (`linkSync(tmp, target)`) publishes it. If another start already published a `teams-v2.json` (even in the final check-to-publish window), `linkSync` fails with `EEXIST`: the loser discards its temp file, reports `already-initialized`, and never overwrites the winner's bytes or team ids. There is no exists-check→rename overwrite window; concurrent migration regression is covered by `v2-migrate-concurrent-no-replace`. **Hard-link prerequisite**: `linkSync` no-replace publishing relies on the `DSH_HOME` volume supporting hard links (NTFS/ReFS etc.); FAT/exFAT and some network drives do not support them, in which case the migration fails closed and the plugin does not activate. If `teams-v2.json` exists (even if corrupt) the legacy file is not read and nothing is rewritten; a corrupt v2 store fails closed (`store-corrupt`).
-- Missing legacy policy → v2 starts empty without creating a file. Valid legacy policy with no active teams → `teams-v2.json` is initialized with `teams: []`. A corrupt legacy policy fails closed: no `teams-v2.json` is written and the error is raised (`invalid-legacy-policy` / `invalid-legacy-team` / …).
-- Legacy `tasks.md`, `decisions.md`, `roster.md`, `handoff-*.md` are **never read, written or deleted**; they stay on disk. New `tasks-v2.jsonl` starts at `t-1` and `handoff/` at `h-1` — no old high-water marks.
-
-## The 8 tools
-
-All v2 tools are registered only by the v2 plugin; old tools (`team_agency_rotate`, recovery/forensics/alerting/block/team_session/…), old HTTP routes (`/team-agency/panel`, `/alerting`, `/team-agency/export`, …) and the old client panel no longer exist.
-
-| Tool | Purpose |
-| --- | --- |
-| `team_agency_send` | In-team send by role. `team` + `role` / `roles[]` / `role:"*"` (coordinator-only broadcast) + `message`. Sender is the caller's current role in that team; topology `all`/`custom`; multi-target invalid/vacant/self/rate-limited/blocked targets are refused per target while legal targets proceed. Rate-limited per sender sliding window (default 30 targets/60s); only in-team send is limited. Muted roles are refused at routing (`member-blocked`, zero delivery/wake). A valid assignee send (to anyone) appends a task `activity` event. |
-| `team_agency_phone` | Out-of-team direct message by `sessionId`. Authorization lives only in `auth-v2.json` (default deny; dialog choices allow-once / always-allow / pair-bidirectional / deny). No pairs/trustedSenders/blocks from the old policy. |
-| `team_agency_roster` | Read-only. `action=get` (role, duty, current, vacant, history); `action=sessions` (coordinator only; root sessions with title/liveness/recent activity, paging). |
-| `team_agency_team` | Coordinator-only writes: `create` (host form, see below), `delete` (host confirmation dialog `确认删除/取消`; confirmation-period changes reject with `team-changed`), `add-role` (optional `duty`), `remove-role`, `set-role` (binds an existing session; snapshots duty; in-flight tasks block replacement), `clear-role`, `set-role-duty`, `set-context-watch`, `block-member` / `unblock-member`. |
-| `team_agency_summon` | `action=create`: create a normal host session (name, workspaceId, preset or provider+model) and optionally bind it to a vacant team role (coordinator only). Session-created-but-unbound keeps the session and reports `created-unbound`. |
-| `team_agency_task` | Task ledger: `start` (coordinator; one open task per role; delivers brief and requires a receipt), `done` (bound assignee only), `abandon` (coordinator; only when the bound session/workspace is verified unavailable or a delivery never succeeded), `get`. New IDs per teamRoot from `t-1`. |
-| `team_agency_handoff` | AGC handoff: `submit` (current role; six non-empty sections Changed / Verified / Not verified / Open questions / Repository / Next action; plugin-generated header facts; template upgrade; no-clobber; atomic log append), `deliver` (coordinator binds the latest version to a target session/role), `read` (bound target only; digest check + ack). |
-| `team_agency_status` | Read-only status card / `view=compact` paging / `action=help`. Shows roles, liveness, open tasks + watchdog readings, active mutes, and context watermark readings. |
-
-### Team creation form (host `userQuestions`, DSH 0.4.0-rc.1)
-
-0.10.2 uses the host's neutral **userQuestions** dialog (not a web UI, not the target agent). DSH 0.4.0-rc.1 supports free-text questions: `AskUserQuestionItem.options` is optional, the web client renders a text input when a question has no options, and a free-text answer arrives as `{ id, selected: [], custom: "<text>" }`. The plugin therefore asks **three questions** in one dialog batch:
-
-1. **Team name** (`[a-z0-9-]`, 1–64 chars; free text).
+1. **Team name** (`[a-z0-9-]`, 1–64 characters; free text).
 2. **teamRoot** (absolute path; free text).
-3. **Context mode** (`compact` / `handoff-alert`; offered as two options, and a typed custom value is also accepted — single-select custom overrides selected).
+3. **Context mode** (`compact` or `handoff-alert`; offered as two options, and a typed custom value is also accepted).
 
-`team_agency_team action=create` accepts `team`/`name`, `teamRoot`, `contextMode` as **prefill suggestions** shown in the question detail. The form answers are authoritative when present: a non-empty typed `custom` (or a valid single option for the mode) overrides the suggestion. **Skipping/leaving a question blank** (`selected: []` with `custom` missing/blank) adopts that question's coordinator suggestion; if a skipped question has no suggestion the request is rejected with `invalid-args` and **zero creation** (name/teamRoot are required; contextMode is NOT silently defaulted to compact). Every question's detail carries the line 「留空/跳过则使用建议值；没有建议值请填写」.
+Form rules:
 
-**teamRoot always carries a recommendation** (t-3 addendum). The `teamRoot` argument suggestion wins; when it is absent the plugin derives `<caller live root agent session.header.cwd>/team/<final team name>` (the typed team name if the user entered one, otherwise the `name` suggestion) and shows it in the teamRoot question detail (「推荐值（自动推导）：<cwd>/team/<你填写的团队名>；留空将使用 …」). When there is neither a `teamRoot` suggestion nor a usable absolute caller cwd, `create` returns `invalid-args` **before opening the form** (the dialog is never shown, ask 0, zero creation); the coordinator must supply a `teamRoot` suggestion.
+- `team`/`name`, `teamRoot` and `contextMode` passed to the tool are **suggestions** shown in each question's detail.
+- A non-empty typed answer (or a valid single option for the mode) **overrides** the suggestion.
+- **Skipping or leaving a question blank** (`selected: []` with `custom` missing/blank) **adopts that question's suggestion**. If a skipped question has no suggestion, the request is rejected with `invalid-args` and **zero creation** (`name`/`teamRoot` are required; `contextMode` is **not** silently defaulted to `compact`).
+- **teamRoot always carries a recommendation**: the `teamRoot` argument suggestion wins; when absent, the plugin derives `<caller live root agent session.header.cwd>/team/<final team name>` (the typed team name if entered, otherwise the `name` suggestion) and shows it in the question detail. If there is neither a `teamRoot` suggestion nor a usable absolute caller cwd, `create` returns `invalid-args` **before opening the form** (ask 0, zero creation).
+- Every question's detail includes the line `留空/跳过则使用建议值；没有建议值请填写。`
+- The submitted form is the human confirmation: there is no separate confirm step after it. The creator automatically becomes the team's **coordinator**.
+- `contextWatch`/`topology` still travel as optional arguments (`compact` + `contextWatch` → `invalid-context-watch`). Initial roles are not asked; add them afterwards.
 
-`contextWatch`/`topology` still travel as optional arguments (compact + contextWatch is rejected with `invalid-context-watch`). The creator becomes the coordinator. On success the team registry is written atomically to `teams-v2.json`.
+Typical follow-up:
 
-- No `userQuestions` service, a cancelled/closed dialog, timeout (independent timer, default 180000 ms / configurable), caller abort, or a late answer after timeout/abort → `confirmation-denied` and **zero creation**. Answers after timeout/abort are ignored even if the answerer ignores abort.
-- Strict answer parsing: exactly one item per known question id, no unknown/duplicate/mixed ids, `selected` must be `string[]`, `custom` optional string; name/root must have empty `selected` and resolve to non-empty text (typed answer, else suggestion); for the mode, `selected` must be empty or exactly one valid option (`compact` / `handoff-alert`) — multi-select, duplicate or unknown labels are rejected with `invalid-args` even when `custom` is present; a legal single option may still be overridden by a legal typed `custom`; otherwise mode resolves from typed custom > single selected option > suggestion and must be `compact` or `handoff-alert`; otherwise `confirmation-denied` / `invalid-args`, zero creation. Name/teamRoot are then validated by the core (`invalid-team-name`, `invalid-team-root`, uniqueness etc.). Missing a question item is NOT a skip (skip = an item with `selected: []`); the error says the answer must contain that question.
-- Initial roles are not asked; add them afterwards with `add-role` / `set-role`. There is no separate confirm step after the form: the submitted form itself is the human confirmation.
+```text
+team_agency_team  action=add-role  team=<name>  role=worker  duty="Implement assigned tasks"
+team_agency_team  action=set-role  team=<name>  role=worker  sessionId=<existing session id>
+team_agency_send  team=<name>  roles=["worker"]  message="Please pick up task t-1"
+```
 
-### Host dialogs and caller-agent binding (phone / team create / team delete)
-
-DSH 0.4.0-rc.1 `userQuestions.ask()` has two paths: with **no `request.agent`** it runs the root, globally-scoped `user-questions/request` waterfall; with **`request.agent`** it runs `validateAsk` → `assertLiveRoot` (`ctx.get("agents").get(agent.id) === agent`, `agent.session.header.origin !== "subagent"`) and then an **agent-scoped** waterfall (`scopeTarget(agent, agent)`). The Web UI answerer only listens on the agent-scoped path, so a neutral (agent-less) ask has no answerer on the real host (`NO_PROVIDER` → `no user-questions answerer accepted the request`).
-
-The v2 plugin therefore resolves the exact live root Agent of the calling session from the host registry (`runtime.agents.get(callerSessionId)` — the same object identity `assertLiveRoot` requires, not a look-alike `exec.agent` wrapper) and passes it as `request.agent` on all three dialogs:
-
-- `team_agency_phone` authorization: bound to the **sender/caller** agent (never the target — the target may be cold). Authorization still happens **before** any target `ensureLive`/resume; allow/always/pair then wake and deliver, while deny/timeout/late/abort/unknown still deny without waking or delivering.
-- `team_agency_team create`: the three-question creation form is bound to the caller agent.
-- `team_agency_team delete`: the `确认删除/取消` confirmation is bound to the caller agent.
-
-If the registry cannot provide a live root agent for the caller (missing/non-live/subagent), the plugin keeps the original neutral ask fallback (no `agent` in the request). On the real host that path has no global answerer, so the dialog fails closed: phone → `auth-denied`, create/delete → `confirmation-denied` with zero creation/deletion/wake; it never crashes and never executes without an answer. No DSH host files or patches are modified for this binding.
-
-Single-question dialogs are strict: the answer batch must contain **exactly one item** (`answers.length === 1`) carrying the matching question id (`phone-auth` or `team-agency-v2-team-delete`). Duplicate or conflicting answers for the same id, unknown ids, mixed extra items, missing `answers`, or malformed `selected` are all rejected with zero action: phone → `auth-denied` (no grant write, no wake, no delivery); delete → `confirmation-denied` (no deletion). The creation form already enforces exactly one answer per known question and rejects unknown/duplicate/mixed extras. The phone authorization dialog is shown on the **sender/caller** agent-scoped surface, so its question, options, tool description and help name the **sender session** and the **target session** explicitly (never "本会话"/receiver-side framing); the cold target is resumed only after authorization succeeds.
+`team_agency_summon action=create` can create a normal host session and, as coordinator, optionally bind it directly to a vacant team role. If the session is created but binding fails, the session is kept and the result reports `created-unbound`.
 
 ## Team model
 
 `Team { id, name, teamRoot, createdAt, topology, contextMode, contextWatch?, instructions, roles: [{ role, current, history, duty }] }`.
 
-- `id` opaque (`[A-Za-z0-9_-]{1,64}`, uuid by default); `name` `[a-z0-9-]{1,64}`; `teamRoot` normalized absolute path, unique (junction/symlink aliases resolved through the nearest existing ancestor).
-- **Topology**: `{mode:"all"}` (全通) is the default and the only mode exposed by the creation form. `{mode:"custom", edges:[{from,to}]}` is a **reserved capability** that `canCommunicate`/send already understand (and `create` may receive as an argument), but this release has **no topology editing entry** and **no read-only topology view yet** (deferred; future editing will require user confirmation). Edges do not change when roles are replaced.
-- **Context mode**: `compact` (default; no watermark watching) or `handoff-alert` (context watcher active). Switching/editing an existing team's context mode is not offered in 0.10.2; the context mode is fixed at creation (migrated teams are compact).
-- **contextWatch** (handoff-alert only): `{thresholdPercent: 70 default, integer 1–99, roles?: roleName[]; omitted = "all" = every incumbent non-coordinator role}`. Coordinator is never in scope. `set-context-watch` (coordinator only) patches threshold/roles.
-- Old `teams-v2.json` records: missing `duty` normalizes to `""`; a handoff-alert team missing `contextWatch` normalizes to `{thresholdPercent:70, roles:"all"}`; compact teams must not carry `contextWatch`.
-- One ordinary session may hold only one ordinary role across teams; a coordinator may coordinate several teams but cannot also hold an ordinary role. In-flight open tasks block replacing/clearing/removing that role and deleting the team.
+- `id` is opaque (`[A-Za-z0-9_-]{1,64}`, uuid by default); `name` matches `[a-z0-9-]{1,64}`; `teamRoot` is a normalized absolute path and must be unique (aliases resolved through the nearest existing ancestor).
+- A **role** is an addressable seat in a team. `current` is the incumbent session id or `null` (vacant); `history` records incumbent changes; `duty` is guidance text (see [Role duty](#role-duty)).
+- The **coordinator** is the role named `coordinator`. A session may hold only one ordinary role across teams; a coordinator may coordinate several teams but cannot also hold an ordinary role. In-flight open tasks block replacing, clearing or removing a role and deleting the team.
+- **Topology**: `{ mode: "all" }` (everyone can reach everyone) is the default and the effective/exposed mode. `{ mode: "custom", edges: [{from,to}] }` is a reserved wire capability understood by `canCommunicate`/send and accepted by `create`, but this release has **no editing entry and no read-only view**. Future editing will require user confirmation.
+- **Context mode** is chosen at creation: `compact` (no watermark watching) or `handoff-alert` (context watch active). There is no entry yet to switch an existing team's mode.
+- **contextWatch** (`handoff-alert` only): `{ thresholdPercent: 70 default (integer 1–99), roles?: roleName[] }`; omitted `roles` means `"all"` = every incumbent non-coordinator role. The coordinator is never in scope. `team_agency_team action=set-context-watch` (coordinator only) patches threshold/roles.
 
-## Role duty (2c)
+## The 8 tools
 
-`Role.duty` is guidance text only (never permissions/topology/authorization). `add-role` accepts an optional `duty`; `set-role-duty` (coordinator only) edits it. When `set-role` (or `summon` binding a vacant role) binds a session, the plugin snapshots that role's current duty into `duty-snapshots-v2.json`; the `team-agency:role-duty` system-prompt section (order = `TEAM_POLICY` + 1, `interpolate:false`, registered through the public `ctx.systemPrompt.section()` extension point) reads only that session's snapshot. Editing duty, clearing/removing a role never rewrites already-bound sessions' prompts; the next binding re-snapshots. Re-binding the same session refreshes the snapshot. Injection/snapshot failure → `duty-inject-failed`, roster unchanged (partial snapshot rolled back). Coordinator duty is archived/displayed only (coordinator cannot be re-bound). If the host does not provide `systemPrompt`, duty is stored but not injected. Patch boundary (t-183): the installed `system-prompt-rebuild-in-place` patch rebuilds the current system-prompt node in place when a section changes; this release adds/modifies no DSH installation or patch files.
+| Tool | Purpose and key parameters |
+| --- | --- |
+| `team_agency_send` | In-team send by role: `team` + exactly one of `role` (a role name or `"*"`) / `roles[]` + `message`. `role:"*"` is a **coordinator-only broadcast** over other incumbent roles. Role addressing only (no session ids/resident/task/meta). Topology and mute are enforced; invalid/vacant/self/out-of-range/rate-limited/muted targets are refused per target while legal targets proceed. See [Sending and rate limiting](#sending-and-rate-limiting) and [Temporary mute](#temporary-mute). |
+| `team_agency_phone` | Out-of-team direct message: single `sessionId` + `message`. Authorization lives only in `auth-v2.json`; default deny. Four choices: allow once / always allow / pair (bidirectional) / deny. See [Phone authorization](#phone-authorization-out-of-team). |
+| `team_agency_roster` | Read-only. `action=get` returns roles, duty, incumbent, vacant and history. `action=sessions` (coordinator only) lists root sessions with title snapshot, liveness, recent activity and paging. |
+| `team_agency_team` | Coordinator-only writes: `create` (host form), `delete` (host confirmation `确认删除`/`取消`; changes during confirmation reject with `team-changed`; only the registry entry is deleted — old teamRoot files are not), `add-role` (optional `duty`), `remove-role`, `set-role` (binds an existing session; snapshots duty; in-flight tasks block replacement), `clear-role`, `set-role-duty`, `set-context-watch`, `block-member` / `unblock-member`. |
+| `team_agency_summon` | `action=create`: creates a normal host session (name, `workspaceId`, preset or provider+model) and optionally binds it to a vacant team role (coordinator only). Session-created-but-unbound keeps the session and reports `created-unbound`. |
+| `team_agency_task` | Durable task ledger: `start` (coordinator; one open task per role; delivers the brief and requires a receipt), `done` (bound assignee only), `abandon` (coordinator; only when the bound session/workspace is verified unavailable or no delivery ever succeeded), `get`. IDs run per teamRoot from `t-1`. |
+| `team_agency_handoff` | AGC handoff: `submit` (current role; six non-empty evidence sections + optional Notes; plugin-generated header facts; no-clobber; atomic log append), `deliver` (coordinator binds a handoff version to a target session or role), `read` (bound target only; digest check + ack). |
+| `team_agency_status` | Read-only status card, `view=compact` paging, or `action=help`. Shows the caller's teams (or a named team): roles/liveness, open tasks with watchdog readings, active mutes and context-watermark readings. |
 
-## Task watchdog + send rate limit + temporary mute (3a)
+## Sending and rate limiting
 
-- `tasks-v2.jsonl` is append-only and strictly parsed (`activity` events reference an open task, matching teamId and the bound assignee session; any violation → `tasks-v2-corrupt` fail-closed). Every append is atomic (old log + event → temp file → single full write check (`short-write`) → fsync → close → rename): a short/partial write or EIO leaves the original log byte-identical. All timestamps are strict ISO-8601 with timezone.
-- **Activity**: only the assignee's own valid in-team `send` (to anyone) refreshes `lastActiveAt` via a persisted `activity` event; coordinator probe, other members, session liveness/idle/tool activity do not. Muted-send rejections do not count. Activity write failure is advisory for send (send may still deliver).
-- **Watchdog** (`lib/v2/watchdog.js`): aligned N-minute cycles (default 10, `watchdogMinutes`), at most one reminder per cycle to the team coordinator through the public delivery layer (taskId, role, bound session, startedAt, lastActiveAt, elapsed, since-active, reminder count, session readings: live/status/recent activity/contextPressure when available). Delivery failure records `lastError`, does not mark the cycle, retries next poll; never crashes or auto-dones/abandons. Restart rescans open tasks; overdue tasks wait a startup grace (default 5s) then send one catch-up reminder and resume aligned boundaries. Reminder counts/lastReminderAt are runtime-local; `lastActiveAt` is durable. Reminders are re-validated after every await: dispose generation guards, final enqueue re-reads open tasks and abandons stale reminders when the task closed or the assignee refreshed activity. `status` derives fresh readings from the ledger. Transient per-team `listOpen` errors preserve dedup state.
-- **Rate limit** (`lib/v2/rate-limit.js`): per-sender in-memory sliding window, default **10 points/60s** (`sendRateLimit:{limit,windowMs}`). A single-target send costs 1 point; `roles[]` costs 1 point per legal target; over-limit targets are `refused(reason="rate-limited")` before verify/ensureLive — no wake, no delivery; remaining legal targets continue. **Broadcast `role:"*"` costs a fixed 3 points per call** regardless of target count: before target resolution it atomically checks/charges 3 points — fewer than 3 remaining rejects the WHOLE broadcast with a top-level `error.code="rate-limited"` (empty results, zero delivery, zero wake, no points consumed, never a partial send); with >= 3 points it consumes 3 once and then delivers by topology/incumbency without per-target charges (an authorized broadcast call pays the fixed cost even if topology/incumbency leaves zero deliverable targets). Restart clears counters; phone/task/handoff are not rate-limited.
-- **Temporary mute** (`lib/v2/block-store.js`, `team_agency_team block-member`/`unblock-member`): coordinator-only, role must exist and not be coordinator; duration default 30 min, `(0,1440]`, tiny positive durations normalize to at least 1 ms; reason optional non-empty. Persisted in `<teamRoot>/blocks-v2.json` per teamId, expires by time, repeated block updates until, unblock is idempotent; corrupt file fails closed (`blocks-v2-corrupt`). Routing rejects the muted role's incumbent in-team sends (single/multi/broadcast) with `error.code="member-blocked"`, empty results, zero delivery/wake; send re-checks mute both before and after target `ensureLive` (a mute that lands while a target is resuming still blocks delivery). Other members may still send to the muted role; task.done/handoff.submit/roster writes are unaffected. Block results state the role, until timestamp, reason and ask the coordinator to report the state to the user.
+`team_agency_send` is the only in-team communication tool:
 
-## Context watermark watch (3b)
+- **Addressing**: `role` (single role name), `roles[]` (multi-select role names), or `role:"*"` (broadcast). `role` and `roles` are mutually exclusive. `roles[]` never accepts `"*"`.
+- **Sender authority**: the sender is the caller's current role in the target team (derived from the roster, never from model-supplied text). You cannot send to yourself.
+- **Per-target filtering**: for `roles[]`, unknown/vacant/self/out-of-topology targets are returned as `refused(reason)` and never woken; legal targets continue. Broadcast is coordinator-only and covers other incumbent roles according to topology.
+- **Rate limit** (`lib/v2/rate-limit.js`): per-sender in-memory sliding window, default **10 points per 60 seconds** (`sendRateLimit: { limit, windowMs }` runtime option; the clock is injectable for tests). Restart clears counters.
+  - A single-target send costs **1 point**.
+  - `roles[]` costs **1 point per legal target**. A target with insufficient quota is `refused(reason="rate-limited")` at the routing layer, before verify/`ensureLive` — no wake, no delivery; remaining legal targets continue. Rejected targets are not charged.
+  - A broadcast `role:"*"` is **one call costing a fixed 3 points**, regardless of the number of target roles. Before target resolution it atomically checks/charges 3 points:
+    - fewer than 3 points remaining → the **whole broadcast is rejected** with a top-level `error.code="rate-limited"` and empty `results` (zero delivery, zero wake, no points consumed, never a partial send);
+    - at least 3 points → 3 points are consumed once and delivery then follows topology/incumbency with **no per-target charges**. An authorized broadcast call pays the fixed 3 points even if topology/incumbency leaves zero deliverable targets.
+  - `phone`, `task` and `handoff` are **not** limited by this limiter.
+- **Activity**: only the assignee's own valid in-team send (to anyone) refreshes `lastActiveAt` of that assignee's open tasks via a durable `activity` event. Coordinator probes, other members, liveness/idle/tool activity and muted-send rejections do not count. Activity-write failure is advisory for send.
 
-- Applies only to `handoff-alert` teams; `compact` teams are never watched. Only **active** sessions (`agents.get(sessionId)` present) are read. Preferred source is `sessionProjections.getProjections(agent.session, ["contextPressure","modelSelection"])` (live wire view); fallback is `sessionQuery.observeSession(id,{projectionMode:"all"})` for the same live session. **Cold sessions are skipped** — observeSession also returns historical snapshots for them, which are never treated as live pressure. A failed turn exposing only `{surfaceTokens}` is **no reading**, never 0% pressure.
-- Threshold math: `W = contextPressure.contextWindow`, `A = ceil(W × p / 100)`, `T = floor(min(W × r, W − H))`; `r=0.9`, `H=32768` by default, from the `dsh-compaction-basic` resolved config and its per-model `modelPolicies` when readable (runtime option `getCompactionConfig` can inject the effective config; the real standard-preset isolate may be unreachable from the plugin root, in which case defaults are used — this is not a claim that presets were read). Valid iff integer `1 ≤ p ≤ 99`, `W>0`, `A>0`, `T>0` and `100×A + 5×W < 100×T` (strictly a 5-percentage-point margin below the compaction point). `set-context-watch` validates a new threshold against every currently active, visible in-scope window; any violation → `invalid-threshold` with **zero write**. With no visible window it may be stored; at runtime an invalid window/policy never alerts and is shown as `invalid-threshold` in status.
-- Alerting (`lib/v2/context-watch.js`): when `pressureTokens ≥ A`, the coordinator receives one reminder via the public delivery layer (role, session, tokens/W, percent, threshold p/A, compaction point T/r/H, tier, alert count, suggestion to prepare handoff and use `set-role` after user confirmation; **no automatic replacement**). Dedup is per `(teamId, role)` with session + config signature. Tier 1 is the crossing of A; each additional `ceil(5%·W)` above A is a higher tier. Same tier alerts once. A readable pressure below A resets the crossing (re-crossing alerts again); receding to a lower tier then rising again, rising to a higher tier, role incumbent change, or contextWatch config change re-alerts. No reading / invalid window / cold session / temporarily vacant in-scope role **never resets** the tier or count. Delivery failure records `lastError`, does not mark the tier, retries next poll. After every await the watcher checks its generation; final enqueue re-validates team/mode/config signature/incumbent/coordinator, re-reads live pressure and records the **actually delivered tier** (`outcome.tier`); a stale pressure-drop adopts the final pressure/tier back into state and readings so a later genuine crossing alerts again. dispose clears timers/state and never enqueues or resurrects readings.
-- Timer: runtime-internal poll (`contextWatchPollIntervalMs`, default 30000 ms), started/disposed in `ctx.effect` (label `team-agency-v2: context-watch`), independent of the task watchdog, timer unref'd. Inject `now`/`setTimer`/`clearTimer`/`compaction` in tests.
+### Phone authorization (out-of-team)
+
+`team_agency_phone` takes a **single** `sessionId` + `message` (no arrays, broadcast, task or meta fields).
+
+- Authorization is stored only in `$DSH_HOME/team-agency/auth-v2.json` (starts empty; old `policy.json` pairs/trustedSenders/rememberTargets/blocks are **not** migrated or honored).
+- If the sender already has a matching grant (pair or "always allow"), the message is delivered directly. Otherwise the host `userQuestions` dialog is shown with four options: **允许（本次） / 始终允许（记住发送方） / 配对（双向免确认） / 拒绝（不授予）**.
+- The dialog is shown in the **sender/caller session** (bound to the caller's live root agent, agent-scoped) — **not** in the target/receiver session. Question, detail and option text explicitly name the sender session and the target session.
+- **Default deny**: no `userQuestions` service, cancel/close, timeout (independent timer, default 180 s / configurable), caller abort, late answer, deny or an unrecognized answer all yield `auth-denied`; no grant is written, no wake, no delivery.
+- **Cold targets are resumed only after authorization succeeds**: authorization is checked before any target `ensureLive`/resume; allow / always-allow / pair then wake and deliver.
+- Single-question answers are strict: the batch must contain **exactly one item** (`answers.length === 1`) carrying the expected id (`phone-auth` or `team-agency-v2-team-delete`); duplicate/conflicting answers, unknown ids, mixed extra items, missing `answers` or malformed `selected` are rejected with zero action.
+- Old in-team `send` is unaffected: phone authorization is a separate out-of-team path.
+
+## Tasks and the watchdog
+
+- `tasks-v2.jsonl` is append-only and strictly parsed (`activity` events must reference an open task with matching teamId and bound assignee session; any violation → `tasks-v2-corrupt`, fail-closed). Every append is atomic: old log + event → temp file → full-byte write check (`short-write`) → fsync → close → rename. A short/partial write leaves the original log byte-identical. Timestamps are strict ISO-8601 with timezone.
+- `task start` (coordinator) requires an assignee role that is not `coordinator`, allows at most one open task per role, records the task, and delivers the brief; the assignee returns a receipt such as `收到 t-N`. `done` is accepted only from the bound assignee session. `abandon` is coordinator-only and only when the host verifies the bound session/workspace is unavailable or no delivery ever succeeded.
+- **Watchdog** (`lib/v2/watchdog.js`): aligned N-minute cycles (default **10**; `watchdogMinutes`), at most one reminder per cycle to the team coordinator through the public delivery layer. Reminders include taskId, role, bound session, startedAt, lastActiveAt, elapsed/since-active, reminder count, and session readings where available (live/status/recent activity/context pressure). The watchdog **never auto-dones or auto-abandons**.
+- Delivery failure records `lastError`, does not mark the cycle, and retries on the next poll. On restart, open tasks are rescanned; overdue tasks wait a startup grace (default 5 s), then send one catch-up reminder and resume aligned boundaries.
+- Reminder counts/lastReminderAt are runtime-local; `lastActiveAt` is durable. Reminders are re-validated after every await (dispose generation guards; final enqueue re-reads open tasks and abandons stale reminders when the task closed or the assignee refreshed activity). Transient per-team `listOpen` errors preserve dedup state. `status` derives fresh readings from the ledger.
+
+## Handoff (AGC)
+
+`team_agency_handoff` implements the AGC (agent-generated content) handoff contract. New handoffs are team-scoped and start at `h-1` per teamRoot.
+
+- **submit** (caller must currently hold a role in the team): requires the **six evidence sections** to be present and non-empty: `Changed` / `Verified` / `Not verified` / `Open questions` / `Repository` / `Next action`, plus optional `Notes`. Boundary facts (team, role, previous/current holder, time, version, open tasks) are filled in by the plugin from the roster/task store; authors do not hand-write the header. Submit is no-clobber, assigns a new handoff id and version, and appends to `handoff-v2.jsonl` atomically (with short-write checks).
+- **deliver** (coordinator only): binds the latest version of a handoff to a target session or role; the target must be the current (incumbent) member/role. A received handoff must be checked against Repository and task records.
+- **read** (only the target bound by deliver): returns the bound version with metadata, verifies the content sha256, and records an ack (version + time). Ack is a **soft gate** — it proves the bound version was read, not a hard permission gate for other tools. Rechecking the target's incumbency happens on read.
+- **Template** (`<teamRoot>/reference/handoff-template.md`): created when absent (`status:"created"`), left alone when current (`"current"`), upgraded in place only when it is the byte-exact built-in 2b five-section template (`"upgraded"`, line endings normalized only), and **never overwritten** when user-modified/custom (`"custom-kept"`; submit surfaces this explicitly).
+- Old 0.10.1 handoff files (`handoff-*.md`) are never read, modified or deleted.
+
+## Role duty
+
+`Role.duty` is guidance text only — it never participates in permissions, topology or authorization decisions.
+
+- `add-role` accepts an optional `duty`; `team_agency_team action=set-role-duty` (coordinator only) edits it.
+- When `set-role` (or `summon` binding a vacant role) binds a session, the plugin snapshots that role's current duty into `duty-snapshots-v2.json`. The `team-agency:role-duty` system-prompt section (order `TEAM_POLICY + 1`, `interpolate:false`, registered through the public `ctx.systemPrompt.section()` extension point) reads only the bound session's snapshot.
+- Editing duty, clearing/removing a role, or rebinding does **not** rewrite already-bound sessions' prompts; the next binding re-snapshots. Re-binding the same session refreshes the snapshot.
+- Injection/snapshot failure → `duty-inject-failed`, roster unchanged (partial snapshot rolled back). Coordinator duty is archived/displayed only (the coordinator cannot be re-bound). If the host lacks `systemPrompt`, duty is stored but not injected.
+- **Host capability boundary**: per-session section text via `ctx.systemPrompt.section` is a stock rc.1 capability. Complete withdrawal/in-place update of the duty block (removing the old system block from wire history on section change) relies on the host-side `system-prompt-rebuild-in-place` patch. That patch belongs to the host, is **not part of this package**, and this release adds/modifies no DSH installation or patch files.
+
+## Context modes and context watch
+
+- `compact`: no context-watermark watching. `handoff-alert`: the context watcher is active. Mode is chosen at team creation; the form does **not** default to `compact` (a skipped mode question requires a suggestion or explicit choice; otherwise `invalid-args`).
+- `contextWatch` (handoff-alert only): `thresholdPercent` default **70** (integer 1–99); `roles` omitted or `"all"` = every incumbent non-coordinator role. The coordinator is never in scope. `team_agency_team action=set-context-watch` (coordinator only) patches threshold/roles; legacy handoff-alert records missing contextWatch normalize to `{thresholdPercent:70, roles:"all"}`; compact teams must not carry it.
+- **Readings** only from **active** sessions (`agents.get(sessionId)` present). Preferred source: `sessionProjections.getProjections(agent.session, ["contextPressure","modelSelection"])`; fallback: `sessionQuery.observeSession(id, {projectionMode:"all"})` for the same live session. **Cold sessions are skipped** — historical snapshots are never treated as live pressure. A failed turn exposing only `{surfaceTokens}` is **no reading**, never 0%.
+- **Threshold math**: `W = contextPressure.contextWindow`; `A = ceil(W × p / 100)`; `T = floor(min(W × r, W − H))`. Defaults `r = 0.9`, `H = 32768`, taken from the `dsh-compaction-basic` resolved config and its `modelPolicies` when readable (runtime option `getCompactionConfig` can inject the effective config); otherwise the defaults are used. Validity requires `1 ≤ p ≤ 99`, `W > 0`, `A > 0`, `T > 0` and `100×A + 5×W < 100×T` (strictly a **5-percentage-point margin** below the compaction point). `set-context-watch` validates a new threshold against every currently active, visible in-scope window; any violation → `invalid-threshold` with **zero write**. With no visible window it may be stored; at runtime an invalid window/policy never alerts and is reported as `invalid-threshold` in status.
+- **Alerting** (`lib/v2/context-watch.js`): when `pressureTokens ≥ A`, the coordinator gets one reminder via the public delivery layer (role, session, tokens/W, percent, threshold p/A, compaction point T/r/H, tier, alert count, and a suggestion to prepare a handoff and use `set-role` after user confirmation). **No automatic replacement.** Dedup is per `(teamId, role)` with session + config signature. Tier 1 is the crossing of A; each additional `ceil(5%·W)` above A is a higher tier. The same tier alerts once. A readable pressure below A resets the crossing; receding then rising again, rising to a higher tier, a role incumbent change, or a contextWatch config change re-alerts. No reading / invalid window / cold session / temporarily vacant in-scope role never resets the tier or count. Delivery failure records `lastError`, does not mark the tier, and retries next poll.
+- **After every await** the watcher checks its generation and re-validates team/mode/config signature/incumbent/coordinator; the final enqueue re-reads live pressure and records the actually delivered tier, so a stale pressure drop cannot suppress a later genuine crossing. `dispose` clears timers/state and never enqueues or resurrects readings.
+- **Timer**: runtime-internal poll (`contextWatchPollIntervalMs`, default 30 000 ms), started/disposed in `ctx.effect` (label `team-agency-v2: context-watch`), independent of the task watchdog; timer is unref'd. `now`/`setTimer`/`clearTimer`/`compaction` are injectable in tests.
+
+## Temporary mute
+
+`team_agency_team action=block-member` / `unblock-member` (coordinator only):
+
+- The role must exist and must not be `coordinator`. Duration default **30 minutes**, range `(0, 1440]` minutes; tiny positive durations normalize to at least 1 ms. Reason is optional non-empty text.
+- Persisted in `<teamRoot>/blocks-v2.json` per teamId, expires by time; repeated block updates `until`; `unblock-member` is idempotent. A corrupt file fails closed (`blocks-v2-corrupt`).
+- Routing rejects the muted role's incumbent **in-team sends** (single / multi / broadcast) with `error.code="member-blocked"`, empty results, zero delivery/wake. Send re-checks mute both before and after target `ensureLive` (a mute that lands while a target is resuming still blocks delivery).
+- Other members may still send **to** the muted role; `task.done`, `handoff.submit` and roster writes are unaffected. Block results state the role, until timestamp and reason, and ask the coordinator to report the state to the user. Expiry is automatic.
+
+## Host dialogs and caller-agent binding
+
+DSH 0.4.0-rc.1 `userQuestions.ask()` has two paths: with **no `request.agent`** it runs the root, globally-scoped `user-questions/request` waterfall; with **`request.agent`** it runs `validateAsk` → `assertLiveRoot` (`ctx.get("agents").get(agent.id) === agent`, `agent.session.header.origin !== "subagent"`) and then an **agent-scoped** waterfall (`scopeTarget(agent, agent)`). The Web UI answerer only listens on the agent-scoped path, so a neutral (agent-less) ask has no answerer on the real host (`NO_PROVIDER` → `no user-questions answerer accepted the request`).
+
+This plugin resolves the exact live root Agent of the calling session from the host registry (`runtime.agents.get(callerSessionId)` — the same object identity `assertLiveRoot` requires, not a look-alike `exec.agent` wrapper) and passes it as `request.agent` on all three dialogs:
+
+- `team_agency_phone` authorization: bound to the **sender/caller** agent (never the target — the target may be cold). Authorization still happens **before** any target `ensureLive`/resume; allow/always/pair then wake and deliver, while deny/timeout/late/abort/unknown still deny without waking or delivering.
+- `team_agency_team create`: the three-question creation form is bound to the caller agent.
+- `team_agency_team delete`: the `确认删除/取消` confirmation is bound to the caller agent.
+
+If the registry cannot provide a live root agent for the caller (missing/non-live/subagent), the plugin keeps the original neutral ask fallback (no `agent` in the request). On the real host that path has no global answerer, so the dialog fails closed: phone → `auth-denied`, create/delete → `confirmation-denied` with zero creation/deletion/wake; it never crashes and never executes without an answer.
+
+## Data files and one-time migration
+
+New layout under `$DSH_HOME/team-agency/` and each `<teamRoot>`:
+
+| File | Content |
+| --- | --- |
+| `$DSH_HOME/team-agency/teams-v2.json` | teams, roles, history, topology, contextWatch (`dsh-team-agency/teams-v2`) |
+| `$DSH_HOME/team-agency/auth-v2.json` | out-of-team phone grants (starts empty on first v2 start — old pairs/trustedSenders/blocks are not migrated) |
+| `$DSH_HOME/team-agency/duty-snapshots-v2.json` | role-duty snapshot per bound session |
+| `<teamRoot>/tasks-v2.jsonl` | append-only task ledger (events start/delivery/done/abandon/activity) |
+| `<teamRoot>/handoff-v2.jsonl` | handoff metadata/event log |
+| `<teamRoot>/handoff/` | AGC handoff documents |
+| `<teamRoot>/reference/handoff-template.md` | handoff template (created/upgraded/kept as described above) |
+| `<teamRoot>/blocks-v2.json` | temporary mute records per teamId |
+
+**One-time automatic migration** (`lib/v2/migrate.js`, called by `createV2Runtime` before the team core reads anything):
+
+- Trigger: `teams-v2.json` **does not exist** and the legacy `$DSH_HOME/team-agency/policy.json` exists. `policy.json` is opened **read-only** for this one migration and never modified.
+- Extract active `policy.teams`: `name`, `roles` (`role`, `current`, `history`; role-level `pending`/`provisional`/`recoveries`/rotation fields are dropped), `createdAt`. The old `workspace` field is the parent workspace; the real old blackboard root is `<workspace>/team/<name>`, so `teamRoot` is normalized from that path (e.g. `D:\DSH_Workspace` + `lanyi-test` → `D:\DSH_Workspace\team\lanyi-test`). Nothing is hard-coded.
+- Coordinator is that team's `coordinator` current session. Migrated defaults: `topology: {mode:"all"}`, `contextMode: "compact"` (old teams had no context preference, so watermarks stay off; compact teams carry no `contextWatch`), `instructions: ""`, `duty: ""`. Old pending/provisional creations, pairs, trusted senders, blocks, watchdogs, alerting and rotation backups are **not** migrated.
+- **Pre-write validation**: teamRoot uniqueness is checked **after** the `<workspace>/team/<name>` mapping (two teams sharing one legacy workspace but mapping to different roots are accepted; a genuine mapped-root collision fails closed). Every team must have a non-vacant coordinator; each incumbent role must have exactly one open history entry whose session equals `current`; a vacant role must have no open entry; whitespace-only/untrimmed current is rejected. The final document also passes the same strict shape checks used for reading `teams-v2.json`. Any failure → `invalid-legacy-team` etc. with **no `teams-v2.json` written**, so the next start retries the same rejection instead of reading a poisoned store as `store-corrupt`.
+- The write is atomic and **no-replace**: temp file in the same directory + full write loop + fsync + close, then a hard link (`linkSync(tmp, target)`) publishes it. If another start already published a `teams-v2.json` (even in the final check-to-publish window), `linkSync` fails with `EEXIST`: the loser discards its temp file, reports `already-initialized`, and never overwrites the winner's bytes or team ids. There is no exists-check→rename overwrite window.
+- **Hard-link prerequisite**: `linkSync` no-replace publishing relies on the `DSH_HOME` volume supporting hard links (NTFS/ReFS etc.); FAT/exFAT and some network drives do not, in which case migration fails closed and the plugin does not activate.
+- If `teams-v2.json` exists (even if corrupt) the legacy file is not read and nothing is rewritten; a corrupt v2 store fails closed (`store-corrupt`). A missing legacy policy → v2 starts empty without creating a file. A valid legacy policy with no active teams → `teams-v2.json` is initialized with `teams: []`. A corrupt legacy policy fails closed (`invalid-legacy-policy` / `invalid-legacy-team` / …).
+- Legacy `tasks.md`, `decisions.md`, `roster.md`, `handoff-*.md` are **never read, written or deleted**; they stay on disk. New `tasks-v2.jsonl` starts at `t-1` and `handoff/` at `h-1` — no old high-water marks. Old authorization is revoked in v2 (`auth-v2.json` starts empty).
 
 ## Status and help
 
-`team_agency_status` shows the caller's teams (or a named `team`): roles/current/vacant and live/cold, open tasks with `lastActiveAt`/reminder count/next reminder/last error, active mutes with expiry, and for handoff-alert teams every in-scope active session's `tokens/W/percent/threshold/A/T/above/tier/alertCount/lastAlertAt/lastError`. Invalid windows and no-reading sessions are listed separately and never misreported. Compact teams are marked `compact` (not monitored); cold sessions are listed as skipped, never as live readings. `view=compact` returns paginated lines (`team/mode:`, `team/role:`, `team/task:`, `team/block:`, `team/water:`, `team/water-cold:`). `action=help` returns the v2 help text.
-
-## Removed 0.10.1 surface (0.10.2 final cleanup)
-
-Removed from this repository: all legacy host modules (`lib/client.js`, `lib/watchdog*.js`, `lib/recovery.js`, `lib/recover-shell.js`, `lib/policy-store*.js`, `lib/lifecycle*.js`, `lib/forensics.js`, `lib/messaging.js`, `lib/registration.js`, `lib/rotation.js`, `lib/handover.js`, `lib/read-surface.js`, `lib/team-tools.js`, `lib/team-ledger-tools.js`, `lib/team-session-*.js`, `lib/resident-*.js`, `lib/sections*.js`, `lib/legacy-import.js`, `lib/policy-migration.js`, `lib/host-adapter.js`, `lib/ledger*.js`, `lib/addressing.js`, `lib/block.js`, `lib/status-compact.js`, `lib/summon-tools.js`, `lib/task-flow.js`, `lib/member-sync.js`, `lib/revive-consents.js`, `lib/roster-write.js`, …), the old CLI scripts (`scripts/…`), the deep-link helper files (`dsh-open.cmd`, `register-protocol.ps1`), the old client/adaptation/release/lifecycle tests, and the old client export/client bundle config. Only `lib/index.js`, `lib/shared.js`, `lib/state-io.js` and `lib/v2/` (21 files) remain under `lib/`. The old 0.10.1 tools/routes/watchdogs/forensics/lifecycle timers/client panel are never registered or loaded. Historical design documents remain under [`docs/`](docs) for traceability (including the append-only [`docs/verification-log.md`](docs/verification-log.md) and the updated [`docs/2026-10-15-store-compliance.md`](docs/2026-10-15-store-compliance.md)).
+`team_agency_status` shows the caller's teams (or a named `team`): roles/current/vacant and live/cold status, open tasks with `lastActiveAt`/reminder count/next reminder/last error, active mutes with expiry, and for handoff-alert teams every in-scope active session's `tokens/W/percent/threshold/A/T/above/tier/alertCount/lastAlertAt/lastError`. Invalid windows and no-reading sessions are listed separately and never misreported. Compact teams are marked `compact` (not monitored); cold sessions are listed as skipped, never as live readings. `view=compact` returns paginated lines (`team/mode:`, `team/role:`, `team/task:`, `team/block:`, `team/water:`, `team/water-cold:`). `action=help` returns the v2 help text, including the current rate-limit rules.
 
 ## Tests
 
 Run with an isolated `DSH_HOME` (fresh temp directory per run) so host-bound state is never touched:
 
 ```powershell
-$env:DSH_HOME = "D:\HarnessWorkspace\Team_Lanyi\t-186\tmp\test-home"
-$env:DSH_TA_V2_TEST_ROOT = "D:\HarnessWorkspace\Team_Lanyi\t-186\tmp\v2-run"
+$env:DSH_HOME = "D:\HarnessWorkspace\Team_Lanyi\t-188\tmp\test-home"
+$env:DSH_TA_V2_TEST_ROOT = "D:\HarnessWorkspace\Team_Lanyi\t-188\tmp\v2-run"
 npm run test:all
 ```
 
@@ -142,22 +209,32 @@ npm run test:all
 | Suite | Checks | Focus |
 | --- | --- | --- |
 | `test/v2-team-core.test.mjs` | **31** | team model/validation/locks/conflicts/legacy normalization (unit) |
-| `test/v2-tools.test.mjs` | **85** | delivery, send/phone/roster/team/summon/status, duty, rate limit (default 10 points/60s; single/roles[] 1 point per target; broadcast fixed 3 points all-or-nothing), mute, task watchdog races, context watch (thresholds/config/alert cycle/cold skip/delivery retry/tier drift/no-reading/dip/timers/dispose/apply), userQuestions caller-agent binding (phone/team create/team delete), neutral-ask fallback, strict single-answer dialog parsing (duplicate/conflicting/unknown/mixed denied) and phone sender→target wording |
+| `test/v2-tools.test.mjs` | **85** | delivery, send/phone/roster/team/summon/status, duty, rate limit (default 10 points/60s; single/roles[] 1 point per target; broadcast fixed 3 points all-or-nothing), mute, task watchdog races, context watch (thresholds/config/alert cycle/cold skip/delivery retry/tier drift/no-reading/dip/timers/dispose/apply), userQuestions caller-agent binding, strict single-answer dialog parsing, phone sender→target wording |
 | `test/v2-task-handoff.test.mjs` | **55** | task + handoff AGC contracts, activity/watchdog/gaps/atomic logs/short-write safety |
-| `test/v2-migration.test.mjs` | **13** | first-start migration from legacy policy.json: two teams, pending/provisional dropped, workspace→teamRoot mapping, shared-workspace teams mapped before root dedupe, strict current/history/coordinator consistency fail-closed with zero write, concurrent no-replace publish (first publisher's bytes/team ids preserved), read-only legacy bytes, idempotence/no overwrite, empty/missing/corrupt cases, post-migration roster/tasks/handoff t-1/h-1 |
-| `test/v2-create-form.test.mjs` | **5** | creation form via host userQuestions: three questions/free-text shapes/suggestions/answer authority, cancel/timeout/abort zero creation, strict answer parsing (incl. mode multi/unknown selected rejected even with custom; legal single+custom override accepted; missing item is not a skip), skip/blank adopts the per-question suggestion (no suggestion -> invalid-args), teamRoot always recommended (args suggestion > caller-cwd `/team/<name>` derivation; no cwd+suggestion -> invalid-args before the form, ask 0) |
+| `test/v2-migration.test.mjs` | **13** | first-start migration from legacy policy.json: active teams, pending/provisional dropped, workspace→teamRoot mapping, shared-workspace teams mapped before root dedupe, strict current/history/coordinator consistency fail-closed with zero write, concurrent no-replace publish, read-only legacy bytes, idempotence/no overwrite, empty/missing/corrupt cases, post-migration roster/tasks/handoff t-1/h-1 |
+| `test/v2-create-form.test.mjs` | **5** | creation form via host userQuestions: three questions/free-text shapes/suggestions/answer authority, cancel/timeout/abort zero creation, strict answer parsing (mode multi/unknown selected rejected even with custom; legal single+custom override accepted; missing item is not a skip), skip/blank adopts the per-question suggestion, teamRoot always recommended (args suggestion > caller-cwd `/team/<name>` derivation; no cwd+suggestion → invalid-args before the form, ask 0) |
 | `test/v2-entry.test.mjs` | **3** | default v2 apply without env (8 tools, watchers start/dispose, no legacy routes/files), static cleanup/package/cordis checks |
 
-Individual suites: `npm run test:migration`, `npm run test:form`, `npm run test:entry`; the original three remain `node test/v2-team-core.test.mjs`, `node test/v2-tools.test.mjs`, `node test/v2-task-handoff.test.mjs`.
+**Total: 192 assertions.** Individual suites: `npm run test:migration`, `npm run test:form`, `npm run test:entry`; the original three remain `node test/v2-team-core.test.mjs`, `node test/v2-tools.test.mjs`, `node test/v2-task-handoff.test.mjs`.
 
-## Known boundaries
+## Known limitations / Not in this release
 
-- The effective `dsh-compaction-basic` config may be unavailable from the plugin root scope (the standard preset mounts it in an isolated group); context watch then uses `r=0.9`, `H=32768`, and `modelPolicies` only when a config is readable/injected.
-- Context-watch counts/tiers and task-watchdog reminder counts are runtime-local (reset on restart; durable state is `lastActiveAt` / task ledger). No auto replacement, no auto poke, no auto done/abandon.
-- Topology: default `all`; `custom` has no editing entry and no read-only view yet (future editing will require user confirmation). Context mode is fixed at team creation.
-- Handoff `deliver`/`read` follow the 2c/AGC contract; ack is a soft gate (proves the bound version was read, not a hard permission gate). Old 0.10.1 handoff/tasks/roster/decisions files are untouched.
-- Phone authorization is default-deny and independent of topology; for in-team communication use role-addressed `send`. Old pairs/trustedSenders/rememberTargets/blocks are not migrated (old authorization is revoked in 0.10.2; `auth-v2.json` starts empty).
-- `lib/shared.js` keeps a small self-contained set of shared helpers used by v2 (`localStamp`, `preview`, `wellFormed`, `askDialog`); it has no imports from removed modules.
+- **Topology**: the effective/exposed topology is `all`. `custom` edges exist only as a reserved wire capability (`create` may pass it; `canCommunicate`/send understand it) — there is no editing entry and no read-only view yet; future editing will require user confirmation.
+- **No UI**: there is no web client, panel or HTTP routes in this release; a UI is future work. All interaction is through the 8 tools and host "userQuestions" dialogs.
+- **No automatic replacement / rotation**: handoff-alert only reminds the coordinator (default 70% threshold, 5-percentage-point margin); auto role replacement is disabled in this first release. Task watchdog never auto-dones or auto-abandons.
+- **Context-watch tiers and task-watchdog reminder counts are runtime-local** (reset on restart; durable state is `lastActiveAt` and the task ledger). No auto poke.
+- **E3 compaction config reading**: the effective `dsh-compaction-basic` config may be unavailable from the plugin root scope (the standard preset mounts it in an isolated group); context watch then uses `r=0.9`, `H=32768`, and `modelPolicies` only when a config is readable/injected. This is not a claim that presets were read.
+- **Host-side compatibility patches are not part of this package**: session/page compatibility patches belong to the host (for example the `system-prompt-rebuild-in-place` patch needed for full duty-block withdrawal from wire history); this package neither includes nor modifies host files, and they are not listed as package changes in this changelog.
+- **Not included**: search-stream aggregation and the older mobile version (PR #194) are not part of this package.
+- **Phone authorization**: default-deny and independent of topology; old pairs/trustedSenders/rememberTargets/blocks are not migrated (old authorization is revoked in 0.11.0; `auth-v2.json` starts empty).
+- **Context mode** is fixed at team creation; there is no entry yet to switch an existing team's mode.
+- Old 0.10.1/0.10.2 handoff/tasks/roster/decisions files are untouched and are not migrated into the v2 logs.
+
+## Upgrading from 0.10.x
+
+- **Old tool surface, HTTP routes and client panel are gone**: 0.11.0 registers only the 8 v2 tools and has no web client, no `./client` export, and no old routes. Old 0.10.x tool names (rotation, forensics, alerting, block, `team_session`, …) are removed from this repository and are not registered or loaded.
+- **On-disk old data stays**: `policy.json`, old `tasks.md` / `decisions.md` / `roster.md` / `handoff-*.md` and any other 0.10.x "forever" data are left on disk; the plugin does **not** read, rewrite or delete them (except the one-time read-only migration of active teams from `policy.json` described above). Old authorization (`pairs`, `trustedSenders`, `rememberTargets`, `blocks`) is revoked; v2 starts with an empty `auth-v2.json`.
+- **First v2 start** performs the one-time migration into the new layout (see [Data files and one-time migration](#data-files-and-one-time-migration)); later starts read only the v2 stores. New task/handoff numbering starts at `t-1` / `h-1`.
 
 ## License & Credits
 

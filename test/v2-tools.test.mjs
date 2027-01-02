@@ -1985,7 +1985,7 @@ function answerFor(selected, calls) {
 			&& fullText.includes("自动换人关闭")
 			&& compact.ok === true && compactText.includes("cwstat/mode: handoff-alert threshold=70% roles=worker")
 			&& compactText.includes("cwstat/water:worker") && compactText.includes("cws-worker") && compactText.includes("tokens=200000/272000") && compactText.includes("percent=73.5%") && compactText.includes("threshold=70%") && compactText.includes("A=190400") && compactText.includes("T=239232") && compactText.includes("state=above") && compactText.includes("tier=1") && compactText.includes("reminders=1")
-			&& helpText.includes("0.10.2（v2 默认启用") && helpText.includes("set-context-watch") && helpText.includes("上下文换班预警（3b") && helpText.includes("contextWatchPollIntervalMs"));
+		&& helpText.includes("0.11.0（v2 默认启用") && helpText.includes("set-context-watch") && helpText.includes("上下文换班预警（3b") && helpText.includes("contextWatchPollIntervalMs"));
 }
 
 // ---------------------------------------------------------------------------

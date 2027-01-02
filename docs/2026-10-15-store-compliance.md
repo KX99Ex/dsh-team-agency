@@ -1,8 +1,10 @@
-# 上架合规档 —— dsh-team-agency 0.10.2（DSH STORE 契约 · v2-only 现状）
+# 上架合规档 —— dsh-team-agency 0.11.0（DSH STORE 契约 · v2-only 现状）
 
-> 本档最初为 DSH STORE 的自动检查要求（Node/DSH 兼容范围、依赖/权限/外部服务与失败边界、运行文件固定清单）而建，现按 **0.10.2 最终形态**更新：v2 运行时是唯一宿主实现，旧 0.10.1 模块/客户端/旧测试已从仓库删除；历史设计文档仍保留在 `docs/` 供追溯。
+> 本档最初为 DSH STORE 的自动检查要求（Node/DSH 兼容范围、依赖/权限/外部服务与失败边界、运行文件固定清单）而建，现按 **0.11.0 最终形态**更新：v2 运行时是唯一宿主实现，旧 0.10.1 模块/客户端/旧测试已从仓库删除；历史设计文档仍保留在 `docs/` 供追溯。
 >
-> 行号/字节按 **2027-01-02 的 0.10.2 工作树**（规范化 LF 字节实测）。
+> 行号/字节按 **2027-01-02 的 0.11.0 工作树**（规范化 LF 字节实测）。
+>
+> **版本说明**：`0.10.2` 为开发期版本（从未发布），其全部改动与后置修复并入 **0.11.0**（首个 v2-only 正式版）；文中旧称 0.10.2 处均指该开发期版本。
 
 ## 一、兼容范围
 
@@ -67,26 +69,26 @@
 | 档 | 字节 | 档 | 字节 |
 | --- | --- | --- | --- |
 | `team-core.js` | 43,623 | `task-tools.js` | 34,151 |
-| `plugin.js` | 34,021 | `context-watch.js` | 30,634 |
-| `team-admin.js` | 29,250 | `handoff-tools.js` | 29,053 |
-| `status.js` | 25,242 | `handoff-store.js` | 24,315 |
+| `plugin.js` | 36,572 | `context-watch.js` | 30,634 |
+| `team-admin.js` | 35,538 | `handoff-tools.js` | 29,053 |
+| `status.js` | 26,125 | `handoff-store.js` | 24,315 |
 | `watchdog.js` | 19,551 | `task-store.js` | 17,152 |
-| `send.js` | 14,751 | `summon.js` | 13,978 |
-| `phone.js` | 12,879 | `duty.js` | 11,373 |
+| `send.js` | 16,346 | `summon.js` | 13,978 |
+| `phone.js` | 14,115 | `duty.js` | 11,373 |
 | `roster.js` | 11,183 | `delivery.js` | 10,843 |
 | `team-validate.js` | 8,871 | `block-store.js` | 8,751 |
 | `auth-v2.js` | 7,253 | `migrate.js` | 9,418 |
-| `rate-limit.js` | 2,656 | | |
+| `rate-limit.js` | 3,501 | | |
 
-## 六、0.10.2 清理说明（已删旧文件；均在本仓库内）
+## 六、0.11.0 清理说明（已删旧文件；均在本仓库内）
 
 - **删除的旧宿主模块（`lib/` 顶层 39 个）**：`addressing.js` `block.js` `client.js` `forensics.js` `handover.js` `host-adapter.js` `ledger-io.js` `ledger.js` `legacy-import.js` `lifecycle-store.js` `lifecycle.js` `member-sync.js` `messaging.js` `policy-migration.js` `policy-store-lifecycle.js` `policy-store.js` `read-surface.js` `recover-shell.js` `recovery.js` `registration.js` `resident-team.js` `resident-tools.js` `revive-consents.js` `roster-write.js` `rotation.js` `sections-lifecycle.js` `sections.js` `status-compact.js` `summon-tools.js` `task-flow.js` `team-ledger-tools.js` `team-registration.js` `team-session-command.js` `team-session-creation.js` `team-session-surface.js` `team-tools.js` `watchdog-disarm.js` `watchdog-helpers.js` `watchdog.js`。
 - **保留的顶层 helper**：`index.js`（只做 `applyV2` 入口）、`shared.js`（v2 实际引用的 `localStamp` / `preview` / `wellFormed` / `askDialog` 等自洽助手，无对已删模块的导入）、`state-io.js`（锁/原子写/错误工具）；`lib/v2/` 21 档全部保留。
 - **删除的旧脚本/工具**：`scripts/import-legacy.mjs`、`scripts/migrate-policy.mjs`（及 scripts/ 目录）、`dsh-open.cmd`、`register-protocol.ps1`、`verify-D.mjs`。
 - **删除的旧测试**：根 `host-half.test.mjs`、`client-half.test.mjs`；`test/` 下 `adaptation-030.test.mjs` `adaptation-040.test.mjs` `addressing.test.mjs` `agency-fork.test.mjs` `ledger-io.test.mjs` `lifecycle.test.mjs` `policy-migration.test.mjs` `release-0101.test.mjs` `security-fixes.test.mjs` `status-watch-f5.test.mjs` `summon-recover-shell.test.mjs` `task-flow.test.mjs`。
-- **保留**：`docs/`（历史设计与本合规档、verification-log 追加历史）、`assets/`、`.github/`、`AGENTS.md`、`TODO.md`、`CHANGELOG.md`、`LICENSE*`、`cordis.patch.yml`。历史文档中的旧模块/旧测试描述为当时记录，不代表 0.10.2 仍存在这些文件。
+- **保留**：`docs/`（历史设计与本合规档、verification-log 追加历史）、`assets/`、`.github/`、`AGENTS.md`、`TODO.md`、`CHANGELOG.md`、`LICENSE*`、`cordis.patch.yml`。历史文档中的旧模块/旧测试描述为当时记录，不代表 0.11.0 仍存在这些文件。
 - **理由**：v2 是唯一运行路径，旧模块/旧路由/旧面板不再注册或加载；删除遗留代码可消除死代码与误用面，同时保留一次性迁移仅需的旧 policy 只读解析（`normalizeLegacyPolicy` 在 `lib/v2/team-core.js`）。
 
 ## 七、现行验证（隔离 DSH_HOME）
 
-`npm run test:all`（= `npm test` = `npm run test:v2`，6 个纯 Node 套件）：`test/v2-team-core.test.mjs` **31/31**、`test/v2-tools.test.mjs` **85/85**、`test/v2-task-handoff.test.mjs` **55/55**、`test/v2-migration.test.mjs` **13/13**、`test/v2-create-form.test.mjs` **5/5**、`test/v2-entry.test.mjs` **3/3** —— 共 **192** 项断言，全绿（pre/post commit 日志见 `D:\HarnessWorkspace\Team_Lanyi\t-187\tmp\` 与 `docs/verification-log.md`）。0.10.2 版本 `package.json` = `0.10.2`；未发布 npm、未打 tag、未装 live。
+`npm run test:all`（= `npm test` = `npm run test:v2`，6 个纯 Node 套件）：`test/v2-team-core.test.mjs` **31/31**、`test/v2-tools.test.mjs` **85/85**、`test/v2-task-handoff.test.mjs` **55/55**、`test/v2-migration.test.mjs` **13/13**、`test/v2-create-form.test.mjs` **5/5**、`test/v2-entry.test.mjs` **3/3** —— 共 **192** 项断言，全绿（pre/post commit 日志见 `D:\HarnessWorkspace\Team_Lanyi\t-187\tmp\` 与 `docs/verification-log.md`）。0.11.0 版本 `package.json` = `0.11.0`；未发布 npm、未打 tag、未装 live。
