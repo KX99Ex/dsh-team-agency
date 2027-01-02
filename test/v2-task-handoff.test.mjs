@@ -12,6 +12,7 @@ import { createHandoffStore, parseHandoffEvents, handoffTemplatePath, handoffLog
 import { runHandoffAction, formatHandoffResult, parseHandoffSections } from "../lib/v2/handoff-tools.js";
 import { runStatus, formatStatusResult } from "../lib/v2/status.js";
 import { runSend } from "../lib/v2/send.js";
+import { createTaskWatchdog } from "../lib/v2/watchdog.js";
 
 const checks = [];
 function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log(`${ok ? "PASS" : "FAIL"}  ${label}`); }
@@ -811,7 +812,9 @@ function makeRuntime(host, extra = {}) {
 	const handoff = (args, who = boss) => runHandoffAction({ core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery, args: { team: "stalehand", ...args }, caller: who });
 	const agcContent = ["## Changed", "c", "## Verified", "v", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
 	const release = Promise.withResolvers();
-	const held = rt.handoffStore.withLockedState(team.teamRoot, async () => { await release.promise; });
+	const lockAcquired = Promise.withResolvers();
+	const held = rt.handoffStore.withLockedState(team.teamRoot, async () => { lockAcquired.resolve(); await release.promise; });
+	await lockAcquired.promise;
 	const pendingSubmit = handoff({ action: "submit", role: "old", content: agcContent }, author);
 	await new Promise((resolve) => setTimeout(resolve, 30));
 	const swap = await rt.core.setRole(team.id, "old", replacement, boss);
@@ -1431,6 +1434,299 @@ function makeRuntime(host, extra = {}) {
 		bossAfterFail === boss0 && rFail?.reminderCount === 0 && typeof rFail?.lastError === "string" && rFail.lastError.includes("resume-failed") && taskAfterFail?.status === "open"
 			&& bossAfterRetry === boss0 + 1 && rRetry?.reminderCount === 1 && rRetry?.lastError === null && taskAfterRetry?.status === "open");
 }
+// ---------------------------------------------------------------------------
+// 7) Step 3a watchdog race fixes: final freshness gate, dispose generation, fresh status ledger
+// ---------------------------------------------------------------------------
+{
+	const setupRace = async (mode) => {
+		const host = makeHost();
+		let clock = 1_800_960_000_000;
+		const arrived = Promise.withResolvers();
+		const gate = Promise.withResolvers();
+		let pauseCoord = false;
+		let pausedOnce = false;
+		const rt = createV2Runtime({
+			ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+			home: dir(`wdrace-${mode}-home`), now: () => clock, watchdogMinutes: 10, watchdogGraceMs: 0, watchdogPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+		});
+		const boss = `${mode}-boss`, worker = `${mode}-worker`, other = `${mode}-other`;
+		for (const id of [boss, worker, other]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+		const teamName = `wdrace${mode}`;
+		const team = await rt.core.createTeam({ name: teamName, teamRoot: dir(`wdrace-${mode}-root`) }, boss);
+		for (const role of ["worker", "other"]) await rt.core.addRole(team.id, role, boss);
+		await rt.core.setRole(team.id, "worker", worker, boss);
+		await rt.core.setRole(team.id, "other", other, boss);
+		const env = { core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
+		const start = await runTaskAction({ ...env, args: { action: "start", team: teamName, role: "worker", brief: "watchdog race" }, caller: boss });
+		const startedMs = Date.parse(start.task.startedAt);
+		const slowDelivery = {
+			...rt.delivery,
+			async ensureLive(id, opts) {
+				const live = await rt.delivery.ensureLive(id, opts);
+				if (pauseCoord && id === boss && !pausedOnce) {
+					pausedOnce = true;
+					arrived.resolve();
+					await gate.promise;
+				}
+				return live;
+			},
+		};
+		const wd = createTaskWatchdog({
+			core: rt.core, taskStore: rt.taskStore, delivery: slowDelivery, agents: host.agents, sessionQuery: host.sessionQuery,
+			now: () => clock, minutes: 10, graceMs: 0, pollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+		});
+		await wd.start();
+		clock = startedMs + 10 * 60_000;
+		pauseCoord = true;
+		const pending = wd.tick();
+		await arrived.promise;
+		return { host, rt, env, team, teamName, start, startedMs, wd, gate, pending, boss, worker, other, setClock: (value) => { clock = value; } };
+	};
+
+	// (a) assignee's send refreshes activity while watchdog waits for coordinator ensureLive
+	{
+		const s = await setupRace("activity");
+		const refresh = await runSend({ core: s.rt.core, delivery: s.rt.delivery, rateLimiter: s.rt.rateLimiter, blockStore: s.rt.blockStore, taskStore: s.rt.taskStore, args: { team: s.teamName, role: "other", message: "refresh during watchdog" }, sender: s.worker });
+		s.gate.resolve();
+		await s.pending;
+		const bossAfterStale = s.host.live.get(s.boss).followups.length;
+		const rAfterStale = s.wd.readingsFor(s.team.id).find((entry) => entry.taskId === s.start.taskId);
+		s.setClock(s.startedMs + 20 * 60_000);
+		await s.wd.tick();
+		const bossAfterNext = s.host.live.get(s.boss).followups.length;
+		const msgNext = s.host.live.get(s.boss).followups.at(-1)?.content?.[0]?.text ?? "";
+		const rNext = s.wd.readingsFor(s.team.id).find((entry) => entry.taskId === s.start.taskId);
+		check("v2-watchdog-race-activity: watchdog 暂停在 coordinator ensureLive 时 assignee 成功 send 刷活 → 放行后最终重验发现 lastActiveAt 已变，放弃旧提醒、0 条入队；正确刷新周期读数（lastActiveAt=新值、next=T+10min、reminderCount=0）；到新边界（+20min 时 elapsed=10min）正常发第 1 次提醒、正文用新 lastActiveAt", 
+			refresh.ok === true && bossAfterStale === 0
+				&& rAfterStale?.lastActiveAt === new Date(s.startedMs + 10 * 60_000).toISOString() && rAfterStale?.reminderCount === 0 && rAfterStale?.nextRemindAt === new Date(s.startedMs + 20 * 60_000).toISOString()
+				&& bossAfterNext === 1 && msgNext.includes("提醒次数：第 1 次") && msgNext.includes(new Date(s.startedMs + 10 * 60_000).toISOString())
+				&& rNext?.reminderCount === 1 && rNext?.lastActiveAt === new Date(s.startedMs + 10 * 60_000).toISOString() && rNext?.nextRemindAt === new Date(s.startedMs + 30 * 60_000).toISOString());
+	}
+
+	// (b) assignee calls done while watchdog waits for coordinator ensureLive
+	{
+		const s = await setupRace("done");
+		const done = await runTaskAction({ ...s.env, args: { action: "done", team: s.teamName, taskId: s.start.taskId, result: "done during watchdog" }, caller: s.worker });
+		const bossAfterDoneNotify = s.host.live.get(s.boss).followups.length;
+		s.gate.resolve();
+		await s.pending;
+		const bossAfterStale = s.host.live.get(s.boss).followups.length;
+		const readingsAfter = s.wd.readingsFor(s.team.id);
+		const taskAfter = parseTaskEvents(fs.readFileSync(tasksV2FilePath(s.team.teamRoot), "utf8")).tasks.find((task) => task.taskId === s.start.taskId);
+		check("v2-watchdog-race-done: watchdog 暂停在 coordinator ensureLive 时 assignee done 成功（done 通知另计）→ 放行后最终重验发现任务已终态，放弃旧提醒、0 条额外入队（boss 后续 followup 数=done 通知后不变）；readings 清空、任务保持 done", 
+			done.ok === true && bossAfterStale === bossAfterDoneNotify && readingsAfter.length === 0 && taskAfter?.status === "done");
+	}
+
+	// (c) dispose while watchdog waits for coordinator ensureLive
+	{
+		const s = await setupRace("dispose");
+		s.wd.dispose();
+		s.gate.resolve();
+		await s.pending;
+		const bossAfterDispose = s.host.live.get(s.boss).followups.length;
+		const readingsAfterDispose = s.wd.readingsFor(s.team.id);
+		await s.wd.tick();
+		const readingsAfterTick = s.wd.readingsFor(s.team.id);
+		check("v2-watchdog-race-dispose: watchdog 暂停在 coordinator ensureLive 时 dispose() → 放行后代次校验失败，不入队提醒（boss followup 0）、不写回状态/readings（不复活：readings 空）；随后 tick 不执行也不复活", 
+			s.wd.running === false && bossAfterDispose === 0 && readingsAfterDispose.length === 0 && readingsAfterTick.length === 0);
+	}
+
+	// (d) status must use the latest ledger (not stale watchdog cache)
+	{
+		const host = makeHost();
+		let clock = 1_800_970_000_000;
+		const rt = createV2Runtime({
+			ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+			home: dir("wdcache-home"), now: () => clock, watchdogMinutes: 10, watchdogGraceMs: 0, watchdogPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+		});
+		const boss = "wc-boss", worker = "wc-worker", other = "wc-other";
+		for (const id of [boss, worker, other]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+		const team = await rt.core.createTeam({ name: "wdcache", teamRoot: dir("wdcache-root") }, boss);
+		for (const role of ["worker", "other"]) await rt.core.addRole(team.id, role, boss);
+		await rt.core.setRole(team.id, "worker", worker, boss);
+		await rt.core.setRole(team.id, "other", other, boss);
+		const env = { core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
+		const start = await runTaskAction({ ...env, args: { action: "start", team: "wdcache", role: "worker", brief: "status cache task" }, caller: boss });
+		const startedMs = Date.parse(start.task.startedAt);
+		await rt.watchdog.start();
+		clock = startedMs + 10 * 60_000;
+		await rt.watchdog.tick();
+		const bossAfterR1 = host.live.get(boss).followups.length;
+		// assignee's send refreshes the ledger to T0+12min; status is called BEFORE any watchdog tick
+		clock = startedMs + 12 * 60_000;
+		const refresh = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "wdcache", role: "other", message: "refresh ledger" }, sender: worker });
+		const st = await runStatus({ core: rt.core, taskStore: rt.taskStore, args: { team: "wdcache" }, caller: boss, agents: host.agents, watchdog: rt.watchdog, blockStore: rt.blockStore });
+		const rowTask = st.teams[0].openTasks[0];
+		const stText = formatStatusResult(st);
+		const cachedBeforeTick = rt.watchdog.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+		// next tick at the new boundary T0+22min -> 2nd reminder
+		clock = startedMs + 22 * 60_000;
+		await rt.watchdog.tick();
+		const bossAfterNext = host.live.get(boss).followups.length;
+		const msgNext = host.live.get(boss).followups.at(-1)?.content?.[0]?.text ?? "";
+		const rAfterTick = rt.watchdog.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+		check("v2-watchdog-status-fresh-ledger: send 把账本 lastActiveAt 刷到 T0+12min 后立即 status（未再 tick）以最新账本为准——显示 lastActiveAt=T0+12min、nextRemindAt=T0+22min（不再返回旧缓存 T0/T0+20min）、reminderCount 保留 1；随后 tick 在 T0+22min 正常发第 2 次提醒，读数 lastActiveAt=T0+12min、next=T0+32min", 
+			refresh.ok === true && bossAfterR1 === 1 && cachedBeforeTick?.lastActiveAt === new Date(startedMs).toISOString()
+				&& rowTask.lastActiveAt === new Date(startedMs + 12 * 60_000).toISOString() && rowTask.nextRemindAt === new Date(startedMs + 22 * 60_000).toISOString() && rowTask.reminderCount === 1
+				&& stText.includes(new Date(startedMs + 12 * 60_000).toISOString()) && stText.includes(new Date(startedMs + 22 * 60_000).toISOString())
+				&& bossAfterNext === bossAfterR1 + 1 && msgNext.includes("提醒次数：第 2 次") && msgNext.includes(new Date(startedMs + 12 * 60_000).toISOString())
+				&& rAfterTick?.reminderCount === 2 && rAfterTick?.lastActiveAt === new Date(startedMs + 12 * 60_000).toISOString() && rAfterTick?.nextRemindAt === new Date(startedMs + 32 * 60_000).toISOString());
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 8) Step 3a: task ledger atomic append — activity short write / EIO never damages the log
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_999_000_000;
+	const realWrite = fs.writeSync;
+	let fault = "short";
+	const flakyTaskStore = createTaskStore({
+		now: () => clock,
+		writeSync(fd, buffer, offset, length) {
+			const text = buffer.toString("utf8");
+			if (text.includes('"type":"activity"')) {
+				if (fault === "short") {
+					// Normal return with a short byte count: must be rejected as short-write.
+					return realWrite(fd, buffer, offset, Math.min(23, length));
+				}
+				if (fault === "eio") {
+					// Write a prefix then throw EIO: temp cleanup must keep the original log intact.
+					realWrite(fd, buffer, offset, Math.min(23, length));
+					throw Object.assign(new Error("EIO: injected activity append failure"), { code: "EIO" });
+				}
+			}
+			return realWrite(fd, buffer, offset, length);
+		},
+	});
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("actsw-home"), now: () => clock, taskStore: flakyTaskStore,
+	});
+	const boss = "as-boss", worker = "as-worker", other = "as-other";
+	for (const id of [boss, worker, other]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "actsw", teamRoot: dir("actsw-root") }, boss);
+	for (const role of ["worker", "other"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	await rt.core.setRole(team.id, "other", other, boss);
+	const env = { core: rt.core, taskStore: flakyTaskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
+	const start = await runTaskAction({ ...env, args: { action: "start", team: "actsw", role: "worker", brief: "activity atomic append" }, caller: boss });
+	const taskFile = tasksV2FilePath(team.teamRoot);
+	const before = fs.readFileSync(taskFile, "utf8");
+	const parseOk = (text) => { try { return parseTaskEvents(text); } catch { return null; } };
+	const otherFollowupsBefore = host.live.get(other).followups.length;
+	// (1) short write returning normally on activity
+	const sendShort = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: flakyTaskStore, args: { team: "actsw", role: "other", message: "short activity" }, sender: worker });
+	const afterShort = fs.readFileSync(taskFile, "utf8");
+	const parsedShort = parseOk(afterShort);
+	// (2) EIO after a partial write on activity
+	fault = "eio";
+	const sendEio = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: flakyTaskStore, args: { team: "actsw", role: "other", message: "eio activity" }, sender: worker });
+	const afterEio = fs.readFileSync(taskFile, "utf8");
+	const parsedEio = parseOk(afterEio);
+	const otherAfterFaults = host.live.get(other).followups.length;
+	// (3) normal activity after clock advance updates lastActiveAt; then done still succeeds
+	fault = "none";
+	clock += 5 * 60_000;
+	const sendOk = await runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: flakyTaskStore, args: { team: "actsw", role: "other", message: "normal activity" }, sender: worker });
+	const afterOk = fs.readFileSync(taskFile, "utf8");
+	const parsedOk = parseOk(afterOk);
+	const tActivity = parsedOk?.tasks.find((task) => task.taskId === start.taskId);
+	const done = await runTaskAction({ ...env, args: { action: "done", team: "actsw", taskId: start.taskId, result: "done after activity faults" }, caller: worker });
+	const parsedDone = parseOk(fs.readFileSync(taskFile, "utf8"));
+	const tDone = parsedDone?.tasks.find((task) => task.taskId === start.taskId);
+	check("v2-task-activity-shortwrite-safe: 任务日志改原子提交（tmp+全字节校验+fsync+close+rename）——仅 activity 事件写入 hook 短写 23 B 且正常返回 / 写前缀后抛 EIO：activity 记录失败被 send 降级忽略（send 仍 delivered、目标照常 followup），原 tasks-v2.jsonl 字节不变（无半行、parser 仍合法、任务仍 open、listOpen 正常）；allow 后正常 activity 更新 lastActiveAt（持久）；随后 done 成功、日志合法含 activity+done", 
+		parsedShort !== null && afterShort === before && parsedShort.tasks[0].status === "open" && parsedShort.events.filter((event) => event.type === "activity").length === 0
+			&& sendShort.ok === true && sendShort.delivered === 1
+			&& parsedEio !== null && afterEio === before && parsedEio.tasks[0].status === "open" && parsedEio.events.filter((event) => event.type === "activity").length === 0
+			&& sendEio.ok === true && sendEio.delivered === 1 && otherAfterFaults === otherFollowupsBefore + 2
+			&& sendOk.ok === true && parsedOk !== null && tActivity?.lastActiveAt === new Date(clock).toISOString() && parsedOk.events.filter((event) => event.type === "activity").length === 1
+			&& done.ok === true && parsedDone !== null && tDone?.status === "done" && parsedDone.events.filter((event) => event.type === "activity").length === 1 && parsedDone.events.filter((event) => event.type === "done").length === 1 && parsedDone.events.at(-1)?.type === "delivery");
+}
+// ---------------------------------------------------------------------------
+// 9) Step 3a watchdog: transient listOpen error must preserve per-team dedup state
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_980_000_000;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("wdl-home"), now: () => clock, watchdogMinutes: 10, watchdogGraceMs: 0, watchdogPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "wdl-boss", worker = "wdl-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "wdl", teamRoot: dir("wdl-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const start = await runTaskAction({ core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery, args: { action: "start", team: "wdl", role: "worker", brief: "transient list error" }, caller: boss });
+	const startedMs = Date.parse(start.task.startedAt);
+	let failOnce = false;
+	const flakyListStore = {
+		...rt.taskStore,
+		listOpen(teamArg) {
+			if (failOnce) {
+				failOnce = false;
+				throw Object.assign(new Error("EIO: injected transient listOpen failure"), { code: "EIO" });
+			}
+			return rt.taskStore.listOpen(teamArg);
+		},
+	};
+	const wd = createTaskWatchdog({
+		core: rt.core, taskStore: flakyListStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery,
+		now: () => clock, minutes: 10, graceMs: 0, pollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	await wd.start();
+	clock = startedMs + 10 * 60_000;
+	await wd.tick();
+	const bossAfterR1 = host.live.get(boss).followups.length;
+	const r1 = wd.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+	failOnce = true;
+	await wd.tick();
+	const bossAfterError = host.live.get(boss).followups.length;
+	const rErr = wd.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+	const tickError = wd.lastTickError;
+	await wd.tick();
+	const bossAfterRecoverSameCycle = host.live.get(boss).followups.length;
+	const rRecover = wd.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+	const tickErrorAfterRecover = wd.lastTickError;
+	clock = startedMs + 20 * 60_000;
+	await wd.tick();
+	const bossAfterR2 = host.live.get(boss).followups.length;
+	const msgR2 = host.live.get(boss).followups.at(-1)?.content?.[0]?.text ?? "";
+	const r2 = wd.readingsFor(team.id).find((entry) => entry.taskId === start.taskId);
+	check("v2-watchdog-transient-list-error: 首次成功提醒后 taskStore.listOpen 瞬时 EIO 一次 → tick 记录 lastTickError 但保留该队旧 state/readings（reminderCount=1、lastRemindedCycle 不丢）；同周期同一时钟恢复 tick 不重复提醒（boss 仍 1 条、计数仍 1、无新消息）；下一周期边界（+20min）正常第 2 次提醒（boss 2 条、reminderCount=2、正文第 2 次、lastTickError 清空）", 
+		bossAfterR1 === 1 && r1?.reminderCount === 1
+			&& bossAfterError === 1 && rErr?.reminderCount === 1 && rErr?.lastReminderAt === new Date(startedMs + 10 * 60_000).toISOString() && typeof tickError === "string" && tickError.includes("EIO")
+			&& bossAfterRecoverSameCycle === 1 && rRecover?.reminderCount === 1 && rRecover?.lastReminderAt === new Date(startedMs + 10 * 60_000).toISOString() && tickErrorAfterRecover === null
+			&& bossAfterR2 === 2 && msgR2.includes("提醒次数：第 2 次") && r2?.reminderCount === 2);
+}
+
+// ---------------------------------------------------------------------------
+// 10) Step 3a strict ISO timestamps: task/activity/handoff reject loose date strings
+// ---------------------------------------------------------------------------
+{
+	const startEvt = { seq: 1, type: "start", taskId: "t-1", teamId: "tid", team: "t", assigneeRole: "w", assigneeSessionId: "s-w", startedAt: "2027-01-02T00:00:00.000Z", brief: "b" };
+	const actEvt = { seq: 2, type: "activity", taskId: "t-1", teamId: "tid", sessionId: "s-w", at: "2027-01-02T00:05:00.000Z" };
+	const taskText = (events) => events.map((event) => JSON.stringify(event)).join("\n") + "\n";
+	const taskCode = (events) => { try { parseTaskEvents(taskText(events)); return "resolved"; } catch (error) { return error?.code; } };
+	const badStart = taskCode([{ ...startEvt, startedAt: "1/1/2099" }]);
+	const badActLoose = taskCode([startEvt, { ...actEvt, at: "1/1/2099" }]);
+	const badActNoTz = taskCode([startEvt, { ...actEvt, at: "2027-01-02T00:05:00" }]);
+	const badActSpace = taskCode([startEvt, { ...actEvt, at: "2027-01-02 00:05:00Z" }]);
+	const goodTaskNoMs = taskCode([{ ...startEvt, startedAt: "2027-01-02T00:00:00Z" }, { ...actEvt, at: "2027-01-02T00:05:00Z" }]);
+	const parsedTask = parseTaskEvents(taskText([startEvt, actEvt]));
+	const handoffEvt = { seq: 1, type: "submit", handoffId: "h-1", version: 1, teamId: "tid", team: "t", role: "r", authorSessionId: "s", submittedAt: "2099-01-01T00:00:00.000Z", digest: "a".repeat(64), fileName: "handoff-h-1-v1.md" };
+	const handoffCode = (event) => { try { parseHandoffEvents(JSON.stringify(event) + "\n"); return "resolved"; } catch (error) { return error?.code; } };
+	const badHandoffLoose = handoffCode({ ...handoffEvt, submittedAt: "1/1/2099" });
+	const badHandoffNoTz = handoffCode({ ...handoffEvt, submittedAt: "2099-01-01T00:00:00" });
+	const goodHandoff = handoffCode(handoffEvt);
+	check("v2-strict-iso-task-handoff: 严格完整 ISO8601（YYYY-MM-DDTHH:mm:ss(.fraction)?(Z|±HH:MM)）——task start.startedAt 的 '1/1/2099'、activity.at 的 '1/1/2099'/缺时区/非标准空格格式均 tasks-v2-corrupt（合法无毫秒 ISO 通过、task 解析正常）；handoff submit.submittedAt 的同类非标准/缺时区→handoff-corrupt（完整 ISO 通过）", 
+		badStart === "tasks-v2-corrupt" && badActLoose === "tasks-v2-corrupt" && badActNoTz === "tasks-v2-corrupt" && badActSpace === "tasks-v2-corrupt"
+			&& goodTaskNoMs === "resolved" && parsedTask.tasks[0].lastActiveAt === actEvt.at
+			&& badHandoffLoose === "handoff-corrupt" && badHandoffNoTz === "handoff-corrupt" && goodHandoff === "resolved");
+}
+
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nV2 TASK/HANDOFF TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
 if (failed.length > 0) {

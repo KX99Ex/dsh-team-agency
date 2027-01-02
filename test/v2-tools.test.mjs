@@ -1521,6 +1521,115 @@ function answerFor(selected, calls) {
 			&& runtime.watchdog.running === false && registered.length === 8);
 }
 
+// ---------------------------------------------------------------------------
+// 12) Step 3a block race: block-member succeeds while send awaits target ensureLive
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("blockrace-home"), now: () => 1_800_990_000_000,
+	});
+	const boss = "bkr-boss", worker = "bkr-worker", helper = "bkr-helper";
+	for (const id of [boss, worker, helper]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "blockrace", teamRoot: dir("blockrace-root") }, boss);
+	for (const role of ["worker", "helper"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	await rt.core.setRole(team.id, "helper", helper, boss);
+	const arrived = Promise.withResolvers();
+	const gate = Promise.withResolvers();
+	let armed = false;
+	const slowDelivery = {
+		...rt.delivery,
+		async ensureLive(id, opts) {
+			const live = await rt.delivery.ensureLive(id, opts);
+			if (armed && id === helper) {
+				armed = false;
+				arrived.resolve();
+				await gate.promise;
+			}
+			return live;
+		},
+	};
+	const helperAgent = host.live.get(helper);
+	const followupsBefore = helperAgent.followups.length;
+	const steersBefore = helperAgent.steers.length;
+	armed = true;
+	const pendingSend = runSend({
+		core: rt.core, delivery: slowDelivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore,
+		args: { team: "blockrace", role: "helper", message: "must not deliver after mute" }, sender: worker,
+	});
+	await arrived.promise;
+	const blockNow = await runTeamAction({ core: rt.core, blockStore: rt.blockStore, args: { team: "blockrace", action: "block-member", role: "worker", durationMinutes: 10, reason: "blocked during send" }, caller: boss });
+	gate.resolve();
+	const sendResult = await pendingSend;
+	check("v2-send-block-race: send 通过路由预检后暂停在目标 ensureLive；期间 coordinator block-member(worker) 成功；放行后 post-ensureLive 复核发现 sender 已被禁言 → 该目标 refused(member-blocked)、不投递不唤醒（helper followup/steer 计数不变），send 顶层 ok:false", 
+		blockNow.ok === true && sendResult.ok === false && sendResult.delivered === 0 && sendResult.refused === 1
+			&& sendResult.results[0].status === "refused" && sendResult.results[0].reason === "member-blocked"
+			&& helperAgent.followups.length === followupsBefore && helperAgent.steers.length === steersBefore);
+}
+
+// ---------------------------------------------------------------------------
+// 13) Step 3a block duration precision/validation (1e-6 minutes, NaN/Infinity/...)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_995_000_000;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("bindur-home"), now: () => clock,
+	});
+	const boss = "bd-boss", worker = "bd-worker", helper = "bd-helper";
+	for (const id of [boss, worker, helper]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "bindur", teamRoot: dir("bindur-root") }, boss);
+	for (const role of ["worker", "helper"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	await rt.core.setRole(team.id, "helper", helper, boss);
+	const teamTool = (args) => runTeamAction({ core: rt.core, blockStore: rt.blockStore, args: { team: "bindur", ...args }, caller: boss });
+	const send = (args) => runSend({ core: rt.core, delivery: rt.delivery, rateLimiter: rt.rateLimiter, blockStore: rt.blockStore, taskStore: rt.taskStore, args: { team: "bindur", ...args }, sender: worker });
+	const tiny = await teamTool({ action: "block-member", role: "worker", durationMinutes: 1e-6 });
+	let parseErr = null;
+	let parsed = null;
+	try { parsed = parseBlockState(fs.readFileSync(blocksV2FilePath(team.teamRoot), "utf8")); } catch (error) { parseErr = error?.code ?? String(error); }
+	const sentWhileMuted = parsed === null ? null : await send({ role: "coordinator", message: "tiny mute active" });
+	clock += 2;
+	const sentAfterTiny = await send({ role: "coordinator", message: "tiny mute expired" });
+	const invalids = [NaN, Infinity, -Infinity, -1, 0, "5", null, 1441];
+	const invalidResults = [];
+	for (const value of invalids) {
+		invalidResults.push(await teamTool({ action: "block-member", role: "helper", durationMinutes: value }));
+	}
+	const maxOk = await teamTool({ action: "block-member", role: "helper", durationMinutes: 1440 });
+	check("v2-block-duration-precision: durationMinutes=1e-6（有效区间极小正数）按最小 1ms 归一——block 成功、blockedUntil=blockedAt+1ms>blockedAt、blocks-v2.json 可严格解析（绝不 blocks-v2-corrupt）、同一时刻 send 被 member-blocked；+2ms 后到期自动放行；NaN/±Infinity/-1/0/字符串/null/1441 均 invalid-args（不写/不改状态）；1440 上限接受（1440 分钟）", 
+		tiny.ok === true && tiny.blocked.blockedAt !== undefined && Date.parse(tiny.blocked.blockedUntil) - Date.parse(tiny.blocked.blockedAt) === 1
+			&& parseErr === null && parsed !== null && parsed.blocks.some((entry) => entry.teamId === team.id && entry.role === "worker" && entry.blockedUntil === tiny.blocked.blockedUntil)
+			&& sentWhileMuted.ok === false && sentWhileMuted.error?.code === "member-blocked"
+			&& sentAfterTiny.ok === true && sentAfterTiny.delivered === 1
+			&& invalidResults.every((result) => result.ok === false && result.error?.code === "invalid-args")
+			&& maxOk.ok === true && Date.parse(maxOk.blocked.blockedUntil) - Date.parse(maxOk.blocked.blockedAt) === 1440 * 60_000);
+}
+
+// ---------------------------------------------------------------------------
+// 14) Step 3a strict ISO timestamps: blocks/duty reject loose date strings
+// ---------------------------------------------------------------------------
+{
+	const blockEntry = (over = {}) => ({ teamId: "tid", role: "worker", blockedAt: "2027-01-02T00:00:00.000Z", blockedUntil: "2027-01-02T01:00:00.000Z", by: "boss", reason: "", ...over });
+	const blockDoc = (entries) => JSON.stringify({ schema: "dsh-team-agency/blocks-v2", blocks: entries }) + "\n";
+	const blockCode = (text) => { try { parseBlockState(text); return "resolved"; } catch (error) { return error?.code; } };
+	const badUntilLoose = blockCode(blockDoc([blockEntry({ blockedUntil: "1/1/2099" })]));
+	const badUntilNoTz = blockCode(blockDoc([blockEntry({ blockedUntil: "2099-01-01T00:00:00" })]));
+	const badBlockedAtLoose = blockCode(blockDoc([blockEntry({ blockedAt: "1/1/2099" })]));
+	const goodBlock = blockCode(blockDoc([blockEntry()]));
+	const snapDoc = (boundAt) => JSON.stringify({ schema: "dsh-team-agency/duty-snapshots-v2", snapshots: [{ sessionId: "s-1", teamId: "tid", teamName: "t", role: "w", duty: "d", boundAt }] }) + "\n";
+	const dutyCode = (text) => { try { parseDutySnapshots(text); return "resolved"; } catch (error) { return error?.code; } };
+	const badDutyLoose = dutyCode(snapDoc("1/1/2099"));
+	const badDutyNoTz = dutyCode(snapDoc("2099-01-01T00:00:00"));
+	const goodDuty = dutyCode(snapDoc("2027-01-02T00:00:00.000Z"));
+	check("v2-strict-iso-blocks-duty: blocks-v2 的 blockedUntil/blockedAt 与 duty-snapshots-v2 的 boundAt 统一严格完整 ISO8601——'1/1/2099'、缺时区均→blocks-v2-corrupt / duty-snapshots-corrupt（不生效）；合法完整 ISO 通过", 
+		badUntilLoose === "blocks-v2-corrupt" && badUntilNoTz === "blocks-v2-corrupt" && badBlockedAtLoose === "blocks-v2-corrupt" && goodBlock === "resolved"
+			&& badDutyLoose === "duty-snapshots-corrupt" && badDutyNoTz === "duty-snapshots-corrupt" && goodDuty === "resolved");
+}
+
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nV2 TOOLS TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
 if (failed.length > 0) {
