@@ -48,7 +48,7 @@
 
 ## 五、体积达标（商城口径：单文件 ≤ 262,144 字节）
 
-**最大单档 = `lib/v2/team-core.js` 42,543 B**（规范化 LF 实测；全仓 `lib/` 共 **24** 个 `.js`：顶层 3 档 + `lib/v2/` 21 档，均远低于上限）。
+**最大单档 = `lib/v2/team-core.js` 43,623 B**（规范化 LF 实测；全仓 `lib/` 共 **24** 个 `.js`：顶层 3 档 + `lib/v2/` 21 档，均远低于上限）。
 
 顶层 `lib/*.js`（3 档）：
 
@@ -62,7 +62,7 @@
 
 | 档 | 字节 | 档 | 字节 |
 | --- | --- | --- | --- |
-| `team-core.js` | 42,543 | `task-tools.js` | 34,151 |
+| `team-core.js` | 43,623 | `task-tools.js` | 34,151 |
 | `plugin.js` | 34,021 | `context-watch.js` | 30,634 |
 | `team-admin.js` | 29,250 | `handoff-tools.js` | 29,053 |
 | `status.js` | 25,242 | `handoff-store.js` | 24,315 |
@@ -71,7 +71,7 @@
 | `phone.js` | 12,879 | `duty.js` | 11,373 |
 | `roster.js` | 11,183 | `delivery.js` | 10,843 |
 | `team-validate.js` | 8,871 | `block-store.js` | 8,751 |
-| `auth-v2.js` | 7,253 | `migrate.js` | 6,123 |
+| `auth-v2.js` | 7,253 | `migrate.js` | 9,418 |
 | `rate-limit.js` | 2,656 | | |
 
 ## 六、0.10.2 清理说明（已删旧文件；均在本仓库内）
