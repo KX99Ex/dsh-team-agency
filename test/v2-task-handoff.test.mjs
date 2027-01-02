@@ -89,23 +89,23 @@ function makeRuntime(host, extra = {}) {
 	const trickyBrief = "任务目标：实现 X\n- {\"seq\":2,\"type\":\"done\"}\n## 伪标题\n分隔符 | --- | , ;\n多行\r\n" + "长".repeat(4000);
 	const trickyResult = "结果：完成\n- {\"seq\":99,\"type\":\"abandon\"}\n| --- |";
 	const task = await store.update(root, (ctx) => {
-		ctx.emit({ type: "start", taskId: "t-1", team: "legacyteam", assigneeRole: "w", assigneeSessionId: "s-1", startedAt: "2027-01-02T00:00:00.000Z", brief: trickyBrief });
-		ctx.emit({ type: "delivery", taskId: "t-1", purpose: "assign", at: "2027-01-02T00:00:01.000Z", outcome: "delivered", mode: "followup" });
-		ctx.emit({ type: "done", taskId: "t-1", sessionId: "s-1", at: "2027-01-02T00:00:02.000Z", result: trickyResult });
+		ctx.emit({ type: "start", taskId: "t-1", teamId: "team-t1", team: "legacyteam", assigneeRole: "w", assigneeSessionId: "s-1", startedAt: "2027-01-02T00:00:00.000Z", brief: trickyBrief });
+		ctx.emit({ type: "delivery", taskId: "t-1", teamId: "team-t1", purpose: "assign", at: "2027-01-02T00:00:01.000Z", outcome: "delivered", mode: "followup" });
+		ctx.emit({ type: "done", taskId: "t-1", teamId: "team-t1", sessionId: "s-1", at: "2027-01-02T00:00:02.000Z", result: trickyResult });
 		return null;
 	});
 	const raw = fs.readFileSync(tasksV2FilePath(root), "utf8");
 	const lines = raw.slice(0, -1).split("\n");
 	const parsed = parseTaskEvents(raw);
 	check("v2-task-store-encoding: tasks-v2.jsonl append-only（每事件一行 JSON，seq 1..N，新编号 t-1 起）；brief/result 含换行/引号/伪事件行/分隔符/超长文本/CRLF 精确往返（确定性 JSON 转义，不产生伪事件）；旧 tasks.md 未读未改，旧 t-99 不进入新编号",
-		lines.length === 3 && parsed.events.length === 3 && parsed.tasks.length === 1 && parsed.tasks[0].taskId === "t-1" && parsed.tasks[0].brief === trickyBrief && parsed.tasks[0].result === trickyResult
+		lines.length === 3 && parsed.events.length === 3 && parsed.tasks.length === 1 && parsed.tasks[0].taskId === "t-1" && parsed.tasks[0].teamId === "team-t1" && parsed.tasks[0].brief === trickyBrief && parsed.tasks[0].result === trickyResult
 			&& parsed.tasks[0].status === "done" && parsed.nextTaskNumber === 2 && parsed.events.map((e) => e.seq).join(",") === "1,2,3"
 			&& parsed.events[0].type === "start" && parsed.events[1].type === "delivery" && parsed.events[2].type === "done"
 			&& fs.readFileSync(legacy, "utf8") === "- t-99 done legacy sentinel\n" && TASKS_V2_FILENAME === "tasks-v2.jsonl");
 
 	const eventLines = parsed.events.map((e) => JSON.stringify(e));
 	const corrupt = (label, text) => { try { parseTaskEvents(text); return `${label}:resolved`; } catch (error) { return error?.code === "tasks-v2-corrupt" ? "ok" : `${label}:${error?.code}`; } };
-	const start2SameRole = { seq: 2, type: "start", taskId: "t-2", team: "legacyteam", assigneeRole: "w", assigneeSessionId: "s-2", startedAt: "2027-01-02T00:00:03.000Z", brief: "second" };
+	const start2SameRole = { seq: 2, type: "start", taskId: "t-2", teamId: "team-t1", team: "legacyteam", assigneeRole: "w", assigneeSessionId: "s-2", startedAt: "2027-01-02T00:00:03.000Z", brief: "second" };
 	const tamper = (index, patch) => {
 		const events = parsed.events.map((e) => structuredClone(e));
 		Object.assign(events[index], patch);
@@ -122,8 +122,10 @@ function makeRuntime(host, extra = {}) {
 		corrupt("bad task number", tamper(0, { taskId: "t-5" })),
 		corrupt("done by wrong bound session", tamper(2, { sessionId: "s-other" })),
 		corrupt("unknown field", tamper(0, { extra: true })),
+		corrupt("missing teamId", (() => { const events = parsed.events.map((e) => structuredClone(e)); delete events[0].teamId; return events.map((e) => JSON.stringify(e)).join("\n") + "\n"; })()),
+		corrupt("wrong teamId on done", tamper(2, { teamId: "other-team" })),
 	];
-	check("v2-task-store-corrupt: 损坏 fail-closed（tasks-v2-corrupt）不猜——缺末尾换行/空行/伪事件行/seq 缺口/未知类型/重复终态/同角色双 open/task 号跳号/done 非绑定 session/未知字段 全部拒绝解析",
+	check("v2-task-store-corrupt: 损坏 fail-closed（tasks-v2-corrupt）不猜——缺末尾换行/空行/伪事件行/seq 缺口/未知类型/重复终态/同角色双 open/task 号跳号/done 非绑定 session/未知字段/缺 teamId/终态 teamId 不匹配 全部拒绝解析",
 		malformed.every((r) => r === "ok"));
 }
 
@@ -282,18 +284,35 @@ function makeRuntime(host, extra = {}) {
 			&& getAbandoned.events.map((e) => e.type).join(",") === "start,delivery,abandon" && doneAfterAbandon.error?.code === "task-abandoned"
 			&& clearAfterAbandon.ok !== false);
 
-	const verifyLive = await verifyAssigneeUnavailable({ agents: { get: () => ({ id: "s-live" }) }, sessionQuery: {} }, "s-live");
-	const verifyCold = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { observeSession: async () => ({ [Symbol.dispose]() {} }) } }, "s-cold");
+	const missingWs = path.join(ROOT, "missing-ws-for-abandon");
+	const verifyLive = await verifyAssigneeUnavailable({ agents: { get: () => ({ id: "s-live", session: { header: { cwd: DEFAULT_CWD } } }) }, sessionQuery: {} }, "s-live");
+	const verifyLiveBadWs = await verifyAssigneeUnavailable({ agents: { get: () => ({ id: "s-livebad", session: { header: { cwd: missingWs } } }) }, sessionQuery: {} }, "s-livebad");
+	const verifyCold = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { observeSession: async () => ({ header: { cwd: DEFAULT_CWD }, [Symbol.dispose]() {} }) } }, "s-cold");
+	const verifyColdBadWs = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { observeSession: async () => ({ header: { cwd: missingWs }, [Symbol.dispose]() {} }) } }, "s-coldbad");
 	const verifyMissing = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { observeSession: async () => { const error = new Error("not found"); error.name = "SessionPersistenceNotFoundError"; throw error; } } }, "s-missing");
 	const verifyCorrupt = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { observeSession: async () => { const error = new Error("corrupt"); error.name = "SessionPersistenceCorruptionError"; throw error; } } }, "s-corrupt");
 	const verifyReadErr = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { observeSession: async () => { throw Object.assign(new Error("io error"), { name: "Error" }); } } }, "s-readerr");
 	const verifyNoHost = await verifyAssigneeUnavailable({ agents: {}, sessionQuery: {} }, "s-x");
-	check("v2-task-abandon-evidence-classification: 宿主核实分类——live 不合格(assignee-live)；冷可读不合格(assignee-exists)；NotFound eligible(assignee-missing/session-not-found)；Corruption eligible(assignee-unrecoverable)；其他读取错误 eligible(assignee-unreadable)；缺宿主能力不合格(cannot-verify)",
+	const verifyNullList = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { listSessions: async () => null } }, "s-x");
+	const verifyObjList = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { listSessions: async () => ({ records: [] }) } }, "s-x");
+	const verifyThrowList = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { listSessions: async () => { throw new Error("listSessions io error"); } } }, "s-x");
+	const verifyArrMissing = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { listSessions: async () => [{ header: { id: "s-other" } }] } }, "s-x");
+	const verifyArrHas = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { listSessions: async () => [{ header: { id: "s-x", cwd: DEFAULT_CWD } }] } }, "s-x");
+	const verifyArrBadWs = await verifyAssigneeUnavailable({ agents: { get: () => undefined }, sessionQuery: { listSessions: async () => [{ header: { id: "s-x", cwd: missingWs } }] } }, "s-x");
+	check("v2-task-abandon-evidence-classification: 宿主核实分类——live 且 workspace 可用不合格(assignee-live)；live workspace 缺失 eligible(assignee-workspace-unavailable/workspace-unavailable)；冷可读且 workspace 可用不合格(assignee-exists)；冷可读 workspace 缺失 eligible(assignee-workspace-unavailable)；observeSession NotFound eligible(assignee-missing/session-not-found)、Corruption eligible(assignee-unrecoverable)、其它读取错误→cannot-verify（不合格）；listSessions 回退：真实数组不含 id→eligible missing、含 id 且 workspace 可用→exists、含 id 但 workspace 缺失→workspace-unavailable；listSessions 返回 null/非数组/抛错→cannot-verify；缺宿主能力 cannot-verify",
 		verifyLive.eligible === false && verifyLive.reason === "assignee-live" && verifyCold.eligible === false && verifyCold.reason === "assignee-exists"
+			&& verifyLiveBadWs.eligible === true && verifyLiveBadWs.reason === "assignee-workspace-unavailable" && verifyLiveBadWs.code === "workspace-unavailable"
+			&& verifyColdBadWs.eligible === true && verifyColdBadWs.reason === "assignee-workspace-unavailable" && verifyColdBadWs.code === "workspace-unavailable"
 			&& verifyMissing.eligible === true && verifyMissing.reason === "assignee-missing" && verifyMissing.code === "session-not-found"
 			&& verifyCorrupt.eligible === true && verifyCorrupt.reason === "assignee-unrecoverable" && verifyCorrupt.code === "session-corrupt"
-			&& verifyReadErr.eligible === true && verifyReadErr.reason === "assignee-unreadable" && verifyReadErr.code === "session-read-error"
-			&& verifyNoHost.eligible === false && verifyNoHost.reason === "cannot-verify");
+			&& verifyReadErr.eligible === false && verifyReadErr.reason === "cannot-verify"
+			&& verifyNoHost.eligible === false && verifyNoHost.reason === "cannot-verify"
+			&& verifyNullList.eligible === false && verifyNullList.reason === "cannot-verify"
+			&& verifyObjList.eligible === false && verifyObjList.reason === "cannot-verify"
+			&& verifyThrowList.eligible === false && verifyThrowList.reason === "cannot-verify"
+			&& verifyArrMissing.eligible === true && verifyArrMissing.reason === "assignee-missing" && verifyArrMissing.code === "session-not-found"
+			&& verifyArrHas.eligible === false && verifyArrHas.reason === "assignee-exists"
+			&& verifyArrBadWs.eligible === true && verifyArrBadWs.reason === "assignee-workspace-unavailable" && verifyArrBadWs.code === "workspace-unavailable");
 
 	// done vs abandon race: exactly one terminal event wins
 	const startRace = await task({ action: "start", role: "racer", brief: "terminal race" });
@@ -317,10 +336,11 @@ function makeRuntime(host, extra = {}) {
 	const raceTask = afterRaceTerminal.tasks.find((t) => t.taskId === raceId);
 	const terminalEvents = afterRaceTerminal.events.filter((e) => e.taskId === raceId && (e.type === "done" || e.type === "abandon"));
 	const oneWon = (doneR.ok === true && abandonR.ok === false && ["task-already-done", "task-already-abandoned"].includes(abandonR.error?.code)) || (abandonR.ok === true && doneR.ok === false && doneR.error?.code === "task-abandoned");
+	const raceClear = await rt.core.clearRole(team.id, "racer", boss).then(() => ({ ok: true }), (error) => ({ ok: false, code: error?.code }));
 	check("v2-task-done-abandon-race: done 与原 assignee 的 abandon 核实并发（宿主无 live、observe NotFound）→ 锁内只有一个终态生效；文件仅 1 条终态事件（done 或 abandon），另一调用被明确拒绝（task-already-done / task-already-abandoned / task-abandoned），任务终态与胜者一致；racer 角色/团队锁释放",
 		startRace.error?.code === "role-vacant" && startRace2Host === racerSession && doneRace.ok === true && doneRace.status === "open" && oneWon
 			&& terminalEvents.length === 1 && raceTask.status === (doneR.ok === true ? "done" : "abandoned")
-			&& (await rt.core.clearRole(team.id, "racer", boss)).ok !== false);
+			&& raceClear.ok !== false);
 
 	// inFlight hook fail-closed on corrupt task ledger + status tasksError
 	const corruptTeam = await rt.core.createTeam({ name: "corruptteam", teamRoot: dir("corruptteam-root") }, boss);
@@ -340,20 +360,159 @@ function makeRuntime(host, extra = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// 2b) setRole vs task.start race: task open must not let setRole replace the seat
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "s-boss", worker = "s-worker", newCold = "s-new-cold";
+	host.live.set(boss, makeAgent(boss, "idle")); host.addRecord(boss);
+	host.live.set(worker, makeAgent(worker, "idle")); host.addRecord(worker);
+	host.addRecord(newCold);
+	const team = await rt.core.createTeam({ name: "race", teamRoot: dir("race-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	// Pause setRole inside sessionExists -> sessionQuery.listSessions (after it
+	// already passed the entry in-flight guard).
+	const origList = host.sessionQuery.listSessions;
+	const gate = Promise.withResolvers();
+	const seen = Promise.withResolvers();
+	host.sessionQuery.listSessions = async () => { seen.resolve(); await gate.promise; return origList(); };
+	const pendingSet = rt.core.setRole(team.id, "worker", newCold, boss);
+	await seen.promise;
+	// While setRole is suspended, the real task.start(w) succeeds and records open.
+	const startDuring = await runTaskAction({ core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery, args: { action: "start", team: "race", role: "worker", brief: "start while setRole suspended" }, caller: boss });
+	let setError = null;
+	gate.resolve();
+	try { await pendingSet; } catch (error) { setError = error; }
+	const afterRace = await rt.core.getTeam(team.id);
+	const raceTask = parseTaskEvents(fs.readFileSync(tasksV2FilePath(team.teamRoot), "utf8")).tasks.find((t) => t.taskId === "t-1");
+	check("v2-task-setrole-start-race: setRole 过入口 guard 后卡在 sessionExists→listSessions；期间真实 task.start(worker) 成功 open t-1（绑 s-worker）；放行后 setRole 因写前锁内复检 hasInFlight 以 in-flight-task 拒绝、零写：角色仍为 s-worker、任务仍 open 绑 s-worker（open 检查与角色写同一串行临界区语义，二者不可同时成功）",
+		startDuring.ok === true && startDuring.status === "open" && raceTask?.status === "open" && raceTask.assigneeSessionId === worker
+			&& setError?.code === "in-flight-task" && afterRace.roles.find((r) => r.role === "worker").current === worker);
+}
+
+// ---------------------------------------------------------------------------
+// 2c) start delivery in flight while assignee calls done: keep done, no corrupt
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "e-boss", worker = "e-worker";
+	host.live.set(boss, makeAgent(boss, "idle")); host.addRecord(boss);
+	host.live.set(worker, makeAgent(worker, "idle")); host.addRecord(worker);
+	const team = await rt.core.createTeam({ name: "early", teamRoot: dir("early-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const arrived = Promise.withResolvers();
+	const gate = Promise.withResolvers();
+	const slowDelivery = {
+		...rt.delivery,
+		async ensureLive() { arrived.resolve(); await gate.promise; return { ok: false, reason: "resume-failed", detail: "injected delivery failure after done" }; },
+	};
+	const env = { core: rt.core, taskStore: rt.taskStore, agents: host.agents, sessionQuery: host.sessionQuery };
+	const pendingStart = runTaskAction({ ...env, delivery: slowDelivery, args: { action: "start", team: "early", role: "worker", brief: "early done race" }, caller: boss });
+	await arrived.promise;
+	// The assignee learns taskId and calls done while start is still awaiting delivery.
+	const earlyDone = await runTaskAction({ ...env, delivery: rt.delivery, args: { action: "done", team: "early", taskId: "t-1", result: "done before delivery" }, caller: worker });
+	gate.resolve();
+	const earlyStart = await pendingStart;
+	const state = parseTaskEvents(fs.readFileSync(tasksV2FilePath(team.teamRoot), "utf8"));
+	const t1 = state.tasks.find((t) => t.taskId === "t-1");
+	check("v2-task-start-done-race: start 在 ensureLive 等待期间 assignee 对 open 的 t-1 done 成功；之后投递 refused：只记录 delivery(assign) refused，不再追加系统 abandon（终态保持 done），start 返回 ok:true/status done/task done/delivery refused（不报 tasks-v2-corrupt）；文件合法（恰 1 条 done 终态事件）、result 正确、clearRole 放行",
+		earlyDone.ok === true && earlyDone.task.status === "done" && earlyStart.ok === true && earlyStart.status === "done" && earlyStart.delivery.status === "refused"
+			&& earlyStart.task?.status === "done" && earlyStart.error === undefined && t1?.status === "done" && t1.result === "done before delivery"
+			&& state.events.filter((e) => e.taskId === "t-1" && (e.type === "done" || e.type === "abandon")).length === 1
+			&& state.events.some((e) => e.taskId === "t-1" && e.type === "delivery" && e.purpose === "assign" && e.outcome === "refused")
+			&& (await rt.core.clearRole(team.id, "worker", boss)).ok !== false);
+}
+
+// ---------------------------------------------------------------------------
+// 2d) abandon without any successful delivery(assign, delivered) record:
+//     coordinator may abandon directly to release the role lock (residual open task)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "r-boss", worker = "r-worker";
+	host.live.set(boss, makeAgent(boss, "idle")); host.addRecord(boss);
+	host.live.set(worker, makeAgent(worker, "idle")); host.addRecord(worker);
+	const team = await rt.core.createTeam({ name: "residual", teamRoot: dir("residual-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	// Simulate start's second update having failed/crashed: only the start event exists.
+	let taskId;
+	await rt.taskStore.update(team.teamRoot, (ctx) => {
+		taskId = `t-${ctx.state.nextTaskNumber}`;
+		ctx.emit({ type: "start", taskId, teamId: team.id, team: "residual", assigneeRole: "worker", assigneeSessionId: worker, startedAt: ctx.nowIso(), brief: "crash residual" });
+	});
+	let lockErr = null;
+	try { await rt.core.clearRole(team.id, "worker", boss); } catch (error) { lockErr = error; }
+	const env = { core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
+	const residualAbandon = await runTaskAction({ ...env, args: { action: "abandon", team: "residual", taskId }, caller: boss });
+	const residualTask = parseTaskEvents(fs.readFileSync(tasksV2FilePath(team.teamRoot), "utf8")).tasks.find((t) => t.taskId === taskId);
+	const freeAfter = await rt.core.clearRole(team.id, "worker", boss);
+	check("v2-task-abandon-no-delivery-record: 残留 open 任务（仅 start 事件、无成功 delivery(assign,delivered) 记录；start 第二次 update 失败/崩溃残留）即使 assignee live 且 workspace 可用，也允许 coordinator 直接 abandon：verification.reason=no-delivery-record / code=delivery-unknown；task abandoned、abandonReason=no-delivery-record、evidence 说明投递未知、result 空、deliveries 空；此前 open 时 clearRole in-flight-task、abandon 后放行",
+		lockErr?.code === "in-flight-task" && residualAbandon.ok === true && residualAbandon.status === "abandoned"
+			&& residualAbandon.verification?.reason === "no-delivery-record" && residualAbandon.verification?.code === "delivery-unknown"
+			&& residualTask?.status === "abandoned" && residualTask.abandonReason === "no-delivery-record" && residualTask.abandonEvidence.includes("无成功 delivery") && residualTask.result === undefined && residualTask.deliveries.length === 0
+			&& freeAfter.ok !== false && (await rt.core.getTeam(team.id)).roles.find((r) => r.role === "worker").current === null);
+}
+
+// ---------------------------------------------------------------------------
+// 2e) workspace unavailable abandon eligibility: live + cold (observe readable, cwd gone)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "w-boss", liveBad = "s-livebad", coldBad = "s-coldbad";
+	const liveWs = dir("ws-live-ok"), coldWs = dir("ws-cold-ok");
+	const liveAgent = makeAgent(liveBad, "idle"); liveAgent.session.header.cwd = liveWs;
+	host.live.set(liveBad, liveAgent); host.addRecord(liveBad);
+	const coldAgent = makeAgent(coldBad, "idle"); coldAgent.session.header.cwd = coldWs;
+	host.live.set(coldBad, coldAgent); host.addRecord(coldBad);
+	host.live.set(boss, makeAgent(boss, "idle")); host.addRecord(boss);
+	const team = await rt.core.createTeam({ name: "workspace", teamRoot: dir("workspace-root") }, boss);
+	for (const role of ["livebad", "coldbad"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "livebad", liveBad, boss);
+	await rt.core.setRole(team.id, "coldbad", coldBad, boss);
+	const env = { core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
+	const sLive = await runTaskAction({ ...env, args: { action: "start", team: "workspace", role: "livebad", brief: "live ws task" }, caller: boss });
+	const sCold = await runTaskAction({ ...env, args: { action: "start", team: "workspace", role: "coldbad", brief: "cold ws task" }, caller: boss });
+	// Workspaces disappear (rename only, no deletion); cold target becomes non-live
+	// but observeSession is still readable with the now-missing header.cwd.
+	fs.renameSync(liveWs, `${liveWs}-moved`);
+	host.live.delete(coldBad);
+	fs.renameSync(coldWs, `${coldWs}-moved`);
+	host.observe(coldBad, {}, { cwd: coldWs });
+	const abLive = await runTaskAction({ ...env, args: { action: "abandon", team: "workspace", taskId: sLive.taskId }, caller: boss });
+	const abCold = await runTaskAction({ ...env, args: { action: "abandon", team: "workspace", taskId: sCold.taskId }, caller: boss });
+	const clearLive = await rt.core.clearRole(team.id, "livebad", boss);
+	const clearCold = await rt.core.clearRole(team.id, "coldbad", boss);
+	check("v2-task-abandon-workspace-unavailable: live 任务与冷任务在 workspace 目录缺失（rename）后由 coordinator abandon：live 且 workspace 缺失→eligible assignee-workspace-unavailable/workspace-unavailable；冷但 observeSession 可读且 header.cwd 缺失→eligible assignee-workspace-unavailable；均 abandoned 不计 done、evidence 含工作区不可用；clearRole 放行",
+		sLive.ok === true && sCold.ok === true && abLive.ok === true && abLive.verification?.reason === "assignee-workspace-unavailable" && abLive.verification?.code === "workspace-unavailable" && abLive.task?.status === "abandoned"
+			&& abCold.ok === true && abCold.verification?.reason === "assignee-workspace-unavailable" && abCold.verification?.code === "workspace-unavailable" && abCold.task?.status === "abandoned"
+			&& abLive.task.abandonEvidence.includes("工作区不可用") && abCold.task.abandonEvidence.includes("工作区不可用")
+			&& clearLive.ok !== false && clearCold.ok !== false);
+}
+
+// ---------------------------------------------------------------------------
 // 3) handoff: template, submit hard-section validation/version, deliver bind/notify, read ack/permissions, tamper fail-closed
 // ---------------------------------------------------------------------------
 {
 	const host = makeHost();
 	const rt = makeRuntime(host);
 	const boss = "s-boss", oldMember = "s-old", newMember = "s-new", other = "s-other", badNew = "s-badnew";
-	for (const id of [boss, oldMember, newMember, other, badNew]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const stale = "s-stale", replacement = "s-replace";
+	for (const id of [boss, oldMember, newMember, other, badNew, stale, replacement]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
 	host.live.get(badNew).session.header.cwd = path.join(ROOT, "missing-badnew-ws");
 	const team = await rt.core.createTeam({ name: "hand", teamRoot: dir("hand-root") }, boss);
-	for (const role of ["old", "new", "other", "badnew", "vacant-role"]) await rt.core.addRole(team.id, role, boss);
+	for (const role of ["old", "new", "other", "badnew", "vacant-role", "stale"]) await rt.core.addRole(team.id, role, boss);
 	await rt.core.setRole(team.id, "old", oldMember, boss);
 	await rt.core.setRole(team.id, "new", newMember, boss);
 	await rt.core.setRole(team.id, "other", other, boss);
 	await rt.core.setRole(team.id, "badnew", badNew, boss);
+	await rt.core.setRole(team.id, "stale", stale, boss);
 	const legacyHandoff = path.join(team.teamRoot, "handoff-old-legacy.md");
 	fs.writeFileSync(legacyHandoff, "old handoff sentinel\n");
 	const handoff = (args, who = boss) => runHandoffAction({ core: rt.core, handoffStore: rt.handoffStore, delivery: rt.delivery, args: { team: "hand", ...args }, caller: who });
@@ -450,6 +609,36 @@ function makeRuntime(host, extra = {}) {
 			&& d3.ok === true && d3.version === 3 && readBoundV3.ok === true && readBoundV3.version === 3 && readBoundV3.content === v3 && readBoundV3.ack.version === 3
 			&& fs.existsSync(path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md")) && fs.existsSync(path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md")) && fs.existsSync(path.join(handoffDir(team.teamRoot), "handoff-h-1-v3.md")));
 
+	// deliver identity invalid during delivery: target swapped inside ensureLive ->
+	// target-changed refusal with ZERO binding written; neither old nor new target can read.
+	const deliverEventsBeforeStale = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8")).events.filter((e) => e.type === "deliver").length;
+	const staleDelivery = {
+		...rt.delivery,
+		async ensureLive(id) {
+			if (id === stale) await rt.core.setRole(team.id, "stale", replacement, boss);
+			return { ok: true, agent: makeAgent(id, "idle"), resumed: false };
+		},
+	};
+	const staleDeliver = await runHandoffAction({ core: rt.core, handoffStore: rt.handoffStore, delivery: staleDelivery, args: { team: "hand", action: "deliver", handoffId: "h-1", targetRole: "stale" }, caller: boss });
+	const stateAfterStale = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8"));
+	const staleBindings = stateAfterStale.handoffs.find((h) => h.handoffId === "h-1").deliveries.filter((d) => d.targetSessionId === stale || d.targetSessionId === replacement);
+	const readStale = await handoff({ action: "read", handoffId: "h-1" }, stale);
+	const readReplacement = await handoff({ action: "read", handoffId: "h-1" }, replacement);
+	check("v2-handoff-deliver-identity-invalid: deliver 期间目标 stale 被换下（ensureLive 内 setRole → s-replace）→ 最终 target-changed 拒绝、零 binding 写入（deliver 事件数不变、无 s-stale/s-replace 绑定）；失位者与替换者均不可 read（forbidden），不泄露正文",
+		staleDeliver.ok === false && staleDeliver.error.code === "target-changed"
+			&& stateAfterStale.events.filter((e) => e.type === "deliver").length === deliverEventsBeforeStale && staleBindings.length === 0
+			&& readStale.ok === false && readStale.error.code === "forbidden" && readStale.content === undefined
+			&& readReplacement.ok === false && readReplacement.error.code === "forbidden" && readReplacement.content === undefined);
+
+	// read revalidation: a bound target removed from the role can no longer read.
+	const readEventsBeforeRevoke = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8")).events.filter((e) => e.type === "read" && e.handoffId === "h-2" && e.readerSessionId === other).length;
+	const revokeOther = await rt.core.clearRole(team.id, "other", boss);
+	const readAfterRevoke = await handoff({ action: "read", handoffId: "h-2" }, other);
+	const readEventsAfterRevoke = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8")).events.filter((e) => e.type === "read" && e.handoffId === "h-2" && e.readerSessionId === other).length;
+	check("v2-handoff-read-revalidation: deliver 后绑定目标被撤下（clearRole other）→ read 以 target-changed 拒绝、不返回正文、不追加 ack（read 事件数不变）；绑定记录保留但已失效（软门不放行失位者）",
+		revokeOther.ok !== false && readAfterRevoke.ok === false && readAfterRevoke.error.code === "target-changed" && readAfterRevoke.content === undefined
+			&& readEventsAfterRevoke === readEventsBeforeRevoke);
+
 	// notification failure: binding still recorded, deliver returns ok:false delivery-failed; target can still read
 	const badDeliver = await handoff({ action: "deliver", handoffId: "h-1", targetRole: "badnew" }, boss);
 	const badState = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8"));
@@ -474,6 +663,57 @@ function makeRuntime(host, extra = {}) {
 		(() => { try { parseHandoffEvents("not-json\n"); return "resolved"; } catch (e) { return e?.code; } })(),
 	];
 	check("v2-handoff-store-corrupt: handoff-v2.jsonl 缺字段/缺末尾换行/非法 JSON 均以 handoff-corrupt fail-closed 拒绝解析", badLog.every((code) => code === "handoff-corrupt"));
+}
+
+// ---------------------------------------------------------------------------
+// 4) teamId isolation across delete + same-name/same-teamRoot recreation
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const bossA = "old-boss", workerA = "old-worker", bossB = "new-boss", workerB = "new-worker";
+	for (const id of [bossA, workerA, bossB, workerB]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const root = dir("reuse-root");
+	const teamA = await rt.core.createTeam({ name: "reuse", teamRoot: root }, bossA);
+	await rt.core.addRole(teamA.id, "worker", bossA);
+	await rt.core.setRole(teamA.id, "worker", workerA, bossA);
+	const taskEnv = { core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
+	const handEnv = { core: rt.core, handoffStore: rt.handoffStore, delivery: rt.delivery };
+	const oldStart = await runTaskAction({ ...taskEnv, args: { action: "start", team: "reuse", role: "worker", brief: "old brief" }, caller: bossA });
+	const oldDone = await runTaskAction({ ...taskEnv, args: { action: "done", team: "reuse", taskId: oldStart.taskId, result: "old secret result" }, caller: workerA });
+	const oldContent = ["## mission", "old secret mission", "## in-flight", "old secret inflight", "## commitments", "c", "## unknowns", "u", "## task-and-goal", "g"].join("\n");
+	const oldSubmit = await runHandoffAction({ ...handEnv, args: { team: "reuse", action: "submit", role: "worker", content: oldContent }, caller: workerA });
+	const oldDeleted = await rt.core.deleteTeam(teamA.id, bossA, { confirm: () => true });
+	// Another coordinator recreates a team with the SAME name and SAME teamRoot (different uuid).
+	const teamB = await rt.core.createTeam({ name: "reuse", teamRoot: root }, bossB);
+	await rt.core.addRole(teamB.id, "worker", bossB);
+	await rt.core.setRole(teamB.id, "worker", workerB, bossB);
+	// New team must not see / operate the old team's records.
+	const oldTaskGet = await runTaskAction({ ...taskEnv, args: { action: "get", team: "reuse", taskId: oldStart.taskId }, caller: bossB });
+	const oldTaskDone = await runTaskAction({ ...taskEnv, args: { action: "done", team: "reuse", taskId: oldStart.taskId, result: "overwrite" }, caller: bossA });
+	const oldDeliver = await runHandoffAction({ ...handEnv, args: { team: "reuse", action: "deliver", handoffId: oldSubmit.handoffId, targetRole: "worker" }, caller: bossB });
+	const oldRead = await runHandoffAction({ ...handEnv, args: { team: "reuse", action: "read", handoffId: oldSubmit.handoffId }, caller: workerB });
+	// New team's own task/handoff flow works with new records (fresh numbers, no reuse of old ids).
+	const newStart = await runTaskAction({ ...taskEnv, args: { action: "start", team: "reuse", role: "worker", brief: "new brief" }, caller: bossB });
+	const newDone = await runTaskAction({ ...taskEnv, args: { action: "done", team: "reuse", taskId: newStart.taskId, result: "new result" }, caller: workerB });
+	const newTaskGet = await runTaskAction({ ...taskEnv, args: { action: "get", team: "reuse", taskId: newStart.taskId }, caller: bossB });
+	const newContent = oldContent.replaceAll("old secret", "new content");
+	const newSubmit = await runHandoffAction({ ...handEnv, args: { team: "reuse", action: "submit", role: "worker", content: newContent }, caller: workerB });
+	const newDeliver = await runHandoffAction({ ...handEnv, args: { team: "reuse", action: "deliver", handoffId: newSubmit.handoffId, targetRole: "worker" }, caller: bossB });
+	const newRead = await runHandoffAction({ ...handEnv, args: { team: "reuse", action: "read", handoffId: newSubmit.handoffId }, caller: workerB });
+	const taskState = parseTaskEvents(fs.readFileSync(tasksV2FilePath(root), "utf8"));
+	const handState = parseHandoffEvents(fs.readFileSync(handoffLogFile(root), "utf8"));
+	const oldTaskRecord = taskState.tasks.find((t) => t.taskId === oldStart.taskId);
+	const oldHand = handState.handoffs.find((h) => h.handoffId === oldSubmit.handoffId);
+	check("v2-task-handoff-teamid-isolation: 删旧队→另一 coordinator 同名同 teamRoot 重建（新 UUID）：新 coordinator task.get 旧 taskId → task-not-found、旧 assignee 也不能在新队 done；handoff.deliver/read 旧 handoffId → handoff-not-found（零 bind、不泄露正文）；新队自己的 task/handoff 正常（新 taskId/handoffId 不复用旧号、绑定新 teamId）；旧记录仍保留在文件且带旧 teamId/原 result/正文不对新队可见",
+		oldDeleted.deleted === true && teamA.id !== teamB.id && oldStart.ok === true && oldDone.ok === true
+			&& oldTaskGet.ok === false && oldTaskGet.error.code === "task-not-found" && oldTaskDone.ok === false && oldTaskDone.error.code === "task-not-found"
+			&& oldDeliver.ok === false && oldDeliver.error.code === "handoff-not-found" && oldRead.ok === false && oldRead.error.code === "handoff-not-found" && oldRead.content === undefined
+			&& newStart.ok === true && newStart.taskId !== oldStart.taskId && newStart.task.teamId === teamB.id && newDone.ok === true && newTaskGet.ok === true && newTaskGet.task.result === "new result" && newTaskGet.task.teamId === teamB.id
+			&& newSubmit.ok === true && newSubmit.handoffId !== oldSubmit.handoffId && newDeliver.ok === true && newRead.ok === true && newRead.content === newContent && newRead.content !== oldContent
+			&& oldTaskRecord !== undefined && oldTaskRecord.teamId === teamA.id && oldTaskRecord.status === "done" && oldTaskRecord.result === "old secret result"
+			&& oldHand !== undefined && oldHand.teamId === teamA.id && oldHand.latestVersion === 1 && oldHand.deliveries.length === 0
+			&& handState.handoffs.find((h) => h.handoffId === newSubmit.handoffId).teamId === teamB.id);
 }
 
 const failed = checks.filter((entry) => !entry.ok);
