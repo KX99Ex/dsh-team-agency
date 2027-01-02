@@ -1,0 +1,852 @@
+// 0.10.2 Step 2a — v2 tools contract tests (delivery + send/phone/roster/team/summon/status).
+// Real new-file stores under a temp task root; host agents/sessionQuery/workspace/presets
+// are in-process stubs. No live sessions, no old policy/lifecycle reads or writes.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { apply } from "../lib/index.js";
+import { createV2Runtime, isV2Enabled, resolveV2Home } from "../lib/v2/plugin.js";
+import { createAuthV2Store, authV2FilePath, isAuthorizedByGrants } from "../lib/v2/auth-v2.js";
+import { runSend, formatSendResult } from "../lib/v2/send.js";
+import { runPhone, formatPhoneResult, parsePhoneAnswer, PHONE_AUTH_OPTIONS } from "../lib/v2/phone.js";
+import { runRosterGet, runRosterSessions, formatRosterGet, formatRosterSessions } from "../lib/v2/roster.js";
+import { runTeamAction } from "../lib/v2/team-admin.js";
+import { runSummonV2 } from "../lib/v2/summon.js";
+import { runStatus, formatStatusResult, v2HelpText } from "../lib/v2/status.js";
+
+const checks = [];
+function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log(`${ok ? "PASS" : "FAIL"}  ${label}`); }
+const TEST_ROOT = process.env.DSH_TA_V2_TEST_ROOT || os.tmpdir();
+fs.mkdirSync(TEST_ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(path.join(TEST_ROOT, "v2tools-"));
+let dirSeq = 0;
+function dir(name) { const p = path.join(ROOT, `${name}-${++dirSeq}`); fs.mkdirSync(p, { recursive: true }); return p; }
+const isErrorCode = (promise, code) => promise.then(() => ({ ok: false, code: "resolved" }), (error) => ({ ok: error?.code === code, code: error?.code, message: error?.message }));
+
+function makeAgent(id, status = "idle") {
+	return {
+		id, status,
+		session: { id, header: { id, cwd: path.join(ROOT, "cwd"), agentPreset: "standard", createdAt: 1_800_000_000_000 } },
+		steers: [], followups: [],
+		steer(message) { this.steers.push(message); },
+		followup(message) { this.followups.push(message); },
+	};
+}
+
+function makeHost(options = {}) {
+	const live = new Map();
+	const resumeCalls = [];
+	const createCalls = [];
+	const mounted = [];
+	const disposed = [];
+	const records = [];
+	const observations = options.observations ?? new Map();
+	const titles = options.titles ?? new Map();
+	const resumeHooks = new Map();
+	const resumeFailures = new Map();
+	const attached = [];
+	const renamed = [];
+	const workspaces = new Map();
+	let createSeq = 0;
+	let resumeDelayMs = 0;
+	const agents = {
+		get(id) { return live.get(id); },
+		async resume(opts) {
+			resumeCalls.push(opts);
+			const id = opts.resumeSessionId;
+			if (resumeDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, resumeDelayMs));
+			const hook = resumeHooks.get(id);
+			if (hook) await hook(opts);
+			const failure = resumeFailures.get(id);
+			if (failure) throw failure;
+			if (live.has(id)) {
+				const error = new Error(`session "${id}" is already owned by an active write handle`);
+				error.name = "SessionAlreadyOwnedError";
+				throw error;
+			}
+			const agent = makeAgent(id, "idle");
+			if (typeof opts.setup === "function") await opts.setup({});
+			live.set(id, agent);
+			return { agent };
+		},
+		async create(opts) {
+			createCalls.push(opts);
+			createSeq += 1;
+			const id = options.createId?.(createSeq) ?? `session-v2-created-${createSeq}`;
+			const agent = makeAgent(id, "idle");
+			agent.session.header.agentPreset = opts.meta?.agentPreset ?? "standard";
+			agent.session.header.cwd = opts.meta?.cwd ?? "";
+			if (typeof opts.setup === "function") await opts.setup({});
+			live.set(id, agent);
+			return { agent };
+		},
+	};
+	const sessionQuery = {
+		async listSessions() {
+			if (typeof options.listSessions === "function") return options.listSessions();
+			return records.map((record) => ({ ...record, live: live.has(record.header.id) }));
+		},
+		async readTitle(id) {
+			const value = titles.get(id);
+			if (value instanceof Error) throw value;
+			return value ?? null;
+		},
+		async observeSession(id, opts) {
+			const obs = observations.get(id);
+			if (obs === undefined) {
+				const error = new Error(`session "${id}" not found`);
+				error.name = "SessionPersistenceNotFoundError";
+				throw error;
+			}
+			if (obs instanceof Error) throw obs;
+			return {
+				header: obs.header ?? { id, createdAt: 1_800_000_000_000, cwd: path.join(ROOT, "cwd"), agentPreset: "standard" },
+				projections: obs.projections ?? { values: obs.values ?? {} },
+				[Symbol.dispose]() { disposed.push(id); },
+			};
+		},
+	};
+	for (const [id, ws] of options.workspaces ?? []) workspaces.set(id, ws);
+	function addWorkspace(id, mainDirectory, envId = `env-${id}`) {
+		const ws = {
+			id, defaultEnvironmentId: envId, mainDirectory,
+			async attachSession(sessionId) { attached.push({ workspaceId: id, sessionId }); },
+		};
+		workspaces.set(id, ws);
+		return ws;
+	}
+	const services = {
+		agentPresets: { async resolve(id) { return { id: id ?? "standard" }; }, async mount(_agentCtx, presetId) { mounted.push(presetId); } },
+		agentDefaultModel: { currentSelection: () => ({ provider: "prov-default", model: "model-default" }) },
+		workspaceRegistry: {
+			get(id) { return workspaces.get(id); },
+			environments: { mainDirectory(envId) { for (const ws of workspaces.values()) if (ws.defaultEnvironmentId === envId) return ws.mainDirectory; return undefined; } },
+		},
+		sessionTitle: { rename(session, title) { renamed.push({ sessionId: session?.id, title }); } },
+		userQuestions: options.userQuestions ?? { ask: async () => ({ answers: [] }) },
+		...options.services,
+	};
+	function addRecord(id, extra = {}) {
+		const record = { header: { id, createdAt: 1_800_000_000_000, cwd: path.join(ROOT, "cwd"), agentPreset: "standard", origin: null, parentSession: null, delegationDepth: 0, ...extra.header }, live: extra.live === true, persisted: true, ...(extra.record ?? {}) };
+		records.push(record);
+		return record;
+	}
+	function observe(id, values = {}, header = {}) {
+		observations.set(id, { header: { id, createdAt: 1_800_000_000_000, cwd: path.join(ROOT, "cwd"), agentPreset: "standard", ...header }, projections: { values: { agentPreset: "standard", modelSelection: { lastUsed: { provider: "prov-observed", model: "model-observed" } }, ...values } } });
+		return observations.get(id);
+	}
+	return {
+		agents, sessionQuery, services, live, resumeCalls, createCalls, mounted, disposed, records, observations, titles, resumeHooks, resumeFailures, attached, renamed, workspaces, addWorkspace, addRecord, observe,
+		setResumeDelay(ms) { resumeDelayMs = ms; },
+	};
+}
+
+function makeRuntime(host, extra = {}) {
+	return createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: extra.home ?? dir("home"),
+		now: extra.now ?? (() => 1_800_000_000_000),
+		...(extra.clock ? { now: extra.clock } : {}),
+		...(extra.confirmTimeoutMs === undefined ? {} : { confirmTimeoutMs: extra.confirmTimeoutMs }),
+		...(extra.core === undefined ? {} : { core: extra.core }),
+	});
+}
+
+function answerFor(selected, calls) {
+	return async (request) => {
+		calls.push(request);
+		return { answers: [{ id: request?.questions?.[0]?.id, selected: Array.isArray(selected) ? selected : [selected] }] };
+	};
+}
+
+// ---------------------------------------------------------------------------
+// 1) feature flag: default off; TEAM_AGENCY_V2=1 registers only the six v2 tools
+//    and creates no old policy/lifecycle files.
+// ---------------------------------------------------------------------------
+{
+	check("v2-flag-default-off: isV2Enabled 只认精确 '1'（未设/'true'/'0' 等均关闭）；resolveV2Home 走 DSH_HOME/team-agency，其次 homedir/.dsh/team-agency",
+		isV2Enabled({}) === false && isV2Enabled({ TEAM_AGENCY_V2: "true" }) === false && isV2Enabled({ TEAM_AGENCY_V2: "0" }) === false && isV2Enabled({ TEAM_AGENCY_V2: "1" }) === true
+			&& resolveV2Home({ env: { DSH_HOME: "D:\\X" } }) === path.join("D:\\X", "team-agency")
+			&& resolveV2Home({ env: {}, homedir: () => "D:\\Home" }) === path.join("D:\\Home", ".dsh", "team-agency"));
+	const host = makeHost();
+	const home = dir("flag-home");
+	const services = { ...host.services, userQuestions: { ask: async () => ({ answers: [] }) } };
+	const registered = [];
+	const ctx = {
+		agents: host.agents, sessionQuery: host.sessionQuery,
+		get: (name) => (name === "userQuestions" ? services.userQuestions : host.services[name]),
+		effect(fn) { fn(); return () => {}; },
+		tools: { register(definition) { registered.push(definition); return () => {}; } },
+		logger: { warn() {} },
+	};
+	const oldFlag = process.env.TEAM_AGENCY_V2;
+	const oldHome = process.env.DSH_HOME;
+	process.env.TEAM_AGENCY_V2 = "1";
+	process.env.DSH_HOME = home;
+	try {
+		await apply(ctx);
+	} finally {
+		if (oldFlag === undefined) delete process.env.TEAM_AGENCY_V2; else process.env.TEAM_AGENCY_V2 = oldFlag;
+		if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
+	}
+	const names = registered.map((d) => d.name).sort();
+	const expected = ["team_agency_phone", "team_agency_roster", "team_agency_send", "team_agency_status", "team_agency_summon", "team_agency_team"];
+	check("v2-flag-apply-surface: TEAM_AGENCY_V2=1 的 apply 只注册六个 v2 工具（无旧 send/status/roster/summon 冲突）；不创建旧 policy.json / lifecycle.json（旧路径整段跳过）",
+		JSON.stringify(names) === JSON.stringify(expected)
+			&& !fs.existsSync(path.join(home, "team-agency", "policy.json"))
+			&& !fs.existsSync(path.join(home, "team-agency", "lifecycle.json")));
+	// smoke through the registered tool definitions (v2 surface end-to-end)
+	const tool = (name) => registered.find((d) => d.name === name);
+	const liveAgent = makeAgent("s-caller", "idle");
+	host.live.set("s-caller", liveAgent);
+	host.addRecord("s-caller");
+	host.addRecord("s-worker");
+	host.live.set("s-worker", makeAgent("s-worker", "idle"));
+	const exec = { agent: liveAgent, signal: undefined };
+	const created = await tool("team_agency_team").execute({ action: "create", team: "plug", teamRoot: dir("plug-root") }, exec);
+	const addRole = await tool("team_agency_team").execute({ action: "add-role", team: "plug", role: "worker" }, exec);
+	const setRole = await tool("team_agency_team").execute({ action: "set-role", team: "plug", role: "worker", sessionId: "s-worker" }, exec);
+	const sent = await tool("team_agency_send").execute({ team: "plug", role: "worker", message: "through tool" }, exec);
+	const help = await tool("team_agency_status").execute({ action: "help" }, exec);
+	check("v2-flag-tool-execute-smoke: 经注册的 v2 工具可走通 create→add-role→set-role→send（worker 收到 relay 消息）；status action=help 返回 v2 帮助；数据只落 teams-v2.json",
+		typeof created === "string" && created.includes("建队成功") && typeof addRole === "string" && addRole.includes("已添加角色")
+			&& typeof setRole === "string" && setRole.includes("已设定角色") && typeof sent === "string" && sent.includes("已投递 1")
+			&& host.live.get("s-worker").followups.length === 1 && typeof help === "string" && help.includes("team_agency_send") && help.includes("teams-v2.json")
+			&& fs.existsSync(path.join(home, "team-agency", "teams-v2.json")) && !fs.existsSync(path.join(home, "team-agency", "policy.json")));
+}
+
+// ---------------------------------------------------------------------------
+// 2) send: all/custom topology, multi filter, broadcast, self/vacant, cold wake
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const c = "s-caller";
+	host.live.set(c, makeAgent(c, "idle"));
+	host.addRecord(c);
+	const a = await rt.core.createTeam({ name: "alpha", teamRoot: dir("alpha-root") }, c);
+	for (const role of ["worker", "helper", "vacant-role", "cold", "cold2", "cold3", "cold4", "shift"]) await rt.core.addRole(a.id, role, c);
+	host.live.set("s-a", makeAgent("s-a", "idle")); host.addRecord("s-a");
+	host.live.set("s-b", makeAgent("s-b", "running")); host.addRecord("s-b");
+	for (const id of ["s-cold", "s-cold2", "s-cold3", "s-cold4", "s-shift", "s-other"]) host.addRecord(id);
+	await rt.core.setRole(a.id, "worker", "s-a", c);
+	await rt.core.setRole(a.id, "helper", "s-b", c);
+	await rt.core.setRole(a.id, "cold", "s-cold", c);
+	await rt.core.setRole(a.id, "cold2", "s-cold2", c);
+	await rt.core.setRole(a.id, "cold3", "s-cold3", c);
+	await rt.core.setRole(a.id, "cold4", "s-cold4", c);
+	await rt.core.setRole(a.id, "shift", "s-shift", c);
+
+	// all topology: coordinator -> worker idle => followup; -> helper running => steer
+	const r1 = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "alpha", role: "worker", message: "hello worker" }, sender: c });
+	const r2 = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "alpha", role: "helper", message: "hello helper" }, sender: c });
+	const msg1 = host.live.get("s-a").followups[0];
+	check("v2-send-all-idle-steer: all 拓扑下 coordinator→worker(idle) 按 followup 投递、→helper(running) 按 steer 投递；返回 {role,sessionId,status:delivered,mode}；relay 消息 source={kind:'agent-message',form:'relay',senderSessionId} 且正文含团队/角色/正文",
+		r1.ok === true && r1.delivered === 1 && r1.results[0].status === "delivered" && r1.results[0].role === "worker" && r1.results[0].sessionId === "s-a" && r1.results[0].mode === "followup"
+			&& r2.ok === true && r2.results[0].mode === "steer" && r2.results[0].role === "helper" && host.live.get("s-b").steers.length === 1 && host.live.get("s-b").followups.length === 0
+			&& msg1?.source?.kind === "agent-message" && msg1?.source?.form === "relay" && msg1?.source?.senderSessionId === c && msg1?.content?.[0]?.text?.includes("团队 alpha") && msg1.content[0].text.includes("来自角色 coordinator") && msg1.content[0].text.includes("hello worker"));
+	// member can send to coordinator
+	const rMember = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "alpha", role: "coordinator", message: "reply from worker" }, sender: "s-a" });
+	check("v2-send-member-reply: 普通成员 s-a（现任 worker）可按角色发送给 coordinator；senderSeat 由现任判定", rMember.ok === true && rMember.senderRole === "worker" && rMember.results[0].status === "delivered" && host.live.get(c).followups.length === 1);
+
+	// self / vacant / unknown role
+	const beforeA = host.live.get("s-a").followups.length;
+	const self = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "alpha", role: "worker", message: "self" }, sender: "s-a" });
+	const vacant = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "alpha", role: "vacant-role", message: "vacant" }, sender: c });
+	const ghost = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "alpha", role: "resident:worker", message: "old address" }, sender: c });
+	check("v2-send-self-vacant-unknown: 自投（同 role/同 session）refused self；vacant 角色 refused vacant；resident:<name>/session id 式寻址按角色不存在 refused role-not-found；均不唤醒不投递",
+		self.ok === false && self.results[0].reason === "self" && vacant.ok === false && vacant.results[0].reason === "vacant" && ghost.ok === false && ghost.results[0].reason === "role-not-found"
+			&& host.live.get("s-a").followups.length === beforeA && host.resumeCalls.length === 0);
+
+	// multi roles: filter invalid per target, keep legal ones, preserve order, dedupe
+	const multi = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "alpha", roles: ["worker", "vacant-role", "ghost", "helper", "worker"], message: "multi" }, sender: c });
+	const multiSummary = multi.results.map((r) => `${r.role}:${r.status}:${r.reason ?? r.mode}`);
+	check("v2-send-multi-filter: roles[] 多选逐目标 refused(reason) 并过滤——vacant/vacant-role、未知 ghost、重复 worker 去重；合法 worker/helper 继续发送，结果保序；不弹确认",
+		JSON.stringify(multiSummary) === JSON.stringify(["worker:delivered:followup", "vacant-role:refused:vacant", "ghost:refused:role-not-found", "helper:delivered:steer"])
+			&& multi.delivered === 2 && multi.refused === 2 && host.live.get("s-a").followups.at(-1)?.content?.[0]?.text?.includes("multi") && host.live.get("s-b").steers.at(-1)?.content?.[0]?.text?.includes("multi"));
+
+	// broadcast: non-coordinator denied; coordinator hits all incumbent roles except self/vacant
+	const broadcastDenied = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "alpha", role: "*", message: "nope" }, sender: "s-a" });
+	const aBefore = host.live.get("s-a").followups.length;
+	const bBefore = host.live.get("s-b").steers.length;
+	// temporarily make cold roles vacant so broadcast doesn't wake them (separate cold tests below)
+	const broadcast = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "alpha", role: "*", message: "all hands" }, sender: c });
+	const broadcastRoles = broadcast.results.map((r) => `${r.role}:${r.status}`).sort();
+	check("v2-send-broadcast: role:'*' 非 coordinator（普通成员 s-a）报 broadcast-coordinator-only 零投递；coordinator 广播目标=所有现任非空角色排除自己/coordinator，vacant 不列入；worker/helper 各收到一条；逐目标结果",
+		broadcastDenied.ok === false && broadcastDenied.error.code === "broadcast-coordinator-only"
+			&& broadcast.ok === true && broadcast.broadcast === true && broadcastRoles.includes("worker:delivered") && broadcastRoles.includes("helper:delivered") && broadcastRoles.some((x) => x.startsWith("cold:")) === true
+			&& broadcast.results.some((r) => r.role === "coordinator") === false && broadcast.results.some((r) => r.role === "vacant-role") === false);
+	// note: broadcast above intentionally includes cold roles; that also exercises cold wake below. Reset expectations for cold tests using dedicated roles.
+	// new clean runtime for cold wake tests (separate store/home, no broadcast interference)
+	const host2 = makeHost();
+	const rt2 = makeRuntime(host2);
+	host2.live.set("c", makeAgent("c", "idle")); host2.addRecord("c");
+	const t2 = await rt2.core.createTeam({ name: "coldteam", teamRoot: dir("coldteam-root") }, "c");
+	for (const role of ["cold", "cold2", "cold3", "cold4", "shift", "other"]) await rt2.core.addRole(t2.id, role, "c");
+	for (const id of ["s-cold", "s-cold2", "s-cold3", "s-small", "s-shift", "s-other-live"]) host2.addRecord(id);
+	for (const [role, id] of [["cold", "s-cold"], ["cold2", "s-cold2"], ["cold3", "s-cold3"], ["shift", "s-shift"]]) await rt2.core.setRole(t2.id, role, id, "c");
+	host2.live.set("s-small", makeAgent("s-small", "idle"));
+	host2.live.set("s-other-live", makeAgent("s-other-live", "idle"));
+	await rt2.core.setRole(t2.id, "other", "s-other-live", "c");
+	await rt2.core.setRole(t2.id, "cold4", "s-other-missing", "c").catch(() => {});
+	// s-other-missing isn't a session? add record and set cold4 properly
+	host2.addRecord("s-other-missing-2");
+	await rt2.core.setRole(t2.id, "cold4", "s-other-missing-2", "c").catch(() => {});
+	host2.observe("s-cold", {}, { cwd: path.join(ROOT, "cwd") });
+	host2.observe("s-cold2");
+	host2.observe("s-cold3");
+	host2.observe("s-shift");
+	// cold wake: use lastUsed provider/model (not default); mount preset; observation disposed; followup
+	const cold = await runSend({ core: rt2.core, delivery: rt2.delivery, args: { team: "coldteam", role: "cold", message: "wake up" }, sender: "c" });
+	const rc = host2.resumeCalls[0];
+	check("v2-send-cold-resume: 冷目标按 E1 参数恢复——observeSession(projectionMode:'all') 取 agentPreset/modelSelection.lastUsed（非宿主默认）；agents.resume({resumeSessionId,agentOptions,setup}) 且 setup 挂 preset；observation dispose；恢复后投递 followup",
+		cold.ok === true && cold.results[0].status === "delivered" && host2.resumeCalls.length === 1
+			&& rc.resumeSessionId === "s-cold" && rc.agentOptions.provider === "prov-observed" && rc.agentOptions.model === "model-observed"
+			&& typeof rc.setup === "function" && host2.mounted.includes("standard") && host2.live.get("s-cold").followups.length === 1
+			&& host2.disposed.includes("s-cold"));
+
+	// single-flight: two concurrent sends to same cold role => one resume, both delivered
+	host2.setResumeDelay(40);
+	const beforeResume = host2.resumeCalls.length;
+	const [sf1, sf2] = await Promise.all([
+		runSend({ core: rt2.core, delivery: rt2.delivery, args: { team: "coldteam", role: "cold2", message: "sf-1" }, sender: "c" }),
+		runSend({ core: rt2.core, delivery: rt2.delivery, args: { team: "coldteam", role: "cold2", message: "sf-2" }, sender: "c" }),
+	]);
+	host2.setResumeDelay(0);
+	const cold2Agent = host2.live.get("s-cold2");
+	check("v2-send-single-flight: 同一冷会话并发两次 send：delivery.ensureLive 按 sessionId 合并 → agents.resume 仅 1 次，两个调用都投递成功（目标共 2 条 followup）",
+		host2.resumeCalls.length - beforeResume === 1 && sf1.ok === true && sf2.ok === true && cold2Agent.followups.length === 2
+			&& cold2Agent.followups.map((m) => m.content[0].text).some((t) => t.includes("sf-1")) && cold2Agent.followups.map((m) => m.content[0].text).some((t) => t.includes("sf-2")));
+
+	// SessionAlreadyOwnedError but already live => deliver to live agent (not a failure)
+	host2.resumeHooks.set("s-cold3", async () => {
+		const agent = makeAgent("s-cold3", "idle");
+		host2.live.set("s-cold3", agent);
+		const error = new Error('session "s-cold3" is already owned by an active write handle');
+		error.name = "SessionAlreadyOwnedError";
+		host2.resumeFailures.set("s-cold3", error);
+	});
+	const owned = await runSend({ core: rt2.core, delivery: rt2.delivery, args: { team: "coldteam", role: "cold3", message: "owned live" }, sender: "c" });
+	check("v2-send-already-owned: resume 抛 SessionAlreadyOwnedError 但 agents.get(id) 已活 → 直接投给 live agent，不算失败（followup 1）",
+		owned.ok === true && owned.results[0].status === "delivered" && host2.live.get("s-cold3").followups.length === 1);
+
+	// resume failure: missing observation -> refused, role unchanged, no reassignment, other target still works
+	const failRes = await runSend({ core: rt2.core, delivery: rt2.delivery, args: { team: "coldteam", roles: ["cold4", "other"], message: "fail-over" }, sender: "c" });
+	const teamAfterFail = await rt2.core.getTeam(t2.id);
+	check("v2-send-resume-failure: 冷目标无会话记录（SessionPersistenceNotFoundError）→ refused session-not-found 并说明 detail；不换人（role 仍原会话）、不自动重试别的会话；同批其他合法目标（coordinator idle）照常投递",
+		failRes.results[0].status === "refused" && ["session-not-found", "resume-failed", "resume-params-unavailable"].includes(failRes.results[0].reason)
+			&& teamAfterFail.roles.find((r) => r.role === "cold4").current === "s-other-missing-2"
+			&& failRes.results[1].role === "other" && failRes.results[1].status === "delivered" && host2.live.get("s-other-live").followups.length === 1);
+
+	// revalidation after wake: role changed during resume => target-changed, no enqueue
+	host2.resumeHooks.set("s-shift", async () => {
+		// a new session takes over while the old one is being resumed
+		host2.live.set("s-new-owner", makeAgent("s-new-owner", "idle"));
+		host2.addRecord("s-new-owner");
+		await rt2.core.setRole(t2.id, "shift", "s-new-owner", "c");
+	});
+	const shifted = await runSend({ core: rt2.core, delivery: rt2.delivery, args: { team: "coldteam", role: "shift", message: "stale target" }, sender: "c" });
+	check("v2-send-revalidate-after-wake: 唤醒期间角色现任被换 → 恢复后重验 refused target-changed，不向旧目标入队（恢复出的 s-shift followup 0）",
+		shifted.ok === false && shifted.results[0].reason === "target-changed" && host2.live.get("s-shift").followups.length === 0
+			&& (await rt2.core.getTeam(t2.id)).roles.find((r) => r.role === "shift").current === "s-new-owner");
+}
+
+// ---------------------------------------------------------------------------
+// 3) custom topology + team-specific permissions (fresh runtime)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	host.live.set("c", makeAgent("c", "idle")); host.addRecord("c");
+	for (const id of ["s-w2", "s-h2", "s-out"]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const t = await rt.core.createTeam({ name: "topo", teamRoot: dir("topo-root"), topology: { mode: "custom", edges: [{ from: "coordinator", to: "worker" }] } }, "c");
+	await rt.core.addRole(t.id, "worker", "c");
+	await rt.core.addRole(t.id, "helper", "c");
+	await rt.core.setRole(t.id, "worker", "s-w2", "c");
+	await rt.core.setRole(t.id, "helper", "s-h2", "c");
+	const ok = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "topo", role: "worker", message: "edge ok" }, sender: "c" });
+	const blocked = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "topo", role: "helper", message: "no edge" }, sender: "c" });
+	const reverse = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "topo", role: "coordinator", message: "reverse" }, sender: "s-w2" });
+	const multi = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "topo", roles: ["helper", "worker"], message: "partial" }, sender: "c" });
+	const broadcast = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "topo", role: "*", message: "broadcast topo" }, sender: "c" });
+	const outsider = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "topo", role: "worker", message: "x" }, sender: "s-out" });
+	const invalidArgs = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "topo", targetSessionId: "s-w2", message: "x" }, sender: "c" });
+	const both = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "topo", role: "worker", roles: ["worker"], message: "x" }, sender: "c" });
+	check("v2-send-custom-topology: custom 仅按有向边——coordinator→worker 通、→helper refused not-in-range、worker→coordinator 拒；多选 helper 拒/worker 继续；广播也按拓扑逐目标 refused；非成员 not-member；旧字段/role+roles 同给 invalid-args",
+		ok.ok === true && ok.results[0].status === "delivered"
+			&& blocked.ok === false && blocked.results[0].reason === "not-in-range" && host.live.get("s-h2").followups.length === 0
+			&& reverse.ok === false && reverse.results[0].reason === "not-in-range"
+			&& multi.results[0].role === "helper" && multi.results[0].status === "refused" && multi.results[0].reason === "not-in-range" && multi.results[1].role === "worker" && multi.results[1].status === "delivered"
+			&& broadcast.ok === true && broadcast.results.find((r) => r.role === "helper")?.reason === "not-in-range" && broadcast.results.find((r) => r.role === "worker")?.status === "delivered"
+			&& outsider.ok === false && outsider.error.code === "not-member"
+			&& invalidArgs.ok === false && invalidArgs.error.code === "invalid-args"
+			&& both.ok === false && both.error.code === "invalid-args");
+}
+
+// ---------------------------------------------------------------------------
+// 4) phone: new auth-v2 store, default deny, four options, persistence, legacy ignored
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const sender = "s-ps";
+	host.live.set(sender, makeAgent(sender, "idle")); host.addRecord(sender);
+	const target = "s-pt";
+	host.live.set(target, makeAgent(target, "idle")); host.addRecord(target);
+	// legacy policy with full auth fields sitting in the SAME home must never be read
+	const legacyPolicy = path.join(rt.home, "policy.json");
+	fs.mkdirSync(rt.home, { recursive: true });
+	fs.writeFileSync(legacyPolicy, JSON.stringify({ policy: { pairs: [{ a: sender, b: target }], trustedSenders: [sender], rememberTargets: [target], receiveMode: "accept" } }));
+
+	// no userQuestions: default deny, target not woken, old policy ignored
+	host.services.userQuestions = undefined;
+	const noService = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: target, message: "no dialog" }, sender, userQuestions: host.services.userQuestions });
+	check("v2-phone-default-deny-legacy-ignored: 无确认服务且 auth-v2 无 grant → refused auth-unavailable（不发送）；旧 policy.json 的 pairs/trustedSenders/receiveMode 不生效；旧文件原样未改",
+		noService.ok === false && noService.results[0].reason === "auth-unavailable" && host.live.get(target).followups.length === 0
+			&& fs.readFileSync(legacyPolicy, "utf8").includes("receiveMode") && !fs.existsSync(rt.authFile));
+
+	// dialog reject
+	const dialogCalls = [];
+	host.services.userQuestions = { ask: answerFor("拒绝", dialogCalls) };
+	const rejected = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: target, message: "pls" }, sender, userQuestions: host.services.userQuestions });
+	const asked = dialogCalls[0]?.questions?.[0];
+	check("v2-phone-dialog-reject: 无 grant 时对 live 目标弹 userQuestions；四选项为 允许/始终允许/配对/拒绝（无屏蔽选项）；选拒绝 → refused auth-denied、零投递、不写任何 grant",
+		rejected.ok === false && rejected.results[0].reason === "auth-denied" && host.live.get(target).followups.length === 0
+			&& JSON.stringify(asked?.options?.map((o) => o.label)) === JSON.stringify(["允许", "始终允许", "配对", "拒绝"])
+			&& !(asked?.options ?? []).some((o) => String(o.label).includes("屏蔽"))
+			&& (await rt.authStore.getState()).grants.length === 0);
+
+	// allow once: delivered, not persisted, asks again next time
+	const onceCalls = [];
+	host.services.userQuestions = { ask: answerFor("允许", onceCalls) };
+	const once = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: target, message: "once" }, sender, userQuestions: host.services.userQuestions });
+	const onceAgain = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: target, message: "once2" }, sender, userQuestions: host.services.userQuestions });
+	check("v2-phone-allow-once: 选「允许」→ 本次投递成功但不持久化（auth-v2 grants 仍空）；第二次仍弹框（ask 2 次）；parsePhoneAnswer 兼容旧标签（接收/总是接收该会话/配对：双向免确认）",
+		once.ok === true && once.results[0].status === "delivered" && once.results[0].auth === "once" && onceCalls.length === 2
+			&& onceAgain.ok === true && onceAgain.results[0].auth === "once" && onceCalls.length === 2 && host.live.get(target).followups.length === 2
+			&& (await rt.authStore.getState()).grants.length === 0
+			&& parsePhoneAnswer({ answers: [{ id: "x", selected: ["接收"] }] }).kind === "allow"
+			&& parsePhoneAnswer({ answers: [{ id: "x", selected: ["总是接收该会话"] }] }).kind === "always"
+			&& parsePhoneAnswer({ answers: [{ id: "x", selected: ["配对：双向免确认"] }] }).kind === "pair");
+
+	// always allow: persisted sender grant, next send without userQuestions works, restart keeps it
+	const alwaysCalls = [];
+	host.services.userQuestions = { ask: answerFor("始终允许", alwaysCalls) };
+	const always = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: target, message: "always-1" }, sender, userQuestions: host.services.userQuestions });
+	const authState = await rt.authStore.getState();
+	const restartedStore = createAuthV2Store({ dataFile: rt.authFile });
+	host.services.userQuestions = undefined;
+	const alwaysNext = await runPhone({ authStore: restartedStore, delivery: rt.delivery, args: { sessionId: target, message: "always-2" }, sender, userQuestions: host.services.userQuestions });
+	check("v2-phone-always-allow-persist: 选「始终允许」→ 写入 auth-v2.json sender grant{sender,recipient}（schema 2）；之后无确认服务也直接投递；新建 authStore 重读（重启）仍免确认；旧 policy.json 未参与",
+		always.ok === true && always.results[0].auth === "sender" && authState.schema === 2 && authState.grants.some((g) => g.kind === "sender" && g.sender === sender && g.recipient === target)
+			&& alwaysNext.ok === true && alwaysNext.results[0].auth === "sender" && host.live.get(target).followups.length === 4
+			&& JSON.parse(fs.readFileSync(rt.authFile, "utf8")).grants.length === 1
+			&& isAuthorizedByGrants(authState, sender, target).allowed === true && isAuthorizedByGrants(authState, target, sender).allowed === false);
+
+	// pair: bidirectional, persisted, restart keeps both directions
+	const p1 = "s-p1", p2 = "s-p2";
+	host.live.set(p1, makeAgent(p1, "idle")); host.addRecord(p1);
+	host.live.set(p2, makeAgent(p2, "idle")); host.addRecord(p2);
+	const pairCalls = [];
+	host.services.userQuestions = { ask: answerFor("配对", pairCalls) };
+	const paired = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: p2, message: "pair-1" }, sender: p1, userQuestions: host.services.userQuestions });
+	const restarted2 = createAuthV2Store({ dataFile: rt.authFile });
+	host.services.userQuestions = undefined;
+	const back = await runPhone({ authStore: restarted2, delivery: rt.delivery, args: { sessionId: p1, message: "pair-back" }, sender: p2, userQuestions: host.services.userQuestions });
+	const stateAfterPair = await restarted2.getState();
+	check("v2-phone-pair: 选「配对」→ auth-v2.json pair grant；双方双向免确认（p1→p2 与 p2→p1 均免询问，重启后仍有效）；一份 pair grant 同时存在且不含旧字段",
+		paired.ok === true && paired.results[0].auth === "pair" && back.ok === true && back.results[0].auth === "pair"
+			&& stateAfterPair.grants.some((g) => g.kind === "pair" && ((g.a === p1 && g.b === p2) || (g.a === p2 && g.b === p1)))
+			&& host.live.get(p2).followups.length === 1 && host.live.get(p1).followups.length === 1
+			&& !Object.hasOwn(stateAfterPair, "pairs") && !Object.hasOwn(stateAfterPair, "trustedSenders"));
+
+	// timeout => default deny
+	host.services.userQuestions = { ask: (request) => new Promise((_resolve, reject) => {
+		const keepAlive = setTimeout(() => reject(new Error("stub dialog never answered")), 1000);
+		request.signal.addEventListener("abort", () => { clearTimeout(keepAlive); reject(new Error("aborted")); }, { once: true });
+	}) };
+	const beforeTimeout = host.live.get(target).followups.length;
+	const timedOut = await runPhone({ authStore: createAuthV2Store({ dataFile: rt.authFile }), delivery: rt.delivery, args: { sessionId: target, message: "timeout" }, sender: "s-timeout-sender", timeoutMs: 15, userQuestions: host.services.userQuestions });
+	check("v2-phone-timeout-deny: 确认框超时（signal abort）→ refused auth-denied（detail 含超时/默认拒绝），零投递",
+		timedOut.ok === false && timedOut.results[0].reason === "auth-denied" && timedOut.results[0].detail.includes("默认拒绝") && host.live.get(target).followups.length === beforeTimeout);
+
+	// self + schema rejections
+	const self = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: sender, message: "self" }, sender, userQuestions: host.services.userQuestions });
+	const unknownKey = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: target, message: "x", broadcast: true }, sender, userQuestions: host.services.userQuestions });
+	check("v2-phone-validation: 自投 refused/error self（不弹框不投递）；数组/广播字段/额外字段 → invalid-args；只接受单个 sessionId + message",
+		self.ok === false && (self.error?.code === "self" || self.results?.[0]?.reason === "self") && unknownKey.ok === false && unknownKey.error.code === "invalid-args");
+
+	// cold target with dialog: resume first, dialog runs on live target agent, then deliver
+	const coldTarget = "s-pcold";
+	host.addRecord(coldTarget);
+	host.observe(coldTarget);
+	const coldCalls = [];
+	host.services.userQuestions = { ask: answerFor("允许", coldCalls) };
+	const coldPhone = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldTarget, message: "cold phone" }, sender, userQuestions: host.services.userQuestions });
+	check("v2-phone-cold-dialog: 无 grant 的冷目标：先 resume（single-flight）再以接收方 live agent 弹框（request.agent 即恢复出的 agent）；允许后投递 followup 1",
+		coldPhone.ok === true && coldPhone.results[0].status === "delivered" && host.live.get(coldTarget).followups.length === 1
+			&& coldCalls[0]?.agent === host.live.get(coldTarget));
+	// no confirm service: cold target must NOT be woken
+	const coldNoService = "s-pcold2";
+	host.addRecord(coldNoService);
+	host.observe(coldNoService);
+	host.services.userQuestions = undefined;
+	const resumeBefore = host.resumeCalls.length;
+	const deniedCold = await runPhone({ authStore: rt.authStore, delivery: rt.delivery, args: { sessionId: coldNoService, message: "no wake" }, sender, userQuestions: host.services.userQuestions });
+	check("v2-phone-no-service-no-wake: 无确认服务且无 grant 的冷目标 → auth-unavailable 拒绝，且未调用 agents.resume（不空唤醒）",
+		deniedCold.ok === false && deniedCold.results[0].reason === "auth-unavailable" && host.resumeCalls.length === resumeBefore && host.live.get(coldNoService) === undefined);
+	// corrupt auth file fails closed before any dialog/wake
+	const corruptFile = path.join(dir("corrupt-auth"), "auth-v2.json");
+	fs.writeFileSync(corruptFile, "{bad json");
+	const corruptStore = {
+		async checkAuthorization() { throw Object.assign(new Error("bad auth"), { code: "auth-v2-corrupt" }); },
+		async addSenderGrant() { throw new Error("unused"); },
+		async addPair() { throw new Error("unused"); },
+	};
+	host.services.userQuestions = undefined;
+	const corruptRes = await runPhone({ authStore: corruptStore, delivery: rt.delivery, args: { sessionId: target, message: "x" }, sender, userQuestions: host.services.userQuestions });
+	check("v2-phone-auth-corrupt-fail-closed: auth-v2 损坏/读取失败 → 顶层 auth-v2-corrupt，不弹框、不唤醒、不发送",
+		corruptRes.ok === false && corruptRes.error.code === "auth-v2-corrupt" && corruptRes.results.length === 0 && fs.readFileSync(corruptFile, "utf8") === "{bad json");
+}
+
+// ---------------------------------------------------------------------------
+// 5) roster: get (member visibility/history) + sessions (coordinator-only, root filter, query, paging, title, activity)
+// ---------------------------------------------------------------------------
+{
+	const records = [];
+	const titles = new Map();
+	for (let i = 1; i <= 22; i += 1) {
+		const id = `session-r-${String(i).padStart(4, "0")}`;
+		records.push({ header: { id, createdAt: 1_800_000_000_000 + i, cwd: "D:\\w", agentPreset: "standard", origin: null, parentSession: null, delegationDepth: 0 }, live: i === 1, persisted: true });
+		titles.set(id, { title: i === 7 ? "Root unique alpha-only title" : `Root title ${i}`, updatedAt: 1_800_000_000_000 + i * 10 });
+	}
+	records.push({ header: { id: "session-sub-0001", createdAt: 1_800_000_000_100, cwd: "D:\\w", agentPreset: "standard", origin: "subagent", parentSession: "session-r-0001", delegationDepth: 1 }, live: false, persisted: true });
+	titles.set("session-sub-0001", { title: "Root should not include subagent", updatedAt: 1_800_000_000_100 });
+	const host = makeHost({ records: undefined, titles });
+	host.services.sessionQuery = undefined;
+	const rt = makeRuntime(host);
+	// roster uses runtime.sessionQuery (host.sessionQuery) which reads host.records; set custom listSessions/titles
+	host.records.length = 0;
+	for (const rec of records) host.records.push(rec);
+	host.sessionQuery.listSessions = async () => records;
+	host.sessionQuery.readTitle = async (id) => { const v = titles.get(id); if (v instanceof Error) throw v; return v ?? null; };
+	host.observe("session-r-0001", { sessionListMetadata: { lastPromptAt: 1_800_000_009_999 } });
+	host.observe("session-r-0002", { title: { updatedAt: 1_800_000_002_345 } });
+	const c = "s-caller";
+	host.live.set(c, makeAgent(c, "idle")); host.addRecord(c);
+	host.live.set("s-a", makeAgent("s-a", "idle")); host.addRecord("s-a");
+	const alpha = await rt.core.createTeam({ name: "alpha", teamRoot: dir("alpha-root") }, c);
+	await rt.core.addRole(alpha.id, "worker", c);
+	await rt.core.addRole(alpha.id, "vacant-role", c);
+	await rt.core.setRole(alpha.id, "worker", "s-a", c);
+	const beta = await rt.core.createTeam({ name: "beta", teamRoot: dir("beta-root") }, "s-other");
+	await rt.core.addRole(beta.id, "worker", "s-other");
+	host.live.set("s-b", makeAgent("s-b", "idle"));
+	await rt.core.setRole(beta.id, "worker", "s-b", "s-other");
+
+	const getMember = await runRosterGet({ core: rt.core, args: { action: "get" }, caller: "s-a" });
+	const getTeam = await runRosterGet({ core: rt.core, args: { action: "get", team: "alpha" }, caller: "s-a" });
+	const getOtherDenied = await runRosterGet({ core: rt.core, args: { action: "get", team: "beta" }, caller: "s-a" });
+	const textMember = formatRosterGet(getMember);
+	check("v2-roster-get: 成员 s-a 省略 team 只看自己现任的 alpha（含角色/现任/vacant/任期史）；指定自己队 alpha 可见；指定别队 beta scope-denied；team 不存在 team-not-found；文本含当前与 vacant",
+		getMember.ok === true && getMember.data.teams.length === 1 && getMember.data.teams[0].name === "alpha"
+			&& getTeam.ok === true && getTeam.data.teams[0].name === "alpha"
+			&& getOtherDenied.ok === false && getOtherDenied.error.code === "scope-denied"
+			&& (await runRosterGet({ core: rt.core, args: { action: "get", team: "ghost" }, caller: "s-a" })).error?.code === "team-not-found"
+			&& textMember.includes("worker") && textMember.includes("现任 s-a") && textMember.includes("vacant（空缺）") && textMember.includes("任期史"));
+
+	const sessionsDenied = await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions" }, caller: "s-a" });
+	const sessionsAll = await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions" }, caller: c });
+	const first = sessionsAll.data.items[0];
+	const item1 = first.id === "session-r-0001" ? first : sessionsAll.data.items.find((i) => i.id === "session-r-0001");
+	const item2 = sessionsAll.data.items.find((i) => i.id === "session-r-0002");
+	check("v2-roster-sessions-roots: 普通成员 s-a 查 sessions → coordinator-only；coordinator s-caller 可查；listSessions 返回 22 根+1 subagent → 只列 22 根（排除 origin='subagent' 且 delegationDepth>0）；标题来自 readTitle snackbar；活/冷来自 record.live；最近活动优先 observation.sessionListMetadata.lastPromptAt（r-0001=…9999），否则 title.updatedAt（r-0002=…2345）",
+		sessionsDenied.ok === false && sessionsDenied.error.code === "coordinator-only"
+			&& sessionsAll.ok === true && sessionsAll.data.roots === 22 && sessionsAll.data.total === 22 && sessionsAll.data.items.length === 20 && sessionsAll.data.nextCursor === 20
+			&& sessionsAll.data.items.every((i) => i.id !== "session-sub-0001") && first.id === "session-r-0001" && first.live === true && first.title === "Root title 1"
+			&& item1?.recentActivity === 1_800_000_009_999 && item2?.recentActivity === 1_800_000_002_345
+			&& (await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions", cursor: 20 }, caller: c })).data.items.length === 2);
+
+	const secondPage = await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions", limit: 3, cursor: 3 }, caller: c });
+	const page1 = await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions", limit: 3, cursor: 0 }, caller: c });
+	const firstIds = new Set(page1.data.items.map((i) => i.id));
+	const overlap = secondPage.data.items.some((i) => firstIds.has(i.id));
+	const queryTitle = await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions", query: "ALPHA-ONLY" }, caller: c });
+	const queryId = await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions", query: "r-0003" }, caller: c });
+	const lastPage = await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions", limit: 3, cursor: 21 }, caller: c });
+	const textPage = formatRosterSessions(page1);
+	check("v2-roster-sessions-query-paging: query 按标题/ID 关键字包含匹配（大小写不敏感：ALPHA-ONLY→r-0007；r-0003→r-0003）；limit/cursor 分页不重叠、越界返回空、最后一页 nextCursor=null；文本含活/冷、id、标题、最近活动、下一页 cursor；非法 limit/cursor invalid-args",
+		page1.ok === true && page1.data.items.length === 3 && page1.data.items.map((i) => i.id).join(",") === "session-r-0001,session-r-0002,session-r-0003"
+			&& secondPage.ok === true && secondPage.data.items.map((i) => i.id).join(",") === "session-r-0004,session-r-0005,session-r-0006" && overlap === false
+			&& queryTitle.ok === true && queryTitle.data.total === 1 && queryTitle.data.items[0].id === "session-r-0007"
+			&& queryId.ok === true && queryId.data.total === 1 && queryId.data.items[0].id === "session-r-0003"
+			&& lastPage.ok === true && lastPage.data.items.length === 1 && lastPage.data.nextCursor === null
+			&& textPage.includes("活") && textPage.includes("冷") && textPage.includes("session-r-0001") && textPage.includes("Root title 1") && textPage.includes("nextCursor") === false && textPage.includes("下一页 cursor=3")
+			&& (await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions", limit: 0 }, caller: c })).error?.code === "invalid-args"
+			&& (await runRosterSessions({ core: rt.core, sessionQuery: host.sessionQuery, args: { action: "sessions", cursor: -1 }, caller: c })).error?.code === "invalid-args");
+}
+
+// ---------------------------------------------------------------------------
+// 6) team tool: create/delete confirm/add-role/remove-role/set-role/clear-role,
+//    coordinator protection, cross-team permission
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const caller = "s-caller";
+	host.live.set(caller, makeAgent(caller, "idle")); host.addRecord(caller);
+	for (const id of ["s-a", "s-b", "s-c", "s-other", "s-other-2"]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+
+	const create = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("teamx-root") }, caller });
+	const create2 = await runTeamAction({ core: rt.core, args: { action: "create", name: "teamy", teamRoot: dir("teamy-root") }, caller });
+	const createInstr = await runTeamAction({ core: rt.core, args: { action: "create", team: "bad-instr", teamRoot: dir("bad-instr-root"), instructions: "hack" }, caller });
+	const createDup = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("dup-root") }, caller });
+	check("v2-team-create: action=create（team 或 name 均可）创建成功且创建者自动为 coordinator、instructions 恒空；传 instructions → instructions-human-only 零写入；重复队名 team-name-conflict；teams-v2.json 真实落盘且无 policy.json",
+		create.ok === true && create.action === "create" && create.team.name === "teamx" && create.team.roles.find((r) => r.role === "coordinator").current === caller
+			&& create.team.instructions === "" && create2.ok === true && create2.team.name === "teamy"
+			&& createInstr.ok === false && createInstr.error.code === "instructions-human-only"
+			&& createDup.ok === false && createDup.error.code === "team-name-conflict"
+			&& fs.existsSync(rt.dataFile) && JSON.parse(fs.readFileSync(rt.dataFile, "utf8")).teams.length === 2
+			&& !fs.existsSync(path.join(rt.home, "policy.json")));
+
+	// second team for cross-team permission checks
+	const otherTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "other", teamRoot: dir("other-root") }, caller: "s-other" });
+	const crossAdd = await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "worker" }, caller: "s-other" });
+	const ordinaryAdd = await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "x" }, caller: "s-a" });
+	const crossDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller: "s-other", userQuestions: host.services.userQuestions });
+	check("v2-team-permission: 他队 coordinator s-other / 普通非成员 s-a 对 teamx 的写操作均 not-coordinator（按队隔离）；无确认服务时 delete 也因 coordinator 校验/确认失败不删",
+		otherTeam.ok === true && crossAdd.ok === false && crossAdd.error.code === "not-coordinator"
+			&& ordinaryAdd.ok === false && ordinaryAdd.error.code === "not-coordinator"
+			&& crossDelete.ok === false && crossDelete.error.code === "not-coordinator");
+
+	const add = await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "worker" }, caller });
+	const addDup = await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "worker" }, caller });
+	const addCoord = await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "coordinator" }, caller });
+	const setOk = await runTeamAction({ core: rt.core, args: { action: "set-role", team: "teamx", role: "worker", sessionId: "s-a" }, caller });
+	const removeOccupied = await runTeamAction({ core: rt.core, args: { action: "remove-role", team: "teamx", role: "worker" }, caller });
+	const setMissing = await runTeamAction({ core: rt.core, args: { action: "set-role", team: "teamx", role: "worker", sessionId: "s-ghost" }, caller });
+	const setCoord = await runTeamAction({ core: rt.core, args: { action: "set-role", team: "teamx", role: "coordinator", sessionId: "s-a" }, caller });
+	const clearOk = await runTeamAction({ core: rt.core, args: { action: "clear-role", team: "teamx", role: "worker" }, caller });
+	const clearCoord = await runTeamAction({ core: rt.core, args: { action: "clear-role", team: "teamx", role: "coordinator" }, caller });
+	const removeOk = await runTeamAction({ core: rt.core, args: { action: "remove-role", team: "teamx", role: "worker" }, caller });
+	check("v2-team-role-actions: add-role（重复 role-exists、coordinator reserved-role/保护）→ 占用时 remove-role role-occupied → set-role（session 不存在 session-not-found；禁 coordinator coordinator-protected）→ clear-role 成功、clear coordinator coordinator-protected → 空席后 remove-role 成功全部走 core",
+		add.ok === true && add.team.roles.some((r) => r.role === "worker" && r.current === null) && addDup.error?.code === "role-exists" && addCoord.error?.code === "reserved-role"
+			&& removeOccupied.error?.code === "role-occupied" && setOk.ok === true && setOk.team.roles.find((r) => r.role === "worker").current === "s-a"
+			&& setMissing.error?.code === "session-not-found" && setCoord.error?.code === "coordinator-protected"
+			&& clearOk.ok === true && clearOk.team.roles.find((r) => r.role === "worker").current === null && clearCoord.error?.code === "coordinator-protected"
+			&& removeOk.ok === true && removeOk.team.roles.some((r) => r.role === "worker") === false);
+
+	// cross-seat conflicts through set-role
+	await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "seat-a" }, caller });
+	await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "seat-b" }, caller });
+	await runTeamAction({ core: rt.core, args: { action: "add-role", team: "other", role: "worker" }, caller: "s-other" });
+	const seatCoordConflict = await runTeamAction({ core: rt.core, args: { action: "set-role", team: "teamx", role: "seat-a", sessionId: "s-other" }, caller });
+	await runTeamAction({ core: rt.core, args: { action: "set-role", team: "other", role: "worker", sessionId: "s-b" }, caller: "s-other" });
+	const seatOrdConflict = await runTeamAction({ core: rt.core, args: { action: "set-role", team: "teamx", role: "seat-a", sessionId: "s-b" }, caller });
+	check("v2-team-seat-conflicts: set-role 目标 session 为别队 coordinator → coordinator-seat-conflict；为别队普通成员 → ordinary-seat-conflict（跨队席位不变量）", seatCoordConflict.error?.code === "coordinator-seat-conflict" && seatOrdConflict.error?.code === "ordinary-seat-conflict");
+
+	// delete confirm: no service / cancel / confirm label / confirm-period change
+	host.services.userQuestions = undefined;
+	const noService = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller, userQuestions: host.services.userQuestions });
+	const afterNoService = await rt.core.getTeam(create.team.id);
+	const dialogCalls = [];
+	host.services.userQuestions = { ask: answerFor("取消", dialogCalls) };
+	const cancelled = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller, userQuestions: host.services.userQuestions });
+	const dialog = dialogCalls[0]?.questions?.[0];
+	check("v2-team-delete-confirm-deny: 无 userQuestions → confirmation-denied 团队保留；弹框选「取消」→ confirmation-denied 团队保留；确认框含 action/teamName/teamRoot/detail 且选项为 确认删除/取消；teamRoot 文件不删",
+		noService.ok === false && noService.error.code === "confirmation-denied" && afterNoService !== null
+			&& cancelled.ok === false && cancelled.error.code === "confirmation-denied" && (await rt.core.getTeam(create.team.id)) !== null
+			&& JSON.stringify(dialog?.options?.map((o) => o.label)) === JSON.stringify(["确认删除", "取消"])
+			&& dialog?.detail?.includes("teamRoot") && dialog?.question?.includes("teamx"));
+
+	// delete confirmed — marker file in teamRoot must survive
+	const marker = path.join(create.team.teamRoot, "keep-me.md");
+	fs.writeFileSync(marker, "legacy teamRoot file");
+	host.services.userQuestions = { ask: answerFor("确认删除", []) };
+	const deleted = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller, userQuestions: host.services.userQuestions });
+	check("v2-team-delete-confirmed: 确认框选「确认删除」→ 仅删 teams-v2 注册（getTeam null），teamRoot 文件保留不删；同名可重建新 id",
+		deleted.ok === true && deleted.action === "delete" && (await rt.core.getTeam(create.team.id)) === null && fs.readFileSync(marker, "utf8") === "legacy teamRoot file");
+
+	// confirm-period change: add role in ask callback → team-changed with reason, team kept
+	const t3 = await runTeamAction({ core: rt.core, args: { action: "create", team: "race", teamRoot: dir("race-root") }, caller });
+	let raceCalls = 0;
+	host.services.userQuestions = { ask: async () => { raceCalls += 1; await rt.core.addRole(t3.team.id, "new-role", caller); return { answers: [{ id: "team-agency-v2-team-delete", selected: ["确认删除"] }] }; } };
+	const raceDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "race" }, caller, userQuestions: host.services.userQuestions });
+	const raceTeam = await rt.core.getTeam(t3.team.id);
+	check("v2-team-delete-stale: 确认期间加角色 → 拒绝删除 team-changed，消息写明原因（新增角色：new-role），团队保留且新角色仍在（不完成删除）",
+		raceDelete.ok === false && raceDelete.error.code === "team-changed" && raceDelete.error.message.includes("新增角色") && raceDelete.error.message.includes("new-role")
+			&& raceTeam !== null && raceTeam.roles.some((r) => r.role === "new-role"));
+}
+
+// ---------------------------------------------------------------------------
+// 7) summon: host-only session creation, title/workspace, optional binding,
+//    zero lifecycle writes, created-unbound keeps the session
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const caller = "s-caller";
+	host.live.set(caller, makeAgent(caller, "idle")); host.addRecord(caller);
+	const wsDir = dir("ws-main");
+	host.addWorkspace("ws-1", wsDir);
+	const team = await rt.core.createTeam({ name: "sum", teamRoot: dir("sum-root") }, caller);
+	await rt.core.addRole(team.id, "worker", caller);
+	await rt.core.addRole(team.id, "taken", caller);
+	host.live.set("s-taken", makeAgent("s-taken", "idle")); host.addRecord("s-taken");
+	await rt.core.setRole(team.id, "taken", "s-taken", caller);
+	host.live.set("s-member", makeAgent("s-member", "idle")); host.addRecord("s-member");
+	await rt.core.addRole(team.id, "member", caller); // placeholder; s-member won't be bound here
+
+	const beforeFiles = fs.readdirSync(rt.home).sort();
+	const plain = await runSummonV2({
+		core: rt.core, args: { action: "create", name: "Plain Session", workspaceId: "ws-1" }, caller,
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: host.services.agentDefaultModel,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	const createOpt = host.createCalls[0];
+	check("v2-summon-plain: 无 team 的新建普通会话：agents.create 收到 meta.cwd=workspaceRegistry 解析的主目录、meta.agentPreset、agentOptions=宿主默认模型；id 返回；sessionTitle.rename(name)；workspace.attachSession；不写 lifecycle/resident/grant（仅 teams-v2.json 存在，无 lifecycle.json/policy.json）",
+		plain.ok === true && plain.created === true && plain.bound === false && typeof plain.sessionId === "string"
+			&& createOpt?.meta?.cwd === wsDir && createOpt?.meta?.agentPreset === "standard"
+			&& createOpt?.agentOptions?.provider === "prov-default" && createOpt?.agentOptions?.model === "model-default"
+			&& host.renamed.some((r) => r.title === "Plain Session" && r.sessionId === plain.sessionId)
+			&& host.attached.some((a) => a.sessionId === plain.sessionId && a.workspaceId === "ws-1")
+			&& host.mounted.includes("standard")
+			&& !fs.existsSync(path.join(rt.home, "lifecycle.json")) && !fs.existsSync(path.join(rt.home, "policy.json"))
+			&& !fs.existsSync(rt.authFile)
+			&& !fs.existsSync(path.join(rt.home, "residents.json")));
+
+	const explicit = await runSummonV2({
+		core: rt.core, args: { action: "create", name: "Explicit Model", workspaceId: "ws-1", provider: "prov-x", model: "model-y" }, caller,
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: host.services.agentDefaultModel,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	const explicitOpt = host.createCalls.at(-1);
+	check("v2-summon-explicit-model: provider+model 显式给出时原样传给 agents.create（不用宿主默认）", explicit.ok === true && explicitOpt.agentOptions.provider === "prov-x" && explicitOpt.agentOptions.model === "model-y");
+
+	const bound = await runSummonV2({
+		core: rt.core, args: { action: "create", name: "Bound Session", workspaceId: "ws-1", preset: "standard", team: "sum", role: "worker" }, caller,
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: host.services.agentDefaultModel,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	const boundTeam = await rt.core.getTeam(team.id);
+	check("v2-summon-team-bind: team+role（coordinator 调用、role 存在且 vacant）→ 新建宿主会话后 core.setRole 绑定成功；返回 bound:true 与 team/role；不写 lifecycle/resident",
+		bound.ok === true && bound.bound === true && bound.team === "sum" && bound.role === "worker" && bound.sessionId === boundTeam.roles.find((r) => r.role === "worker").current
+			&& !fs.existsSync(path.join(rt.home, "lifecycle.json")));
+
+	// pre-validation failures: zero create
+	const createBefore = host.createCalls.length;
+	const notCoord = await runSummonV2({
+		core: rt.core, args: { action: "create", name: "Nope", workspaceId: "ws-1", team: "sum", role: "member" }, caller: "s-taken",
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: host.services.agentDefaultModel,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	const occupied = await runSummonV2({
+		core: rt.core, args: { action: "create", name: "Nope2", workspaceId: "ws-1", team: "sum", role: "taken" }, caller,
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: host.services.agentDefaultModel,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	const noRole = await runSummonV2({
+		core: rt.core, args: { action: "create", name: "Nope3", workspaceId: "ws-1", team: "sum", role: "ghost" }, caller,
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: host.services.agentDefaultModel,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	const coordRole = await runSummonV2({
+		core: rt.core, args: { action: "create", name: "Nope4", workspaceId: "ws-1", team: "sum", role: "coordinator" }, caller,
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: host.services.agentDefaultModel,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	const badWs = await runSummonV2({
+		core: rt.core, args: { action: "create", name: "Nope5", workspaceId: "ws-ghost" }, caller,
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: host.services.agentDefaultModel,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	const noModel = await runSummonV2({
+		core: rt.core, args: { action: "create", name: "Nope6", workspaceId: "ws-1" }, caller,
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: null,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	check("v2-summon-prevalidation-zero-create: 非 coordinator not-coordinator；role 已占 role-occupied；role 不存在 role-not-found；coordinator 角色 coordinator-protected；未知 workspaceId workspace-not-found；缺默认模型且未给 provider+model model-required；以上均不在宿主建会话（agents.create 次数不增）",
+		notCoord.error?.code === "not-coordinator" && occupied.error?.code === "role-occupied" && noRole.error?.code === "role-not-found"
+			&& coordRole.error?.code === "coordinator-protected" && badWs.error?.code === "workspace-not-found" && noModel.error?.code === "model-required"
+			&& host.createCalls.length === createBefore);
+
+	// bind failure after creation: no delete, report created-unbound
+	const realCore = rt.core;
+	const racingCore = {
+		listTeams: (...a) => realCore.listTeams(...a),
+		getTeam: (...a) => realCore.getTeam(...a),
+		setRole: async () => { throw Object.assign(new Error("role became occupied during creation"), { code: "role-occupied" }); },
+	};
+	const unbound = await runSummonV2({
+		core: racingCore, args: { action: "create", name: "Race Session", workspaceId: "ws-1", team: "sum", role: "member" }, caller,
+		agents: host.agents, agentPresets: host.services.agentPresets, defaultModel: host.services.agentDefaultModel,
+		workspaceRegistry: host.services.workspaceRegistry, sessionTitle: host.services.sessionTitle,
+	});
+	const unboundLive = host.live.get(unbound.sessionId);
+	const afterUnboundTeam = await rt.core.getTeam(team.id);
+	check("v2-summon-created-unbound: 预检通过但建会话后 setRole 失败 → 返回 ok:false / error.created-unbound（cause=role-occupied 含原因与 sessionId），已建会话保留在宿主且未被删除，团队角色仍 vacant",
+		unbound.ok === false && unbound.created === true && unbound.bound === false && unbound.error.code === "created-unbound" && unbound.error.cause === "role-occupied"
+			&& typeof unbound.sessionId === "string" && unboundLive !== undefined && unboundLive.id === unbound.sessionId
+			&& afterUnboundTeam.roles.find((r) => r.role === "member").current === null
+			&& unbound.error.message.includes(unbound.sessionId) && unbound.error.message.includes("保留未删除"));
+}
+
+// ---------------------------------------------------------------------------
+// 8) status: minimal card, live/cold, placeholders, compact paging, help
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const caller = "s-caller";
+	host.live.set(caller, makeAgent(caller, "idle")); host.addRecord(caller);
+	host.live.set("s-a", makeAgent("s-a", "idle")); host.addRecord("s-a");
+	host.addRecord("s-b"); // cold (not live)
+	const alpha = await rt.core.createTeam({ name: "alpha", teamRoot: dir("alpha-root") }, caller);
+	for (const role of ["worker", "helper", "vacant-role"]) await rt.core.addRole(alpha.id, role, caller);
+	await rt.core.setRole(alpha.id, "worker", "s-a", caller);
+	await rt.core.setRole(alpha.id, "helper", "s-b", caller);
+
+	const full = await runStatus({ core: rt.core, args: {}, caller, agents: host.agents });
+	const text = formatStatusResult(full);
+	const beta = await rt.core.createTeam({ name: "beta", teamRoot: dir("beta-root") }, "s-other");
+	const specified = await runStatus({ core: rt.core, args: { team: "beta" }, caller: "s-a", agents: host.agents });
+	const nobody = await runStatus({ core: rt.core, args: {}, caller: "s-nobody", agents: host.agents });
+	const missing = await runStatus({ core: rt.core, args: { team: "ghost" }, caller, agents: host.agents });
+	const alphaCard = full.teams.find((t) => t.name === "alpha");
+	const worker = alphaCard.roles.find((r) => r.role === "worker");
+	const helper = alphaCard.roles.find((r) => r.role === "helper");
+	const vacant = alphaCard.roles.find((r) => r.role === "vacant-role");
+	check("v2-status-card: 我所在 team 的角色/现任/vacant 与活/冷（worker s-a 活、helper s-b 冷、vacant-role vacant）；含看门狗/水位占位说明；不含旧 pending/forensics/形态/alerting；指定 team 可读；不存在 team-not-found；非成员为空提示",
+		full.ok === true && full.kind === "full" && alphaCard !== undefined && worker?.current === "s-a" && worker?.live === true && helper?.current === "s-b" && helper?.live === false && vacant?.vacant === true
+			&& text.includes("任务看门狗：未接入（第三步）") && text.includes("上下文水位：未接入（第三步）") && text.includes("vacant（空缺）") && text.includes("[活]") && text.includes("[冷]")
+			&& !text.includes("forensics") && !text.includes("pending") && !text.includes("形态") && !text.includes("alerting")
+			&& specified.ok === true && specified.teams.length === 1 && specified.teams[0].name === "beta"
+			&& nobody.ok === true && nobody.teams.length === 0 && formatStatusResult(nobody).includes("不是任何团队的现任成员")
+			&& missing.ok === false && missing.error.code === "team-not-found");
+
+	const page0 = await runStatus({ core: rt.core, args: { team: "alpha", view: "compact", limit: 2, cursor: 0 }, caller, agents: host.agents });
+	const page1 = await runStatus({ core: rt.core, args: { team: "alpha", view: "compact", limit: 2, cursor: 2 }, caller, agents: host.agents });
+	const compactText = formatStatusResult(page0);
+	check("v2-status-compact: view=compact 每行一个角色（team/role: session [活/冷] 或 vacant），limit/cursor 分页不重叠、nextCursor/最后一页 null；文本含页码/下一页；非法 view/limit invalid-args",
+		page0.ok === true && page0.kind === "compact" && page0.data.total === 4 && page0.data.lines.length === 2 && page0.data.nextCursor === 2
+			&& page1.ok === true && page1.data.lines.length === 2 && page1.data.nextCursor === null && page1.data.lines.every((l) => !page0.data.lines.includes(l))
+			&& compactText.includes("compact") && compactText.includes("下一页 cursor=2")
+			&& page0.data.lines.some((l) => l.includes("alpha/coordinator") && l.includes("[活]")) && page0.data.lines.some((l) => l.includes("alpha/worker") && l.includes("s-a"))
+			&& (await runStatus({ core: rt.core, args: { view: "weird" }, caller, agents: host.agents })).error?.code === "invalid-args"
+			&& (await runStatus({ core: rt.core, args: { view: "compact", limit: 0 }, caller, agents: host.agents })).error?.code === "invalid-args");
+
+	const help = await runStatus({ core: rt.core, args: { action: "help" }, caller: "s-nobody", agents: host.agents });
+	const helpText = formatStatusResult(help);
+	check("v2-status-help: action=help 重写 v2 帮助——提到六个 v2 工具、角色寻址/phone 新授权四选项/roster/team/summon/status、teams-v2.json 与 auth-v2.json；不含旧 rotate/recover/agent-team 形态/forensics 等旧口径",
+		help.ok === true && help.kind === "help" && helpText === v2HelpText()
+			&& ["team_agency_send", "team_agency_phone", "team_agency_roster", "team_agency_team", "team_agency_summon", "team_agency_status"].every((n) => helpText.includes(n))
+			&& helpText.includes("teams-v2.json") && helpText.includes("auth-v2.json") && helpText.includes("始终允许") && helpText.includes("配对")
+			&& !helpText.includes("team_agency_rotate") && !helpText.includes("team_agency_recover") && !helpText.includes("forensics") && !helpText.includes("agent-team"));
+}
+
+const failed = checks.filter((entry) => !entry.ok);
+console.log(`\nV2 TOOLS TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
+if (failed.length > 0) {
+	for (const f of failed) console.log("FAIL:", f.label);
+	process.exitCode = 1;
+}

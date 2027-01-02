@@ -31,8 +31,8 @@
     "test:fork": "node test/agency-fork.test.mjs",
     "test:refactor": "node test/ledger-io.test.mjs && node test/addressing.test.mjs && node test/task-flow.test.mjs && node test/status-watch-f5.test.mjs && node test/summon-recover-shell.test.mjs && node test/security-fixes.test.mjs",
     "test:lifecycle": "node test/lifecycle.test.mjs && node test/policy-migration.test.mjs",
-    "test:all": "node host-half.test.mjs && node client-half.test.mjs && node test/adaptation-030.test.mjs && node test/adaptation-040.test.mjs && node test/agency-fork.test.mjs && node test/ledger-io.test.mjs && node test/addressing.test.mjs && node test/task-flow.test.mjs && node test/status-watch-f5.test.mjs && node test/summon-recover-shell.test.mjs && node test/security-fixes.test.mjs && node test/lifecycle.test.mjs && node test/policy-migration.test.mjs && node test/release-0101.test.mjs && node test/v2-team-core.test.mjs",
-    "test:v2": "node test/v2-team-core.test.mjs",
+    "test:all": "node host-half.test.mjs && node client-half.test.mjs && node test/adaptation-030.test.mjs && node test/adaptation-040.test.mjs && node test/agency-fork.test.mjs && node test/ledger-io.test.mjs && node test/addressing.test.mjs && node test/task-flow.test.mjs && node test/status-watch-f5.test.mjs && node test/summon-recover-shell.test.mjs && node test/security-fixes.test.mjs && node test/lifecycle.test.mjs && node test/policy-migration.test.mjs && node test/release-0101.test.mjs && node test/v2-team-core.test.mjs && node test/v2-tools.test.mjs",
+    "test:v2": "node test/v2-team-core.test.mjs && node test/v2-tools.test.mjs",
     "test:release": "node test/release-0101.test.mjs",
     "test:adaptation": "node test/adaptation-030.test.mjs",
     "test:adaptation:040": "node test/adaptation-040.test.mjs"
