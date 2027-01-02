@@ -17,6 +17,7 @@ import { createDutySnapshotStore, createRoleDutyInjector, parseDutySnapshots, du
 import { runTaskAction } from "../lib/v2/task-tools.js";
 import { runHandoffAction } from "../lib/v2/handoff-tools.js";
 import { parseBlockState, blocksV2FilePath } from "../lib/v2/block-store.js";
+import { createContextWatcher, computeContextThresholds, resolveCompactionPolicy, DEFAULT_CONTEXT_THRESHOLD_PERCENT, DEFAULT_COMPACTION_RATIO, DEFAULT_COMPACTION_HEADROOM_TOKENS } from "../lib/v2/context-watch.js";
 
 const checks = [];
 function check(label, ok) { checks.push({ label, ok: Boolean(ok) }); console.log(`${ok ? "PASS" : "FAIL"}  ${label}`); }
@@ -1018,9 +1019,9 @@ function answerFor(selected, calls) {
 	const worker = alphaCard.roles.find((r) => r.role === "worker");
 	const helper = alphaCard.roles.find((r) => r.role === "helper");
 	const vacant = alphaCard.roles.find((r) => r.role === "vacant-role");
-	check("v2-status-card: 我所在 team 的角色/现任/vacant 与活/冷（worker s-a 活、helper s-b 冷、vacant-role vacant）；任务看门狗读数已接入（3a）、上下文水位仍占位、显示禁言中的角色（无）；不含旧 pending/forensics/形态/alerting；指定 team 可读；不存在 team-not-found；非成员为空提示",
+	check("v2-status-card: 我所在 team 的角色/现任/vacant 与活/冷（worker s-a 活、helper s-b 冷、vacant-role vacant）；任务看门狗读数已接入（3a）、compact 团队上下文水位标注 compact 模式（3b）、显示禁言中的角色（无）；不含旧 pending/forensics/形态/alerting；指定 team 可读；不存在 team-not-found；非成员为空提示",
 		full.ok === true && full.kind === "full" && alphaCard !== undefined && worker?.current === "s-a" && worker?.live === true && helper?.current === "s-b" && helper?.live === false && vacant?.vacant === true
-			&& text.includes("任务看门狗：已接入（周期 10 分钟") && text.includes("上下文水位：未接入（第三步）") && text.includes("禁言中的角色：（无）") && text.includes("vacant（空缺）") && text.includes("[活]") && text.includes("[冷]")
+			&& text.includes("任务看门狗：已接入（周期 10 分钟") && text.includes("上下文水位：compact 模式（不监控水位；仅 handoff-alert 模式预警）") && text.includes("禁言中的角色：（无）") && text.includes("vacant（空缺）") && text.includes("[活]") && text.includes("[冷]")
 			&& !text.includes("forensics") && !text.includes("pending") && !text.includes("形态") && !text.includes("alerting")
 			&& specified.ok === true && specified.teams.length === 1 && specified.teams[0].name === "beta"
 			&& nobody.ok === true && nobody.teams.length === 0 && formatStatusResult(nobody).includes("不是任何团队的现任成员")
@@ -1029,11 +1030,12 @@ function answerFor(selected, calls) {
 	const page0 = await runStatus({ core: rt.core, args: { team: "alpha", view: "compact", limit: 2, cursor: 0 }, caller, agents: host.agents });
 	const page1 = await runStatus({ core: rt.core, args: { team: "alpha", view: "compact", limit: 2, cursor: 2 }, caller, agents: host.agents });
 	const compactText = formatStatusResult(page0);
-	check("v2-status-compact: view=compact 每行一个角色（team/role: session [活/冷] 或 vacant），limit/cursor 分页不重叠、nextCursor/最后一页 null；文本含页码/下一页；非法 view/limit invalid-args",
-		page0.ok === true && page0.kind === "compact" && page0.data.total === 4 && page0.data.lines.length === 2 && page0.data.nextCursor === 2
-			&& page1.ok === true && page1.data.lines.length === 2 && page1.data.nextCursor === null && page1.data.lines.every((l) => !page0.data.lines.includes(l))
+	check("v2-status-compact: view=compact 每行一个角色（team/role: session [活/冷] 或 vacant）+ mode 行（compact 团队标注不监控水位），limit/cursor 分页不重叠、nextCursor 正确；文本含页码/下一页；非法 view/limit invalid-args",
+		page0.ok === true && page0.kind === "compact" && page0.data.total === 5 && page0.data.lines.length === 2 && page0.data.nextCursor === 2
+			&& page1.ok === true && page1.data.lines.length === 2 && page1.data.nextCursor === 4 && page1.data.lines.every((l) => !page0.data.lines.includes(l))
 			&& compactText.includes("compact") && compactText.includes("下一页 cursor=2")
-			&& page0.data.lines.some((l) => l.includes("alpha/coordinator") && l.includes("[活]")) && page0.data.lines.some((l) => l.includes("alpha/worker") && l.includes("s-a"))
+			&& page0.data.lines.some((l) => l.includes("alpha/mode: compact") && l.includes("不监控上下文水位"))
+			&& page0.data.lines.some((l) => l.includes("alpha/coordinator") && l.includes("[活]")) && page1.data.lines.some((l) => l.includes("alpha/worker") && l.includes("s-a"))
 			&& (await runStatus({ core: rt.core, args: { view: "weird" }, caller, agents: host.agents })).error?.code === "invalid-args"
 			&& (await runStatus({ core: rt.core, args: { view: "compact", limit: 0 }, caller, agents: host.agents })).error?.code === "invalid-args");
 
@@ -1628,6 +1630,503 @@ function answerFor(selected, calls) {
 	check("v2-strict-iso-blocks-duty: blocks-v2 的 blockedUntil/blockedAt 与 duty-snapshots-v2 的 boundAt 统一严格完整 ISO8601——'1/1/2099'、缺时区均→blocks-v2-corrupt / duty-snapshots-corrupt（不生效）；合法完整 ISO 通过", 
 		badUntilLoose === "blocks-v2-corrupt" && badUntilNoTz === "blocks-v2-corrupt" && badBlockedAtLoose === "blocks-v2-corrupt" && goodBlock === "resolved"
 			&& badDutyLoose === "duty-snapshots-corrupt" && badDutyNoTz === "duty-snapshots-corrupt" && goodDuty === "resolved");
+}
+
+// ---------------------------------------------------------------------------
+// 15) Step 3b: context watch — threshold math / compaction policy
+// ---------------------------------------------------------------------------
+{
+	const w272 = computeContextThresholds({ contextWindow: 272000, thresholdPercent: 70 });
+	const w262_82 = computeContextThresholds({ contextWindow: 262144, thresholdPercent: 82 });
+	const w262_83 = computeContextThresholds({ contextWindow: 262144, thresholdPercent: 83 });
+	const w131_70 = computeContextThresholds({ contextWindow: 131072, thresholdPercent: 70 });
+	const w131_50 = computeContextThresholds({ contextWindow: 131072, thresholdPercent: 50 });
+	const cfg = { thresholdRatio: 0.9, headroomTokens: 32768, modelPolicies: [{ provider: "p", model: "m", thresholdRatio: 0.8, headroomTokens: 16384 }] };
+	const polDefault = resolveCompactionPolicy(null, { lastUsed: { provider: "p", model: "m" } });
+	const polOther = resolveCompactionPolicy(cfg, { lastUsed: { provider: "p", model: "other" } });
+	const polModel = resolveCompactionPolicy(cfg, { lastUsed: { provider: "p", model: "m" } });
+	const w272Model = computeContextThresholds({ contextWindow: 272000, thresholdPercent: 70, thresholdRatio: polModel.thresholdRatio, headroomTokens: polModel.headroomTokens });
+	check("v2-context-thresholds: A=ceil(W×p/100)、T=floor(min(W×r,W−H))、5 个百分点余量严格不等式——W=272000,p=70→A=190400,T=239232 通过；W=262144 p=82 通过 / p=83 拒；W=131072 p=70 拒（恰等于阈值）/ p=50 通过；compaction 默认 r=0.9/H=32768，modelPolicies 命中覆盖为 0.8/16384（W=272000 得 T=217600）",
+		DEFAULT_CONTEXT_THRESHOLD_PERCENT === 70 && DEFAULT_COMPACTION_RATIO === 0.9 && DEFAULT_COMPACTION_HEADROOM_TOKENS === 32768
+			&& w272.valid === true && w272.A === 190400 && w272.T === 239232 && w272.tierStepTokens === 13600
+			&& w262_82.valid === true && w262_82.A === 214959 && w262_83.valid === false && w262_83.reason === "invalid-threshold"
+			&& w131_70.valid === false && w131_50.valid === true
+			&& polDefault.source === "default" && polDefault.thresholdRatio === 0.9 && polDefault.headroomTokens === 32768
+			&& polOther.source === "config" && polOther.thresholdRatio === 0.9 && polModel.source === "model-policy" && polModel.thresholdRatio === 0.8 && polModel.headroomTokens === 16384
+			&& w272Model.valid === true && w272Model.T === 217600);
+}
+
+// ---------------------------------------------------------------------------
+// 16) Step 3b: team config validation (create/set-context-watch, defaults, zero write)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "cvc-boss", worker = "cvc-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.observe(worker, { contextPressure: { pressureTokens: 100000, contextWindow: 272000 } });
+	const team = await rt.core.createTeam({ name: "cvch", teamRoot: dir("cvch-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const tool = (args, who = boss) => runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cvch", ...args }, caller: who });
+	const validTop = await tool({ action: "set-context-watch", thresholdPercent: 65 });
+	const validAll = await tool({ action: "set-context-watch", roles: "all" });
+	const validBack = await tool({ action: "set-context-watch", roles: ["worker"], thresholdPercent: 70 });
+	const bytesBeforeInvalid = fs.readFileSync(rt.dataFile);
+	const invalid90 = await tool({ action: "set-context-watch", thresholdPercent: 90 });
+	const bytesAfterInvalid = fs.readFileSync(rt.dataFile);
+	const badArgs = [];
+	for (const bad of [
+		{ action: "set-context-watch", thresholdPercent: 70.5 },
+		{ action: "set-context-watch", thresholdPercent: 0 },
+		{ action: "set-context-watch", thresholdPercent: 100 },
+		{ action: "set-context-watch", thresholdPercent: "70" },
+		{ action: "set-context-watch" },
+		{ action: "set-context-watch", roles: [] },
+		{ action: "set-context-watch", roles: ["ghost"] },
+		{ action: "set-context-watch", roles: ["coordinator"] },
+		{ action: "set-context-watch", thresholdPercent: 65, extra: 1 },
+	]) badArgs.push(await tool(bad));
+	const notCoord = await tool({ action: "set-context-watch", thresholdPercent: 65 }, worker);
+	const compactTeam = await rt.core.createTeam({ name: "cvccompact", teamRoot: dir("cvccompact-root") }, boss);
+	const compactSet = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cvccompact", action: "set-context-watch", thresholdPercent: 65 }, caller: boss });
+	const compactCreateWatch = await tool({ action: "create", team: "cvcbad", teamRoot: dir("cvcbad-root"), contextWatch: { thresholdPercent: 70 } });
+	const handoffBadCreate = await tool({ action: "create", team: "cvcbad2", teamRoot: dir("cvcbad2-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, foo: 1 } });
+	const defaultTeam = await rt.core.createTeam({ name: "cvcdefault", teamRoot: dir("cvcdefault-root"), contextMode: "handoff-alert" }, boss);
+	const doc = JSON.parse(fs.readFileSync(rt.dataFile, "utf8"));
+	const rawTeam = doc.teams.find((entry) => entry.id === defaultTeam.id);
+	delete rawTeam.contextWatch;
+	fs.writeFileSync(rt.dataFile, JSON.stringify(doc, null, 2) + "\n");
+	const reloaded = (await rt.core.listTeams()).find((entry) => entry.id === defaultTeam.id);
+	const team2 = await rt.core.createTeam({ name: "cvcdel", teamRoot: dir("cvcdel-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team2.id, "worker", boss);
+	await rt.core.removeRole(team2.id, "worker", boss);
+	const delOnly = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cvcdel", action: "set-context-watch", thresholdPercent: 65 }, caller: boss });
+	const delAll = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cvcdel", action: "set-context-watch", roles: "all", thresholdPercent: 65 }, caller: boss });
+	check("v2-contextwatch-config-validation: create handoff 省略 contextWatch→默认{70,\"all\"}；旧档 handoff-alert 缺 contextWatch 读取归一默认；set-context-watch 整数 1–99、roles=all 或已存在非 coordinator 角色 → 成功；70.5/0/100/字符串/缺少参数/空 roles/未知字段→invalid-args；角色不存在→role-not-found、coordinator→reserved-role、非 coordinator 调用→not-coordinator、compact→invalid-context-watch；活动窗口 70% 通过、90%→invalid-threshold 且 state 文件零写入；被删角色在仅改阈值时忽略、全删光要求显式重设 roles",
+		validTop.ok === true && validTop.team.contextWatch.thresholdPercent === 65 && JSON.stringify(validTop.team.contextWatch.roles) === JSON.stringify(["worker"])
+			&& validAll.ok === true && validAll.team.contextWatch.roles === "all"
+			&& validBack.ok === true && validBack.team.contextWatch.thresholdPercent === 70 && JSON.stringify(validBack.team.contextWatch.roles) === JSON.stringify(["worker"])
+			&& invalid90.ok === false && invalid90.error?.code === "invalid-threshold" && bytesBeforeInvalid.equals(bytesAfterInvalid)
+			&& badArgs[0].error?.code === "invalid-args" && badArgs[1].error?.code === "invalid-args" && badArgs[2].error?.code === "invalid-args"
+			&& badArgs[3].error?.code === "invalid-args" && badArgs[4].error?.code === "invalid-args" && badArgs[5].error?.code === "invalid-args"
+			&& badArgs[6].error?.code === "role-not-found" && badArgs[7].error?.code === "reserved-role" && badArgs[8].error?.code === "invalid-args"
+			&& notCoord.ok === false && notCoord.error?.code === "not-coordinator"
+			&& compactSet.ok === false && compactSet.error?.code === "invalid-context-watch"
+			&& compactCreateWatch.ok === false && compactCreateWatch.error?.code === "invalid-context-watch"
+			&& handoffBadCreate.ok === false && handoffBadCreate.error?.code === "invalid-context-watch"
+			&& defaultTeam.contextWatch.thresholdPercent === 70 && defaultTeam.contextWatch.roles === "all"
+			&& reloaded.contextWatch.thresholdPercent === 70 && reloaded.contextWatch.roles === "all"
+			&& delOnly.ok === false && delOnly.error?.code === "invalid-context-watch"
+			&& delAll.ok === true && delAll.team.contextWatch.roles === "all" && delAll.team.contextWatch.thresholdPercent === 65);
+}
+
+// ---------------------------------------------------------------------------
+// 17) Step 3b: alert cycle — scope, once per tier, fallback/re-rise, role/config reset, compact silent
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	let clock = 1_800_000_000_000;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwalert-home"), now: () => clock, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cwa-boss", worker = "cwa-worker", helper = "cwa-helper";
+	for (const id of [boss, worker, helper]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	let team = await rt.core.createTeam({ name: "cwalert", teamRoot: dir("cwalert-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	for (const role of ["worker", "helper"]) await rt.core.addRole(team.id, role, boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	await rt.core.setRole(team.id, "helper", helper, boss);
+	team = await rt.core.getTeam(team.id);
+	host.observe(worker, { contextPressure: { pressureTokens: 200000, contextWindow: 272000 } });
+	host.observe(helper, { contextPressure: { pressureTokens: 271000, contextWindow: 272000 } });
+	host.observe(boss, { contextPressure: { pressureTokens: 271000, contextWindow: 272000 } });
+	await rt.contextWatcher.start();
+	const bossAgent = host.live.get(boss);
+	const helperAgent = host.live.get(helper);
+	const m1 = bossAgent.followups[0]?.content?.[0]?.text ?? "";
+	const snap1 = await rt.contextWatcher.describeTeam(team);
+	await rt.contextWatcher.tick();
+	const afterDedupe = bossAgent.followups.length;
+	host.observe(worker, { contextPressure: { pressureTokens: 150000, contextWindow: 272000 } });
+	await rt.contextWatcher.tick();
+	const snapDrop = await rt.contextWatcher.describeTeam(team);
+	host.observe(worker, { contextPressure: { pressureTokens: 191000, contextWindow: 272000 } });
+	await rt.contextWatcher.tick();
+	const m2 = bossAgent.followups[1]?.content?.[0]?.text ?? "";
+	host.observe(worker, { contextPressure: { pressureTokens: 205000, contextWindow: 272000 } });
+	await rt.contextWatcher.tick();
+	const m3 = bossAgent.followups[2]?.content?.[0]?.text ?? "";
+	// Role incumbent change: new live session above threshold.
+	host.live.set("cwa-worker2", makeAgent("cwa-worker2", "idle")); host.addRecord("cwa-worker2");
+	host.observe("cwa-worker2", { contextPressure: { pressureTokens: 210000, contextWindow: 272000 } });
+	const swap = await rt.core.setRole(team.id, "worker", "cwa-worker2", boss);
+	team = await rt.core.getTeam(team.id);
+	await rt.contextWatcher.tick();
+	const m4 = bossAgent.followups[3]?.content?.[0]?.text ?? "";
+	const snapSwap = await rt.contextWatcher.describeTeam(team);
+	// Config change: lower threshold to 65% -> config signature resets the tier.
+	const cfgChange = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cwalert", action: "set-context-watch", thresholdPercent: 65 }, caller: boss });
+	if (cfgChange.ok === true) team = cfgChange.team;
+	await rt.contextWatcher.tick();
+	const m5 = bossAgent.followups[4]?.content?.[0]?.text ?? "";
+	const snapCfg = await rt.contextWatcher.describeTeam(team);
+	// Compact team is never watched even at 99%.
+	host.live.set("cwa-compact-w", makeAgent("cwa-compact-w", "idle")); host.addRecord("cwa-compact-w");
+	host.observe("cwa-compact-w", { contextPressure: { pressureTokens: 269000, contextWindow: 272000 } });
+	const compactTeam = await rt.core.createTeam({ name: "cwa-compact", teamRoot: dir("cwacompact-root"), contextMode: "compact" }, boss);
+	await rt.core.addRole(compactTeam.id, "worker", boss);
+	await rt.core.setRole(compactTeam.id, "worker", "cwa-compact-w", boss);
+	await rt.contextWatcher.tick();
+	const afterCompact = bossAgent.followups.length;
+	const snapCompact = await rt.contextWatcher.describeTeam(compactTeam);
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-alert-cycle: 仅 handoff-alert 且在 scope（roles=[worker]）的活动会话越线提醒 coordinator——首报 1 次（含角色/会话/tokens/W/percent/阈值/A/T/建议 handoff+set-role/不自动换人）；helper 与 coordinator 高水位不入 scope 不报；同档重复 tick 不重复；回落低于 A 后不再报、再升重报（第2次）；涨到下一档（205000 → 第2档）再报（第3次）；换人（新 session）重置后再报（第4次）；配置阈值 70→65 重置后再报（第5次）；compact 团队 99% 不报、describeTeam 空读数",
+		m1.includes("上下文水位预警") && m1.includes("第 1 次") && m1.includes("worker") && m1.includes(worker) && m1.includes("200000") && m1.includes("272000") && m1.includes("73.5%")
+			&& m1.includes("预警阈值：70%") && m1.includes("A=190400") && m1.includes("T=239232") && m1.includes("handoff") && m1.includes("set-role") && m1.includes("不会自动换人")
+			&& bossAgent.followups.length >= 5 && helperAgent.followups.length === 0
+			&& snap1.rows.length === 1 && snap1.rows[0].role === "worker" && snap1.rows[0].above === true && snap1.rows[0].tier === 1 && snap1.rows[0].alertCount === 1
+			&& afterDedupe === 1
+			&& snapDrop.rows[0].above === false && snapDrop.rows[0].alertCount === 1
+			&& m2.includes("第 2 次") && m3.includes("第 3 次") && m3.includes("第 2 档")
+			&& swap?.roles?.find((r) => r.role === "worker")?.current === "cwa-worker2" && m4.includes("第 4 次") && m4.includes("cwa-worker2") && snapSwap.rows[0].sessionId === "cwa-worker2" && snapSwap.rows[0].alertCount === 4
+			&& cfgChange.ok === true && m5.includes("第 5 次") && m5.includes("预警阈值：65%") && m5.includes("第 3 档") && snapCfg.rows[0].thresholdPercent === 65 && snapCfg.rows[0].alertCount === 5
+			&& afterCompact === 5 && snapCompact.rows.length === 0);
+}
+
+// ---------------------------------------------------------------------------
+// 18) Step 3b: cold sessions are skipped (historical observeSession snapshot never used as live)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwcold-home"), now: () => 1_800_100_000_000, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cwc-boss", cold = "cwc-worker";
+	host.live.set(boss, makeAgent(boss, "idle")); host.addRecord(boss);
+	host.addRecord(cold); // persisted but NOT live
+	host.observe(cold, { contextPressure: { pressureTokens: 270000, contextWindow: 272000 } });
+	let team = await rt.core.createTeam({ name: "cwcold", teamRoot: dir("cwcold-root"), contextMode: "handoff-alert" }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", cold, boss);
+	team = await rt.core.getTeam(team.id);
+	await rt.contextWatcher.start();
+	const bossAgent = host.live.get(boss);
+	const snapCold = await rt.contextWatcher.describeTeam(team);
+	const afterCold = bossAgent.followups.length;
+	// Session becomes active: now the live pressure is read and the alert fires.
+	host.live.set(cold, makeAgent(cold, "idle"));
+	await rt.contextWatcher.tick();
+	const snapLive = await rt.contextWatcher.describeTeam(team);
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-cold-skipped: 冷会话（agents.get 无活动代理）即使 observeSession 能读到历史快照 270000/272000 也跳过——不提醒、describeTeam rows 空且 coldRoles=[worker]；变为活动会话后才按实时压力提醒 1 次（rows 含 worker、alertCount=1）",
+		afterCold === 0 && snapCold.rows.length === 0 && JSON.stringify(snapCold.coldRoles) === JSON.stringify(["worker"])
+			&& bossAgent.followups.length === 1 && snapLive.rows.length === 1 && snapLive.rows[0].role === "worker" && snapLive.rows[0].alertCount === 1 && snapLive.rows[0].pressureTokens === 270000);
+}
+
+// ---------------------------------------------------------------------------
+// 19) Step 3b: delivery failure does not throw / does not count / retries next tick
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwfail-home"), now: () => 1_800_200_000_000, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cwf-boss", worker = "cwf-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	let team = await rt.core.createTeam({ name: "cwfail", teamRoot: dir("cwfail-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	host.observe(worker, { contextPressure: { pressureTokens: 200000, contextWindow: 272000 } });
+	const origEnsure = rt.delivery.ensureLive.bind(rt.delivery);
+	let fail = true;
+	rt.delivery.ensureLive = async (...args) => fail ? { ok: false, reason: "resume-failed", detail: "injected ensureLive failure" } : origEnsure(...args);
+	await rt.contextWatcher.start();
+	const bossAgent = host.live.get(boss);
+	const snapFail = await rt.contextWatcher.describeTeam(team);
+	const afterFail = bossAgent.followups.length;
+	fail = false;
+	await rt.contextWatcher.tick();
+	const snapOk = await rt.contextWatcher.describeTeam(team);
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-delivery-failure: 提醒投递失败（coordinator ensureLive 注入失败）不崩溃、不把档位标为已提醒（alertCount=0、lastError 含 resume-failed）；下轮 tick 重试成功（boss 收到 1 条、alertCount=1、lastError 清空）",
+		afterFail === 0 && snapFail.rows[0].alertCount === 0 && snapFail.rows[0].above === true && String(snapFail.rows[0].lastError ?? "").includes("resume-failed")
+			&& bossAgent.followups.length === 1 && snapOk.rows[0].alertCount === 1 && snapOk.rows[0].lastError === null);
+}
+
+// ---------------------------------------------------------------------------
+// 20) Step 3b: runtime invalid threshold is never misreported; failed turn is no-reading
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwinv-home"), now: () => 1_800_300_000_000, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cwi-boss", worker = "cwi-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	let team = await rt.core.createTeam({ name: "cwinv", teamRoot: dir("cwinv-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	host.observe(worker, { contextPressure: { pressureTokens: 90000, contextWindow: 100000 } });
+	await rt.contextWatcher.start();
+	const bossAgent = host.live.get(boss);
+	const snapInvalid = await rt.contextWatcher.describeTeam(team);
+	const statusInvalid = formatStatusResult(await runStatus({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cwinv" }, caller: boss, agents: host.agents }));
+	const afterInvalid = bossAgent.followups.length;
+	// A failed turn only exposes {surfaceTokens:0}: no window/tokens -> no reading, never 0%.
+	host.observe(worker, { contextPressure: { surfaceTokens: 0 } });
+	await rt.contextWatcher.tick();
+	const snapNoRead = await rt.contextWatcher.describeTeam(team);
+	const statusNoRead = formatStatusResult(await runStatus({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cwinv" }, caller: boss, agents: host.agents }));
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-invalid-runtime: 运行时窗口 W=100000 下阈值 70% 不满足余量 → 不报警（boss 0 条）、row.valid=false/invalidReason=invalid-threshold/above=false、status 标配置不合法且不报警；失败 turn 仅 {surfaceTokens:0} → 无有效读数（available=false）而非 0% 压力、不报警、status 标无有效水位读数",
+		afterInvalid === 0 && snapInvalid.rows[0].available === true && snapInvalid.rows[0].valid === false && snapInvalid.rows[0].invalidReason === "invalid-threshold" && snapInvalid.rows[0].above === false
+			&& statusInvalid.includes("配置不合法") && statusInvalid.includes("不报警")
+			&& snapNoRead.rows[0].available === false && snapNoRead.rows[0].above === false && snapNoRead.rows[0].valid === false
+			&& statusNoRead.includes("无有效水位读数") && statusNoRead.includes("不视为 0%") && bossAgent.followups.length === 0);
+}
+
+// ---------------------------------------------------------------------------
+// 21) Step 3b: live projection source preferred; compaction model policy override used
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const projectionCalls = [];
+	host.services.sessionProjections = {
+		getProjections(session, names) {
+			projectionCalls.push({ id: session?.id, names });
+			return {
+				contextPressure: { pressureTokens: 200000, contextWindow: 272000 },
+				modelSelection: { lastUsed: { provider: "p", model: "m" } },
+			};
+		},
+	};
+	let clock = 1_800_400_000_000;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwproj-home"), now: () => clock, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+		getCompactionConfig: () => ({ thresholdRatio: 0.9, headroomTokens: 32768, modelPolicies: [{ provider: "p", model: "m", thresholdRatio: 0.8, headroomTokens: 16384 }] }),
+	});
+	const boss = "cwp-boss", worker = "cwp-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	let team = await rt.core.createTeam({ name: "cwproj", teamRoot: dir("cwproj-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	const set70 = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cwproj", action: "set-context-watch", thresholdPercent: 70 }, caller: boss });
+	const set75 = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cwproj", action: "set-context-watch", thresholdPercent: 75 }, caller: boss });
+	await rt.contextWatcher.start();
+	const snap = await rt.contextWatcher.describeTeam(team);
+	const msg = host.live.get(boss).followups[0]?.content?.[0]?.text ?? "";
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-projection-and-model-policy: 优先用 sessionProjections.getProjections(agent.session,[\"contextPressure\",\"modelSelection\"]) 取实时读数；compaction 配置的 modelPolicies 命中模型 p/m 覆盖为 r=0.8/H=16384（W=272000→T=217600）——阈值 70% 通过、75% 因恰等于压缩点−5% 边界→invalid-threshold；提醒正文含 r=0.8 与 H=16384",
+		set70.ok === true && set75.ok === false && set75.error?.code === "invalid-threshold"
+			&& projectionCalls.length > 0 && projectionCalls[0].names.includes("contextPressure") && projectionCalls[0].names.includes("modelSelection") && projectionCalls[0].id === worker
+			&& snap.rows.length === 1 && snap.rows[0].policySource === "model-policy" && snap.rows[0].T === 217600 && snap.rows[0].A === 190400 && snap.rows[0].above === true
+			&& msg.includes("r=0.8") && msg.includes("H=16384") && msg.includes("T=217600"));
+}
+
+// ---------------------------------------------------------------------------
+// 22) Step 3b: status full/compact readings + mode marks + help
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwstat-home"), now: () => 1_800_500_000_000, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cws-boss", worker = "cws-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.observe(worker, { contextPressure: { pressureTokens: 200000, contextWindow: 272000 } });
+	let team = await rt.core.createTeam({ name: "cwstat", teamRoot: dir("cwstat-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	await rt.contextWatcher.start();
+	const full = await runStatus({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cwstat" }, caller: boss, agents: host.agents });
+	const fullText = formatStatusResult(full);
+	const compact = await runStatus({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cwstat", view: "compact", limit: 50 }, caller: boss, agents: host.agents });
+	const compactText = formatStatusResult(compact);
+	const helpText = v2HelpText();
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-status: status full 显示 handoff-alert 预警配置、scope 活动会话 tokens/W/percent（73.5%）/阈值 70%/A=190400/T=239232/越线（档位 1）/已提醒 1 次；compact 含 mode 行（handoff-alert threshold=70% roles=worker）与 water 行（tokens=200000/272000 percent=73.5% state=above tier=1 reminders=1）；help 更新为 3b 并含 set-context-watch/上下文换班预警口径",
+		full.ok === true && fullText.includes("contextMode=handoff-alert") && fullText.includes("上下文水位（handoff-alert 预警）：阈值 70%") && fullText.includes("范围 worker")
+			&& fullText.includes("200000/272000 tokens（73.5%）") && fullText.includes("A=190400") && fullText.includes("T=239232") && fullText.includes("越线（档位 1）") && fullText.includes("已提醒 1 次")
+			&& fullText.includes("自动换人关闭")
+			&& compact.ok === true && compactText.includes("cwstat/mode: handoff-alert threshold=70% roles=worker")
+			&& compactText.includes("cwstat/water:worker") && compactText.includes("cws-worker") && compactText.includes("tokens=200000/272000") && compactText.includes("percent=73.5%") && compactText.includes("threshold=70%") && compactText.includes("A=190400") && compactText.includes("T=239232") && compactText.includes("state=above") && compactText.includes("tier=1") && compactText.includes("reminders=1")
+			&& helpText.includes("0.10.2 第三步 3b") && helpText.includes("set-context-watch") && helpText.includes("上下文换班预警（3b") && helpText.includes("contextWatchPollIntervalMs"));
+}
+
+// ---------------------------------------------------------------------------
+// 23) Step 3b: timer schedule / dispose clears timer and stops ticks
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const scheduled = [];
+	const cleared = [];
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwtimer-home"), now: () => 1_800_600_000_000, contextWatchPollIntervalMs: 5000,
+		setTimer(fn, ms) { scheduled.push({ fn, ms }); return scheduled.length; },
+		clearTimer(id) { cleared.push(id); },
+	});
+	const boss = "cwt-boss", worker = "cwt-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	let team = await rt.core.createTeam({ name: "cwtimer", teamRoot: dir("cwtimer-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	host.observe(worker, { contextPressure: { pressureTokens: 100000, contextWindow: 272000 } });
+	await rt.contextWatcher.start();
+	const timerInfo = scheduled.length === 1 ? { ms: scheduled[0].ms } : null;
+	host.observe(worker, { contextPressure: { pressureTokens: 200000, contextWindow: 272000 } });
+	scheduled[0]?.fn();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	const bossAgent = host.live.get(boss);
+	const afterTimerTick = bossAgent.followups.length;
+	rt.contextWatcher.dispose();
+	const afterDispose = { running: rt.contextWatcher.running, cleared: cleared.length };
+	await rt.contextWatcher.tick();
+	const afterDisposeTick = bossAgent.followups.length;
+	const scheduledAfterDispose = scheduled.length;
+	check("v2-context-watch-timer-dispose: start() 用注入 setTimer 排一次 5000ms 轮询（timer unref 兼容）；假定时器回调 tick 读取新压力并提醒 1 次并排下一次定时器；dispose() 调 clearTimer、running=false、之后 tick() 不再提醒也不再排新定时器",
+		timerInfo !== null && timerInfo.ms === 5000 && afterTimerTick === 1 && afterDispose.running === false && afterDispose.cleared >= 1
+			&& afterDisposeTick === 1 && scheduledAfterDispose === 2);
+}
+
+// ---------------------------------------------------------------------------
+// 24) Step 3b: dispose during ensureLive — pending alert never enqueued / no state resurrection
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const arrived = Promise.withResolvers();
+	const gate = Promise.withResolvers();
+	let armed = true;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwdispose-home"), now: () => 1_800_700_000_000, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cwd-boss", worker = "cwd-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	let team = await rt.core.createTeam({ name: "cwdispose", teamRoot: dir("cwdispose-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	host.observe(worker, { contextPressure: { pressureTokens: 200000, contextWindow: 272000 } });
+	const origEnsure = rt.delivery.ensureLive.bind(rt.delivery);
+	rt.delivery.ensureLive = async (...args) => {
+		if (armed) { armed = false; arrived.resolve(); await gate.promise; }
+		return origEnsure(...args);
+	};
+	const starting = rt.contextWatcher.start();
+	await arrived.promise;
+	const runningBeforeDispose = rt.contextWatcher.running;
+	rt.contextWatcher.dispose();
+	gate.resolve();
+	await starting;
+	const bossAgent = host.live.get(boss);
+	const snapAfter = await rt.contextWatcher.describeTeam(team);
+	check("v2-context-watch-dispose-race: 提醒等待 coordinator ensureLive 期间 dispose → 放行后不入队（boss followup 0 条）、不写回 alertCount（describeTeam alertCount=0/未越线档位不复活）、running=false；随后 tick() 不再提醒",
+		runningBeforeDispose === true && rt.contextWatcher.running === false && bossAgent.followups.length === 0 && snapAfter.rows[0].alertCount === 0 && snapAfter.rows[0].lastAlertAt === null);
+}
+
+// ---------------------------------------------------------------------------
+// 25) Step 3b: applyV2 starts both watchers in ctx.effect; unload disposes context watch
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const home = dir("apply-3b-home");
+	const registered = [];
+	const disposers = [];
+	const oldHome = process.env.DSH_HOME;
+	process.env.DSH_HOME = home;
+	const ctx = {
+		agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name],
+		effect(fn, label) { const dispose = fn(); disposers.push({ label, dispose }); return () => { if (typeof dispose === "function") dispose(); }; },
+		tools: { register(definition) { registered.push(definition); return () => {}; } },
+		logger: { warn() {} },
+	};
+	let runtime;
+	try {
+		runtime = applyV2(ctx);
+	} finally {
+		if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
+	}
+	await new Promise((resolve) => setImmediate(resolve));
+	const contextDisposer = disposers.find((entry) => typeof entry.label === "string" && entry.label.includes("context-watch"));
+	const runningBefore = runtime.contextWatcher?.running === true;
+	if (contextDisposer !== undefined && typeof contextDisposer.dispose === "function") contextDisposer.dispose();
+	check("v2-context-watch-apply-lifecycle: applyV2 在 ctx.effect 启动上下文水位监控（runtime.contextWatcher.running=true；与 task-watchdog 各自独立 disposer）并在卸载时 dispose（running=false）；工具注册仍为 8 个",
+		runtime !== undefined && runtime.contextWatcher !== null && runtime.contextWatcher !== undefined && runningBefore === true
+			&& contextDisposer !== undefined && runtime.contextWatcher.running === false && disposers.some((entry) => String(entry.label).includes("task-watchdog")) && registered.length === 8);
+}
+
+// ---------------------------------------------------------------------------
+// 26) Step 3b: race — role swap / config change while alert awaits ensureLive
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwrace-home"), now: () => 1_800_800_000_000, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cwx-boss", worker = "cwx-worker", worker2 = "cwx-worker2";
+	for (const id of [boss, worker, worker2]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.observe(worker, { contextPressure: { pressureTokens: 100000, contextWindow: 272000 } });
+	host.observe(worker2, { contextPressure: { pressureTokens: 100000, contextWindow: 272000 } });
+	let team = await rt.core.createTeam({ name: "cwrace", teamRoot: dir("cwrace-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	await rt.contextWatcher.start();
+	const bossAgent = host.live.get(boss);
+	const origEnsure = rt.delivery.ensureLive.bind(rt.delivery);
+	let gate = null;
+	let onArrive = null;
+	let armed = false;
+	rt.delivery.ensureLive = async (...args) => {
+		if (armed) { armed = false; onArrive(); await gate.promise; }
+		return origEnsure(...args);
+	};
+	// Phase A: pressure rises; while ensureLive is paused the role is swapped to a low-pressure session.
+	host.observe(worker, { contextPressure: { pressureTokens: 200000, contextWindow: 272000 } });
+	const arrivedA = Promise.withResolvers(); const gateA = Promise.withResolvers();
+	gate = gateA; onArrive = () => arrivedA.resolve(); armed = true;
+	const tickA = rt.contextWatcher.tick();
+	await arrivedA.promise;
+	const swapA = await rt.core.setRole(team.id, "worker", worker2, boss);
+	gateA.resolve();
+	await tickA;
+	const afterA = bossAgent.followups.length;
+	team = await rt.core.getTeam(team.id);
+	const snapA = await rt.contextWatcher.describeTeam(team);
+	// Phase B: worker2 rises; while ensureLive is paused the contextWatch config changes (70 -> 65).
+	host.observe(worker2, { contextPressure: { pressureTokens: 210000, contextWindow: 272000 } });
+	const arrivedB = Promise.withResolvers(); const gateB = Promise.withResolvers();
+	gate = gateB; onArrive = () => arrivedB.resolve(); armed = true;
+	const tickB = rt.contextWatcher.tick();
+	await arrivedB.promise;
+	const cfgB = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cwrace", action: "set-context-watch", thresholdPercent: 65 }, caller: boss });
+	gateB.resolve();
+	await tickB;
+	const afterB = bossAgent.followups.length;
+	team = await rt.core.getTeam(team.id);
+	const snapB = await rt.contextWatcher.describeTeam(team);
+	// Next tick under the new config delivers the alert once.
+	await rt.contextWatcher.tick();
+	const afterB2 = bossAgent.followups.length;
+	const msgB2 = bossAgent.followups[0]?.content?.[0]?.text ?? "";
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-race-role-config: 提醒等待 coordinator ensureLive 期间换人（worker→低水位 worker2）→ 放行后 0 条旧提醒、新现任读数 alertCount=0；再等 ensureLive 期间改阈值 70→65 → 放行后 0 条旧配置提醒（alertCount=0、新阈值 65% 已生效、仍 above）；下一次 tick 按新配置正常提醒 1 次（正文含 预警阈值：65%）",
+		swapA?.roles?.find((r) => r.role === "worker")?.current === "cwx-worker2" && afterA === 0 && snapA.rows.length === 1 && snapA.rows[0].sessionId === "cwx-worker2" && snapA.rows[0].alertCount === 0 && snapA.rows[0].above === false
+			&& cfgB.ok === true && afterB === 0 && snapB.rows.length === 1 && snapB.rows[0].alertCount === 0 && snapB.rows[0].thresholdPercent === 65 && snapB.rows[0].above === true
+			&& afterB2 === 1 && msgB2.includes("预警阈值：65%") && msgB2.includes("第 1 次"));
 }
 
 const failed = checks.filter((entry) => !entry.ok);
