@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { createV2Runtime } from "../lib/v2/plugin.js";
 import { createTaskStore, parseTaskEvents, tasksV2FilePath, TASKS_V2_FILENAME } from "../lib/v2/task-store.js";
 import { runTaskAction, formatTaskResult, verifyAssigneeUnavailable } from "../lib/v2/task-tools.js";
-import { parseHandoffEvents, handoffTemplatePath, handoffLogFile, handoffDir, HANDOFF_HARD_SECTIONS, HANDOFF_SOFT_SECTIONS } from "../lib/v2/handoff-store.js";
+import { parseHandoffEvents, handoffTemplatePath, handoffLogFile, handoffDir, HANDOFF_HARD_SECTIONS, HANDOFF_SOFT_SECTIONS, HANDOFF_TEMPLATE_MARKER, legacyHandoffTemplateText, handoffTemplateText } from "../lib/v2/handoff-store.js";
 import { runHandoffAction, formatHandoffResult, parseHandoffSections } from "../lib/v2/handoff-tools.js";
 import { runStatus, formatStatusResult } from "../lib/v2/status.js";
 
@@ -554,7 +554,8 @@ function makeRuntime(host, extra = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// 3) handoff: template, submit hard-section validation/version, deliver bind/notify, read ack/permissions, tamper fail-closed
+// 3) handoff (AGC): template, submit six hard-section validation / header facts / notes,
+//    version, deliver bind/notify (核验提示), read ack/permissions, tamper fail-closed
 // ---------------------------------------------------------------------------
 {
 	const host = makeHost();
@@ -565,6 +566,8 @@ function makeRuntime(host, extra = {}) {
 	host.live.get(badNew).session.header.cwd = path.join(ROOT, "missing-badnew-ws");
 	const team = await rt.core.createTeam({ name: "hand", teamRoot: dir("hand-root") }, boss);
 	for (const role of ["old", "new", "other", "badnew", "vacant-role", "stale"]) await rt.core.addRole(team.id, role, boss);
+	// Give role "old" a previous incumbent (other) so the plugin-generated Previous fact is exercised.
+	await rt.core.setRole(team.id, "old", other, boss);
 	await rt.core.setRole(team.id, "old", oldMember, boss);
 	await rt.core.setRole(team.id, "new", newMember, boss);
 	await rt.core.setRole(team.id, "other", other, boss);
@@ -572,39 +575,71 @@ function makeRuntime(host, extra = {}) {
 	await rt.core.setRole(team.id, "stale", stale, boss);
 	const legacyHandoff = path.join(team.teamRoot, "handoff-old-legacy.md");
 	fs.writeFileSync(legacyHandoff, "old handoff sentinel\n");
-	const handoff = (args, who = boss) => runHandoffAction({ core: rt.core, handoffStore: rt.handoffStore, delivery: rt.delivery, args: { team: "hand", ...args }, caller: who });
-	const v1 = ["# Handoff v1", "## mission", "使命：保持服务稳定", "## in-flight", "在飞：任务 A", "## commitments", "承诺：周五交付", "## unknowns", "未知：依赖 X", "## task-and-goal", "任务：完成迁移", "## first-actions", "先读文档", "## team-map", "old→new", "## conventions", "中文沟通"].join("\n");
-	const v2 = v1.replace("# Handoff v1", "# Handoff v2").replace("任务：完成迁移", "任务：完成迁移 v2") + "\n补充：换行与 | 分隔符 --- 安全";
-	const v3 = v2.replace("# Handoff v2", "# Handoff v3").replace("任务：完成迁移 v2", "任务：完成迁移 v3") + "\n第三版";
-	const hardOnly = ["## mission", "m", "## in-flight", "i", "## commitments", "c", "## unknowns", "u", "## task-and-goal", "t"].join("\n");
+	const handoff = (args, who = boss, extra = {}) => runHandoffAction({ core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: extra.delivery ?? rt.delivery, args: { team: "hand", ...args }, caller: who });
+	const taskEnv = { core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
+	const agc = (title, extra = []) => [
+		`# Handoff ${title}`,
+		"## Changed", "改了什么",
+		"## Verified", "已验证：tests 31/31",
+		"## Not verified", "未验证：跨平台",
+		"## Open questions", "问题：无",
+		"## Repository", "repo D:\\Dev_Root\\dsh-team-agency-flash @ feat/0.10.2",
+		"## Next action", "下一步：交接下一项",
+		...extra,
+	].join("\n");
+	const v1 = agc("v1", ["## Notes", "作者说明 v1"]);
+	const v2 = agc("v2", ["补充：换行与 | 分隔符 --- 安全"]);
+	const v3 = agc("v3", ["第三版"]);
+	const hardOnly = ["## Changed", "c", "## Verified", "v", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const lowerMixed = ["## changed", "c", "## VERIFIED", "v", "## not verified", "n", "## open questions", "o", "## repository", "r", "## next action", "a"].join("\n");
+	const oldStyle = ["## mission", "m", "## in-flight", "i", "## commitments", "c", "## unknowns", "u", "## task-and-goal", "t"].join("\n");
+
+	// an open task exists while the first submit happens -> header facts must include it
+	const openTask = await runTaskAction({ ...taskEnv, args: { action: "start", team: "hand", role: "old", brief: "handoff header open task" }, caller: boss });
 
 	// validations (zero write)
 	const wrongIncumbent = await handoff({ action: "submit", role: "old", content: v1 }, newMember);
-	const missingSections = await handoff({ action: "submit", role: "old", content: "## mission\n只有使命\n## in-flight\n在飞" }, oldMember);
-	const emptySections = await handoff({ action: "submit", role: "old", content: "## mission\n<!-- only comment -->\n## in-flight\n\n## commitments\nc\n## unknowns\nu\n## task-and-goal\nt" }, oldMember);
+	const missingSections = await handoff({ action: "submit", role: "old", content: "## Changed\n只有改动\n## Verified\n已验证" }, oldMember);
+	const emptySections = await handoff({ action: "submit", role: "old", content: "## Changed\n<!-- only comment -->\n## Verified\n\n## Not verified\nn\n## Open questions\no\n## Repository\nr\n## Next action\na" }, oldMember);
+	const oldStyleOnly = await handoff({ action: "submit", role: "old", content: oldStyle }, oldMember);
 	const parsedHardOnly = parseHandoffSections(hardOnly);
-	check("v2-handoff-submit-validation: 非该角色现任 submit → not-role-incumbent；缺硬节 → invalid-handoff（列出缺失）；硬节仅空/仅注释 → invalid-handoff（列出空节）；违规均不创建 handoff 日志/内容/模板；5 硬节齐全、软节可省略 → 解析 ok、softPresent 空",
-		wrongIncumbent.error?.code === "not-role-incumbent" && missingSections.error?.code === "invalid-handoff" && missingSections.missing?.includes("commitments") && missingSections.missing?.includes("task-and-goal")
-			&& emptySections.error?.code === "invalid-handoff" && emptySections.empty?.includes("mission") && emptySections.empty?.includes("in-flight")
+	const parsedLower = parseHandoffSections(lowerMixed);
+	const parsedComments = parseHandoffSections("## Changed\n<!-- x -->\nc\n## Verified\nv\n## Not verified\n<!-- y -->\nn\n## Open questions\no\n## Repository\nr\n## Next action\na\n## Notes\n<!-- only comment -->");
+	check("v2-handoff-agc-submit-validation: 非该角色现任 submit → not-role-incumbent；缺 AGC 硬节 → invalid-handoff（列出缺失，旧 mission 五节已不再接受）；硬节仅注释/空 → invalid-handoff（列出空节）；违规均不创建 handoff 日志/内容/模板；AGC 六节齐全（大小写不敏感）、Notes 可省略 → 解析 ok；注释不算内容", 
+		wrongIncumbent.error?.code === "not-role-incumbent" && missingSections.error?.code === "invalid-handoff" && missingSections.missing?.includes("Open questions") && missingSections.missing?.includes("Next action")
+			&& emptySections.error?.code === "invalid-handoff" && emptySections.empty?.includes("Changed") && emptySections.empty?.includes("Verified")
+			&& oldStyleOnly.error?.code === "invalid-handoff" && oldStyleOnly.missing?.length === 6
 			&& !fs.existsSync(handoffLogFile(team.teamRoot)) && !fs.existsSync(handoffTemplatePath(team.teamRoot))
-			&& parsedHardOnly.ok === true && parsedHardOnly.softPresent.length === 0 && HANDOFF_HARD_SECTIONS.length === 5 && HANDOFF_SOFT_SECTIONS.length === 3);
+			&& parsedHardOnly.ok === true && parsedHardOnly.softPresent.length === 0 && parsedLower.ok === true
+			&& parsedComments.ok === true && parsedComments.softPresent.length === 0
+			&& HANDOFF_HARD_SECTIONS.length === 6 && JSON.stringify(HANDOFF_HARD_SECTIONS) === JSON.stringify(["Changed", "Verified", "Not verified", "Open questions", "Repository", "Next action"])
+			&& JSON.stringify(HANDOFF_SOFT_SECTIONS) === JSON.stringify(["Notes"]));
 
-	const s1 = await handoff({ action: "submit", role: "old", content: v1 }, oldMember);
+	const s1 = await handoff({ action: "submit", role: "old", content: v1, notes: "可选作者备注" }, oldMember);
 	const template = fs.readFileSync(handoffTemplatePath(team.teamRoot), "utf8");
 	const v1File = path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md");
-	check("v2-handoff-submit: 角色现任提交合法 5 硬节+3 软节 → ok true，handoffId=h-1、version=1、digest=sha256(content)；reference/handoff-template.md 已创建（含 5 硬节与 3 软节标题）；内容文件 handoff/handoff-h-1-v1.md 与原文逐字一致；元数据 log 记录 submit；旧 handoff-*.md 未改且未被读",
-		s1.ok === true && s1.handoffId === "h-1" && s1.version === 1 && s1.digest === sha256(v1) && s1.softPresent.join(",") === "first-actions,team-map,conventions"
-			&& HANDOFF_HARD_SECTIONS.every((name) => template.includes(`## ${name}`)) && HANDOFF_SOFT_SECTIONS.every((name) => template.includes(`## ${name}`))
-			&& fs.existsSync(v1File) && fs.readFileSync(v1File, "utf8") === v1 && fs.readFileSync(legacyHandoff, "utf8") === "old handoff sentinel\n"
+	const stored1 = fs.readFileSync(v1File, "utf8");
+	check("v2-handoff-agc-submit: 角色现任提交 AGC 六节 + 可选 notes → ok true、h-1 v1；模板已创建（含 AGC 六节与 Notes、标记 agc-v1、不含旧 mission 硬节）；存储文档 = 插件生成头部事实（team/id/role/Previous/Current/时间/version/open tasks=t-1）+ 作者正文 + Notes 备注；digest=sha256(存储全文)；旧 handoff-*.md 未改", 
+		s1.ok === true && s1.handoffId === "h-1" && s1.version === 1 && s1.templateStatus === "created"
+			&& template.includes(HANDOFF_TEMPLATE_MARKER) && HANDOFF_HARD_SECTIONS.every((name) => template.includes(`## ${name}`)) && template.includes("## Notes") && !template.includes("## mission")
+			&& stored1.includes("<!-- 头部事实由插件生成") && stored1.includes("# Handoff h-1 · v1") && stored1.includes(`- Team: hand（id ${team.id}）`) && stored1.includes("- Role: old")
+			&& s1.facts?.previous?.startsWith(`${other}（任期至 `) && stored1.includes(`- Previous: ${other}（任期至 `) && stored1.includes(`- Current (author): ${oldMember}`) && stored1.includes(`- Submitted at: ${s1.submittedAt}`) && stored1.includes("- Version: 1")
+			&& s1.facts?.openTasks?.length === 1 && s1.facts.openTasks[0].taskId === openTask.taskId && s1.facts.openTasks[0].assigneeRole === "old" && stored1.includes(`- Open tasks: ${openTask.taskId} old（${oldMember}）since `)
+			&& stored1.includes(v1) && stored1.includes("## Notes\n可选作者备注") && s1.digest === sha256(stored1) && s1.digest !== sha256(v1)
+			&& fs.readFileSync(v1File, "utf8") === stored1 && fs.readFileSync(legacyHandoff, "utf8") === "old handoff sentinel\n"
 			&& parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8")).events.length === 1);
 
+	// close the open task so later headers show no open tasks
+	const doneTask = await runTaskAction({ ...taskEnv, args: { action: "done", team: "hand", taskId: openTask.taskId, result: "done before next handoff" }, caller: oldMember });
 	const sOther = await handoff({ action: "submit", role: "other", content: hardOnly }, other);
 	const s2 = await handoff({ action: "submit", role: "old", content: v2 }, oldMember);
 	const stateAfterV2 = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8"));
-	check("v2-handoff-version: 仅硬节（无软节）submit by role other → 新 handoffId h-2 v1 ok；同一 team/role 再次 submit → 同 handoffId h-1、version=2、新 digest、保留 v1 内容文件；元数据记录两版 submit；h-1/h-2 编号从 1 起连续",
-		sOther.ok === true && sOther.handoffId === "h-2" && sOther.version === 1 && sOther.softPresent.length === 0
-			&& s2.ok === true && s2.handoffId === "h-1" && s2.version === 2 && s2.digest === sha256(v2) && s2.digest !== s1.digest
-			&& fs.existsSync(v1File) && fs.readFileSync(path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md"), "utf8") === v2
+	const v2Stored = fs.readFileSync(path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md"), "utf8");
+	check("v2-handoff-agc-version: 仅硬节 submit by other → h-2 v1 ok（模板状态 current；无前任 → Previous 为（无））；同一 team/role 再 submit v2 → h-1 version=2、新 digest=sha256(新存储文档)、头部 open tasks 为（无）、Previous 来自 roster 前任 other（任期至 ISO）；保留 v1 内容文件；元数据记录两版 submit；h-1/h-2 连续", 
+		doneTask.ok === true && sOther.ok === true && sOther.handoffId === "h-2" && sOther.version === 1 && sOther.softPresent.length === 0 && sOther.templateStatus === "current" && sOther.facts?.previous === null
+			&& s2.ok === true && s2.handoffId === "h-1" && s2.version === 2 && s2.digest === sha256(v2Stored) && s2.digest !== s1.digest
+			&& v2Stored.includes("# Handoff h-1 · v2") && v2Stored.includes("- Open tasks: （无）") && v2Stored.includes(`- Previous: ${other}（任期至 `) && v2Stored.includes(v2) && !v2Stored.includes("可选作者备注")
+			&& fs.existsSync(v1File) && fs.readFileSync(v1File, "utf8") === stored1
 			&& stateAfterV2.handoffs.find((h) => h.handoffId === "h-1").latestVersion === 2 && stateAfterV2.handoffs.find((h) => h.handoffId === "h-1").versions.length === 2
 			&& stateAfterV2.handoffs.map((h) => h.handoffId).join(",") === "h-1,h-2");
 
@@ -624,14 +659,15 @@ function makeRuntime(host, extra = {}) {
 	const followupsBeforeDeliver = host.live.get(newMember).followups.length;
 	const d1 = await handoff({ action: "deliver", handoffId: "h-1", targetRole: "new" }, boss);
 	const noticeMsg = host.live.get(newMember).followups.at(-1)?.content?.[0]?.text ?? "";
-	check("v2-handoff-deliver: coordinator deliver h-1 targetRole new → ok true、绑定最新版本 version=2、targetSessionId=s-new、targetRole=new；delivery 通知 s-new（followup；正文含 handoff h-1、v2、团队 hand、请调用 team_agency_handoff action=read）；日志追加 deliver(outcome=delivered)；软门说明在通知中",
+	check("v2-handoff-deliver: coordinator deliver h-1 targetRole new → ok true、绑定最新版本 version=2、targetSessionId=s-new、targetRole=new；delivery 通知 s-new（followup；正文含 handoff h-1、v2、团队 hand、请调用 team_agency_handoff action=read、对照 Repository 与任务记录核验，发现不一致先报告、软门）；日志追加 deliver(outcome=delivered)", 
 		d1.ok === true && d1.action === "deliver" && d1.handoffId === "h-1" && d1.version === 2 && d1.targetRole === "new" && d1.targetSessionId === newMember && d1.notification.status === "delivered"
 			&& host.live.get(newMember).followups.length === followupsBeforeDeliver + 1 && noticeMsg.includes("handoff h-1") && noticeMsg.includes("v2") && noticeMsg.includes("团队 hand") && noticeMsg.includes("team_agency_handoff action=read") && noticeMsg.includes("软门")
+			&& noticeMsg.includes("对照 Repository 与任务记录核验，发现不一致先报告")
 			&& parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8")).events.at(-1).type === "deliver");
 
 	// deliver via targetSessionId only (h-2 -> other)
 	const d2 = await handoff({ action: "deliver", handoffId: "h-2", targetSessionId: other }, boss);
-	check("v2-handoff-deliver-by-session: deliver 用 targetSessionId 指定现任成员 s-other → 解析出 targetRole=other 绑定 h-2 v1 并通知该会话",
+	check("v2-handoff-deliver-by-session: deliver 用 targetSessionId 指定现任成员 s-other → 解析出 targetRole=other 绑定 h-2 v1 并通知该会话", 
 		d2.ok === true && d2.targetRole === "other" && d2.targetSessionId === other && d2.version === 1 && d2.notification.status === "delivered"
 			&& host.live.get(other).followups.at(-1)?.content?.[0]?.text?.includes("handoff h-2") === true);
 
@@ -640,30 +676,33 @@ function makeRuntime(host, extra = {}) {
 	const readByOldAuthor = await handoff({ action: "read", handoffId: "h-1" }, oldMember);
 	const readByOtherNotBound = await handoff({ action: "read", handoffId: "h-1" }, other);
 	const readByOtherOwn = await handoff({ action: "read", handoffId: "h-2" }, other);
-	check("v2-handoff-read-permission: read h-1 非绑定目标——coordinator/原作者/被绑定到其它 handoff 的成员均 forbidden（coordinator 不可读除非自身为绑定目标）；other 可读自己绑定的 h-2 v1（正文=hardOnly）",
+	check("v2-handoff-read-permission: read h-1 非绑定目标——coordinator/原作者/被绑定到其它 handoff 的成员均 forbidden（coordinator 不可读除非自身为绑定目标）；other 可读自己绑定的 h-2 v1（完整文档含头部事实 + 正文，sha256 一致）", 
 		readByCoordinator.error?.code === "forbidden" && readByOldAuthor.error?.code === "forbidden" && readByOtherNotBound.error?.code === "forbidden"
-			&& readByOtherOwn.ok === true && readByOtherOwn.version === 1 && readByOtherOwn.content === hardOnly && readByOtherOwn.ack.version === 1);
+			&& readByOtherOwn.ok === true && readByOtherOwn.version === 1 && readByOtherOwn.content.includes(hardOnly) && readByOtherOwn.content.includes("- Role: other") && readByOtherOwn.metadata.digest === sha256(readByOtherOwn.content)
+			&& readByOtherOwn.ack.version === 1);
 
 	const read1 = await handoff({ action: "read", handoffId: "h-1" }, newMember);
 	const read2 = await handoff({ action: "read", handoffId: "h-1" }, newMember);
 	const logAfterReads = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8"));
 	const h1Reads = logAfterReads.events.filter((e) => e.type === "read" && e.handoffId === "h-1" && e.readerSessionId === newMember);
 	const readText = formatHandoffResult(read1);
-	check("v2-handoff-read-ack: 绑定目标 s-new read h-1 → ok、正文=v2 原文、metadata version=2/digest/author/role/targetSessionId/targetRole=binding；记录 ack（version=2、reader=s-new、ackedAt ISO）；再次 read 再记 ack（日志 2 条 read）；文本含正文、元数据与软门 ack 说明",
-		read1.ok === true && read1.handoffId === "h-1" && read1.version === 2 && read1.content === v2 && read1.metadata.version === 2 && read1.metadata.digest === sha256(v2) && read1.metadata.authorSessionId === oldMember
+	check("v2-handoff-read-ack: 绑定目标 s-new read h-1 → ok、content=完整存储文档（头部事实 + v2 正文，含“头部事实由插件生成”与 agc 六节）、metadata version=2/digest=sha256(content)/author/role/targetSessionId/targetRole=binding；记录 ack（version=2、reader=s-new、ackedAt ISO）；再次 read 再记 ack（2 条 read）；文本含文档、元数据与软门 ack 说明", 
+		read1.ok === true && read1.handoffId === "h-1" && read1.version === 2 && read1.content === v2Stored && read1.content.includes("头部事实由插件生成") && read1.content.includes("## Not verified") && read1.content.includes("## Next action")
+			&& read1.metadata.version === 2 && read1.metadata.digest === sha256(v2Stored) && read1.metadata.authorSessionId === oldMember
 			&& read1.metadata.targetSessionId === newMember && read1.metadata.targetRole === "new" && read1.metadata.deliveredBy === boss
 			&& read1.ack.version === 2 && read1.ack.readerSessionId === newMember && !Number.isNaN(Date.parse(read1.ack.ackedAt))
 			&& read2.ok === true && read2.ack.version === 2 && h1Reads.length === 2 && readText.includes(read1.content) && readText.includes(`version=v${2}`) && readText.includes("软门"));
 
 	// bound version + resubmit v3
 	const s3 = await handoff({ action: "submit", role: "old", content: v3 }, oldMember);
+	const v3Stored = fs.readFileSync(path.join(handoffDir(team.teamRoot), "handoff-h-1-v3.md"), "utf8");
 	const readBoundV2 = await handoff({ action: "read", handoffId: "h-1" }, newMember);
 	const d3 = await handoff({ action: "deliver", handoffId: "h-1", targetRole: "new" }, boss);
 	const readBoundV3 = await handoff({ action: "read", handoffId: "h-1" }, newMember);
-	check("v2-handoff-bound-version: 重新 submit v3（h-1 version=3）后未重新 deliver：目标仍绑定 v2 → read 返回 v2 内容/ack version=2；再次 deliver（绑定最新 v3）后 read 返回 v3 内容/ack version=3；旧版本文件均保留",
-		s3.ok === true && s3.handoffId === "h-1" && s3.version === 3 && s3.digest === sha256(v3)
-			&& readBoundV2.ok === true && readBoundV2.version === 2 && readBoundV2.content === v2 && readBoundV2.ack.version === 2
-			&& d3.ok === true && d3.version === 3 && readBoundV3.ok === true && readBoundV3.version === 3 && readBoundV3.content === v3 && readBoundV3.ack.version === 3
+	check("v2-handoff-bound-version: 重新 submit v3（h-1 version=3）后未重新 deliver：目标仍绑定 v2 → read 返回 v2 完整文档/ack version=2；再次 deliver 后 read 返回 v3 完整文档/ack version=3；旧版本文件均保留", 
+		s3.ok === true && s3.handoffId === "h-1" && s3.version === 3 && s3.digest === sha256(v3Stored) && v3Stored.includes("# Handoff h-1 · v3") && v3Stored.includes("- Open tasks: （无）")
+			&& readBoundV2.ok === true && readBoundV2.version === 2 && readBoundV2.content === v2Stored && readBoundV2.ack.version === 2
+			&& d3.ok === true && d3.version === 3 && readBoundV3.ok === true && readBoundV3.version === 3 && readBoundV3.content === v3Stored && readBoundV3.ack.version === 3
 			&& fs.existsSync(path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md")) && fs.existsSync(path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md")) && fs.existsSync(path.join(handoffDir(team.teamRoot), "handoff-h-1-v3.md")));
 
 	// deliver identity invalid during delivery: target swapped inside ensureLive ->
@@ -676,12 +715,12 @@ function makeRuntime(host, extra = {}) {
 			return { ok: true, agent: makeAgent(id, "idle"), resumed: false };
 		},
 	};
-	const staleDeliver = await runHandoffAction({ core: rt.core, handoffStore: rt.handoffStore, delivery: staleDelivery, args: { team: "hand", action: "deliver", handoffId: "h-1", targetRole: "stale" }, caller: boss });
+	const staleDeliver = await runHandoffAction({ core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: staleDelivery, args: { team: "hand", action: "deliver", handoffId: "h-1", targetRole: "stale" }, caller: boss });
 	const stateAfterStale = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8"));
 	const staleBindings = stateAfterStale.handoffs.find((h) => h.handoffId === "h-1").deliveries.filter((d) => d.targetSessionId === stale || d.targetSessionId === replacement);
 	const readStale = await handoff({ action: "read", handoffId: "h-1" }, stale);
 	const readReplacement = await handoff({ action: "read", handoffId: "h-1" }, replacement);
-	check("v2-handoff-deliver-identity-invalid: deliver 期间目标 stale 被换下（ensureLive 内 setRole → s-replace）→ 最终 target-changed 拒绝、零 binding 写入（deliver 事件数不变、无 s-stale/s-replace 绑定）；失位者与替换者均不可 read（forbidden），不泄露正文",
+	check("v2-handoff-deliver-identity-invalid: deliver 期间目标 stale 被换下（ensureLive 内 setRole → s-replace）→ 最终 target-changed 拒绝、零 binding 写入（deliver 事件数不变、无 s-stale/s-replace 绑定）；失位者与替换者均不可 read（forbidden），不泄露正文", 
 		staleDeliver.ok === false && staleDeliver.error.code === "target-changed"
 			&& stateAfterStale.events.filter((e) => e.type === "deliver").length === deliverEventsBeforeStale && staleBindings.length === 0
 			&& readStale.ok === false && readStale.error.code === "forbidden" && readStale.content === undefined
@@ -692,7 +731,7 @@ function makeRuntime(host, extra = {}) {
 	const revokeOther = await rt.core.clearRole(team.id, "other", boss);
 	const readAfterRevoke = await handoff({ action: "read", handoffId: "h-2" }, other);
 	const readEventsAfterRevoke = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8")).events.filter((e) => e.type === "read" && e.handoffId === "h-2" && e.readerSessionId === other).length;
-	check("v2-handoff-read-revalidation: deliver 后绑定目标被撤下（clearRole other）→ read 以 target-changed 拒绝、不返回正文、不追加 ack（read 事件数不变）；绑定记录保留但已失效（软门不放行失位者）",
+	check("v2-handoff-read-revalidation: deliver 后绑定目标被撤下（clearRole other）→ read 以 target-changed 拒绝、不返回正文、不追加 ack（read 事件数不变）；绑定记录保留但已失效（软门不放行失位者）", 
 		revokeOther.ok !== false && readAfterRevoke.ok === false && readAfterRevoke.error.code === "target-changed" && readAfterRevoke.content === undefined
 			&& readEventsAfterRevoke === readEventsBeforeRevoke);
 
@@ -701,9 +740,9 @@ function makeRuntime(host, extra = {}) {
 	const badState = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8"));
 	const badBind = badState.handoffs.find((h) => h.handoffId === "h-1").deliveries.at(-1);
 	const badRead = await handoff({ action: "read", handoffId: "h-1" }, badNew);
-	check("v2-handoff-deliver-notify-failure: deliver 到 cwd 缺失目标 → 通知 refused workspace-unavailable，返回 ok:false delivery-failed，但绑定已记录（deliver 事件 outcome=refused、版本/目标保留）；目标仍为绑定目标可 read（得绑定 v3 内容并记 ack）",
+	check("v2-handoff-deliver-notify-failure: deliver 到 cwd 缺失目标 → 通知 refused workspace-unavailable，返回 ok:false delivery-failed，但绑定已记录（deliver 事件 outcome=refused、版本/目标保留）；目标仍为绑定目标可 read（得绑定 v3 完整文档并记 ack）", 
 		badDeliver.ok === false && badDeliver.error.code === "delivery-failed" && badDeliver.outcome === "refused" && badDeliver.version === 3 && badDeliver.targetSessionId === badNew
-			&& badBind?.outcome === "refused" && badBind.reason === "workspace-unavailable" && badRead.ok === true && badRead.version === 3 && badRead.content === v3);
+			&& badBind?.outcome === "refused" && badBind.reason === "workspace-unavailable" && badRead.ok === true && badRead.version === 3 && badRead.content === v3Stored);
 
 	// tampered content fails closed (no new ack)
 	const v3Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v3.md");
@@ -711,7 +750,7 @@ function makeRuntime(host, extra = {}) {
 	const readCountBefore = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8")).events.filter((e) => e.type === "read").length;
 	const tampered = await handoff({ action: "read", handoffId: "h-1" }, badNew);
 	const readCountAfter = parseHandoffEvents(fs.readFileSync(handoffLogFile(team.teamRoot), "utf8")).events.filter((e) => e.type === "read").length;
-	check("v2-handoff-tamper-failclosed: 内容文件被篡改（与元数据 sha256 不符）→ read 失败 handoff-corrupt，fail-closed 不返回内容、不追加 ack 事件；旧 legacy handoff-*.md 仍未被触碰",
+	check("v2-handoff-tamper-failclosed: 内容文件被篡改（与元数据 sha256 不符）→ read 失败 handoff-corrupt，fail-closed 不返回内容、不追加 ack 事件；旧 legacy handoff-*.md 仍未被触碰", 
 		tampered.ok === false && tampered.error.code === "handoff-corrupt" && readCountAfter === readCountBefore && fs.readFileSync(legacyHandoff, "utf8") === "old handoff sentinel\n");
 
 	const badLog = [
@@ -720,6 +759,39 @@ function makeRuntime(host, extra = {}) {
 		(() => { try { parseHandoffEvents("not-json\n"); return "resolved"; } catch (e) { return e?.code; } })(),
 	];
 	check("v2-handoff-store-corrupt: handoff-v2.jsonl 缺字段/缺末尾换行/非法 JSON 均以 handoff-corrupt fail-closed 拒绝解析", badLog.every((code) => code === "handoff-corrupt"));
+}
+
+// ---------------------------------------------------------------------------
+// 3b) AGC template policy: upgrade exact built-in 2b template; never overwrite custom content
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "t-boss", worker1 = "t-worker1", worker2 = "t-worker2";
+	for (const id of [boss, worker1, worker2]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const agcContent = ["## Changed", "c", "## Verified", "v", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const env = () => ({ core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery });
+	// (a) old built-in template -> upgraded in place to AGC
+	const teamOld = await rt.core.createTeam({ name: "tplold", teamRoot: dir("tpl-old-root") }, boss);
+	await rt.core.addRole(teamOld.id, "worker", boss);
+	await rt.core.setRole(teamOld.id, "worker", worker1, boss);
+	fs.mkdirSync(path.dirname(handoffTemplatePath(teamOld.teamRoot)), { recursive: true });
+	fs.writeFileSync(handoffTemplatePath(teamOld.teamRoot), legacyHandoffTemplateText());
+	const sOld = await runHandoffAction({ ...env(), args: { team: "tplold", action: "submit", role: "worker", content: agcContent }, caller: worker1 });
+	const upgraded = fs.readFileSync(handoffTemplatePath(teamOld.teamRoot), "utf8");
+	// (b) custom template -> kept verbatim, reported, submit still validates AGC
+	const teamCustom = await rt.core.createTeam({ name: "tplcustom", teamRoot: dir("tpl-custom-root") }, boss);
+	await rt.core.addRole(teamCustom.id, "worker", boss);
+	await rt.core.setRole(teamCustom.id, "worker", worker2, boss);
+	fs.mkdirSync(path.dirname(handoffTemplatePath(teamCustom.teamRoot)), { recursive: true });
+	const customText = "# My own handoff notes\n\nKeep this custom content verbatim.\n";
+	fs.writeFileSync(handoffTemplatePath(teamCustom.teamRoot), customText);
+	const sCustom = await runHandoffAction({ ...env(), args: { team: "tplcustom", action: "submit", role: "worker", content: agcContent }, caller: worker2 });
+	check("v2-handoff-template-upgrade: 已有 teamRoot 的旧内置 2b 模板 → submit 时原地升级为 AGC 模板（templateStatus=upgraded、templateUpdated=true、含 agc-v1 标记与六节、不再含旧 mission 硬节）；自定义/已修改的非模板内容 → 不覆盖（templateStatus=custom-kept、文件逐字保留、warning 明示、submit 仍成功）", 
+		sOld.ok === true && sOld.templateStatus === "upgraded" && sOld.templateUpdated === true && sOld.digest === sha256(fs.readFileSync(path.join(handoffDir(teamOld.teamRoot), "handoff-h-1-v1.md"), "utf8"))
+			&& upgraded === handoffTemplateText() && upgraded.includes(HANDOFF_TEMPLATE_MARKER) && HANDOFF_HARD_SECTIONS.every((name) => upgraded.includes(`## ${name}`)) && !upgraded.includes("## mission")
+			&& sCustom.ok === true && sCustom.templateStatus === "custom-kept" && sCustom.templateUpdated === false && typeof sCustom.warning === "string" && sCustom.warning.includes("未覆盖")
+			&& fs.readFileSync(handoffTemplatePath(teamCustom.teamRoot), "utf8") === customText);
 }
 
 // ---------------------------------------------------------------------------
@@ -735,10 +807,10 @@ function makeRuntime(host, extra = {}) {
 	await rt.core.addRole(teamA.id, "worker", bossA);
 	await rt.core.setRole(teamA.id, "worker", workerA, bossA);
 	const taskEnv = { core: rt.core, taskStore: rt.taskStore, delivery: rt.delivery, agents: host.agents, sessionQuery: host.sessionQuery };
-	const handEnv = { core: rt.core, handoffStore: rt.handoffStore, delivery: rt.delivery };
+	const handEnv = { core: rt.core, handoffStore: rt.handoffStore, taskStore: rt.taskStore, delivery: rt.delivery };
 	const oldStart = await runTaskAction({ ...taskEnv, args: { action: "start", team: "reuse", role: "worker", brief: "old brief" }, caller: bossA });
 	const oldDone = await runTaskAction({ ...taskEnv, args: { action: "done", team: "reuse", taskId: oldStart.taskId, result: "old secret result" }, caller: workerA });
-	const oldContent = ["## mission", "old secret mission", "## in-flight", "old secret inflight", "## commitments", "c", "## unknowns", "u", "## task-and-goal", "g"].join("\n");
+	const oldContent = ["## Changed", "old secret changed", "## Verified", "old secret verified", "## Not verified", "old secret not-verified", "## Open questions", "old secret questions", "## Repository", "old secret repository", "## Next action", "old secret next"].join("\n");
 	const oldSubmit = await runHandoffAction({ ...handEnv, args: { team: "reuse", action: "submit", role: "worker", content: oldContent }, caller: workerA });
 	const oldDeleted = await rt.core.deleteTeam(teamA.id, bossA, { confirm: () => true });
 	// Another coordinator recreates a team with the SAME name and SAME teamRoot (different uuid).
@@ -767,7 +839,7 @@ function makeRuntime(host, extra = {}) {
 			&& oldTaskGet.ok === false && oldTaskGet.error.code === "task-not-found" && oldTaskDone.ok === false && oldTaskDone.error.code === "task-not-found"
 			&& oldDeliver.ok === false && oldDeliver.error.code === "handoff-not-found" && oldRead.ok === false && oldRead.error.code === "handoff-not-found" && oldRead.content === undefined
 			&& newStart.ok === true && newStart.taskId !== oldStart.taskId && newStart.task.teamId === teamB.id && newDone.ok === true && newTaskGet.ok === true && newTaskGet.task.result === "new result" && newTaskGet.task.teamId === teamB.id
-			&& newSubmit.ok === true && newSubmit.handoffId !== oldSubmit.handoffId && newDeliver.ok === true && newRead.ok === true && newRead.content === newContent && newRead.content !== oldContent
+			&& newSubmit.ok === true && newSubmit.handoffId !== oldSubmit.handoffId && newDeliver.ok === true && newRead.ok === true && newRead.content.includes(newContent) && !newRead.content.includes("old secret") && newRead.content.includes(`- Team: reuse（id ${teamB.id}）`) && newRead.metadata.digest === sha256(newRead.content) && oldHand.deliveries.length === 0
 			&& oldTaskRecord !== undefined && oldTaskRecord.teamId === teamA.id && oldTaskRecord.status === "done" && oldTaskRecord.result === "old secret result"
 			&& oldHand !== undefined && oldHand.teamId === teamA.id && oldHand.latestVersion === 1 && oldHand.deliveries.length === 0
 			&& handState.handoffs.find((h) => h.handoffId === newSubmit.handoffId).teamId === teamB.id);

@@ -212,11 +212,11 @@ function answerFor(selected, calls) {
 	const setRole = await tool("team_agency_team").execute({ action: "set-role", team: "plug", role: "worker", sessionId: "s-worker" }, exec);
 	const sent = await tool("team_agency_send").execute({ team: "plug", role: "worker", message: "through tool" }, exec);
 	const help = await tool("team_agency_status").execute({ action: "help" }, exec);
-	check("v2-flag-tool-execute-smoke: 经注册的 v2 工具可走通 create→add-role→set-role→send（worker 收到 relay 消息）；status action=help 返回 v2 帮助；数据只落 teams-v2.json",
+	check("v2-flag-tool-execute-smoke: 经注册的 v2 工具可走通 create→add-role→set-role→send（worker 收到 relay 消息）；status action=help 返回 v2 帮助；团队数据只落新文件 teams-v2.json（2c 起绑定另写 duty 快照 duty-snapshots-v2.json），不创建旧 policy.json",
 		typeof created === "string" && created.includes("建队成功") && typeof addRole === "string" && addRole.includes("已添加角色")
 			&& typeof setRole === "string" && setRole.includes("已设定角色") && typeof sent === "string" && sent.includes("已投递 1")
 			&& host.live.get("s-worker").followups.length === 1 && typeof help === "string" && help.includes("team_agency_send") && help.includes("teams-v2.json")
-			&& fs.existsSync(path.join(home, "team-agency", "teams-v2.json")) && !fs.existsSync(path.join(home, "team-agency", "policy.json")));
+			&& fs.existsSync(path.join(home, "team-agency", "teams-v2.json")) && fs.existsSync(path.join(home, "team-agency", "duty-snapshots-v2.json")) && !fs.existsSync(path.join(home, "team-agency", "policy.json")));
 }
 
 // ---------------------------------------------------------------------------
@@ -1042,6 +1042,167 @@ function answerFor(selected, calls) {
 			&& !helpText.includes("team_agency_rotate") && !helpText.includes("team_agency_recover") && !helpText.includes("forensics") && !helpText.includes("agent-team"));
 }
 
+// ---------------------------------------------------------------------------
+// 7) Step 2c: role duty field + set-role snapshot injection (systemPrompt.section)
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const home = dir("duty-home");
+	const sections = [];
+	const systemPrompt = {
+		getSectionOrder(name) { return name === "TEAM_POLICY" ? 600 : 100; },
+		section(spec) { sections.push(spec); return () => { spec._disposed = true; }; },
+	};
+	let tick = 1_800_100_000_000;
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home, now: () => (tick += 1000), systemPrompt,
+	});
+	const boss = "d-boss", w1 = "d-w1", w2 = "d-w2", w3 = "d-w3";
+	for (const id of [boss, w1, w2, w3]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "duty", teamRoot: dir("duty-root") }, boss);
+	const teamTool = (args) => runTeamAction({ core: rt.core, args: { team: "duty", ...args }, caller: boss });
+	const spec = sections.find((entry) => entry.name === "team-agency:role-duty");
+	const promptFor = (id) => spec.text({ agent: { id, session: { id } }, session: { id } });
+	const beforeAnyBind = promptFor(w1);
+
+	const dutyV1 = "职责 v1：负责实现与测试。\n权限提示（仅指导，不参与授权）：可读仓库。";
+	const add1 = await teamTool({ action: "add-role", role: "worker", duty: dutyV1 });
+	const addNoDuty = await teamTool({ action: "add-role", role: "helper" });
+	const addVacant = await teamTool({ action: "add-role", role: "vacant-slot", duty: "空岗职责：上任后先读交接。" });
+	const roleAfterAdd = (await rt.core.getTeam(team.id)).roles.find((r) => r.role === "worker");
+	const helperRole = (await rt.core.getTeam(team.id)).roles.find((r) => r.role === "helper");
+
+	// non-coordinator cannot edit duty
+	const workerAdd = await runTeamAction({ core: rt.core, args: { team: "duty", action: "add-role", role: "rogue", duty: "x" }, caller: w1 });
+
+	// invalid args / unknown role
+	const badDutyType = await teamTool({ action: "set-role-duty", role: "worker", duty: 123 });
+	const missingDuty = await teamTool({ action: "set-role-duty", role: "worker" });
+	const unknownRole = await teamTool({ action: "set-role-duty", role: "ghost", duty: "x" });
+
+	const set1 = await teamTool({ action: "set-role", role: "worker", sessionId: w1 });
+	const p1 = promptFor(w1);
+	const roster = await runRosterGet({ core: rt.core, args: { action: "get", team: "duty" }, caller: boss });
+	const rosterText = formatRosterGet(roster);
+
+	// edit duty: existing bound session keeps its snapshot (stable prompt)
+	const edit2 = await teamTool({ action: "set-role-duty", role: "worker", duty: "职责 v2（新增：向 coordinator 汇报）" });
+	const p1AfterEdit = promptFor(w1);
+	const roleAfterEdit = (await rt.core.getTeam(team.id)).roles.find((r) => r.role === "worker");
+	const workerEdit = await runTeamAction({ core: rt.core, args: { team: "duty", action: "set-role-duty", role: "worker", duty: "hack" }, caller: w1 });
+
+	// new binding gets the current duty snapshot
+	const set2 = await teamTool({ action: "set-role", role: "worker", sessionId: w2 });
+	const p2 = promptFor(w2);
+	const p1StillAfterSet2 = promptFor(w1);
+
+	// clear-role does not alter the bound session's prompt snapshot
+	const cleared = await teamTool({ action: "clear-role", role: "worker" });
+	const p2AfterClear = promptFor(w2);
+
+	// unbind then re-bind -> re-snapshot (w1 gets v2)
+	const rebind = await teamTool({ action: "set-role", role: "worker", sessionId: w1 });
+	const p1Rebound = promptFor(w1);
+
+	// same-incumbent set-role refreshes snapshot to the latest duty; literal {{...}} preserved
+	const edit3 = await teamTool({ action: "set-role-duty", role: "worker", duty: "职责 v3：保留字面量 {{cwd}} 与 {{name}}。" });
+	const p1BeforeRefresh = promptFor(w1);
+	const refresh = await teamTool({ action: "set-role", role: "worker", sessionId: w1 });
+	const p1AfterRefresh = promptFor(w1);
+
+	// bind to a duty-less role -> new empty snapshot withdraws the old instruction
+	const setHelper = await teamTool({ action: "set-role", role: "helper", sessionId: w2 });
+	const p2Helper = promptFor(w2);
+
+	// claimVacantRole (summon path) also snapshots duty
+	const claimed = await rt.core.claimVacantRole(team.id, "vacant-slot", w3, boss);
+	const p3 = promptFor(w3);
+
+	// remove-role also does not touch an already-bound session's prompt snapshot
+	const addTemp = await teamTool({ action: "add-role", role: "temp", duty: "临时岗位职责：仅移除测试。" });
+	const clearHelper = await teamTool({ action: "clear-role", role: "helper" });
+	const setTemp = await teamTool({ action: "set-role", role: "temp", sessionId: w2 });
+	const p2Temp = promptFor(w2);
+	const clearTemp = await teamTool({ action: "clear-role", role: "temp" });
+	const removeTemp = await teamTool({ action: "remove-role", role: "temp" });
+	const p2TempAfterRemove = promptFor(w2);
+
+	// duty is guidance only: no permission effect (worker cannot broadcast, topology/owner checks unchanged)
+	const broadcastByWorker = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "duty", role: "*", message: "worker broadcast attempt" }, sender: w1 });
+	const sendToWorker = await runSend({ core: rt.core, delivery: rt.delivery, args: { team: "duty", role: "worker", message: "coordinator msg" }, sender: boss });
+
+	// persistence across runtime reload (same home): snapshot provider still resolves
+	const sections2 = [];
+	const systemPrompt2 = {
+		getSectionOrder: () => 600,
+		section(spec2) { sections2.push(spec2); return () => {}; },
+	};
+	const rt2 = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home, now: () => (tick += 1000), systemPrompt: systemPrompt2,
+	});
+	const spec2 = sections2.find((entry) => entry.name === "team-agency:role-duty");
+	const p1Reloaded = spec2.text({ agent: { id: w1, session: { id: w1 } }, session: { id: w1 } });
+	const p3Reloaded = spec2.text({ agent: { id: w3, session: { id: w3 } }, session: { id: w3 } });
+
+	check("v2-duty-field-and-tool: add-role 收 duty / set-role-duty 仅 coordinator 可改（非 coordinator not-coordinator；duty 非字符串/缺 duty → invalid-args；未知角色 role-not-found）；轮册读写 duty（roster get 显示职责）；set-role 返回正常；section 注册一次（name=team-agency:role-duty、interpolate=false、order=601、replacement/retirement 非空）", 
+		spec !== undefined && spec.name === "team-agency:role-duty" && spec.order === 601 && spec.interpolate === false && typeof spec.text === "function" && typeof spec.replacement === "string" && typeof spec.retirement === "string" && sections.length === 1
+			&& beforeAnyBind === "" && add1.ok === true && roleAfterAdd?.duty === dutyV1 && addNoDuty.ok === true && helperRole?.duty === "" && addVacant.ok === true
+			&& workerAdd.ok === false && workerAdd.error?.code === "not-coordinator" && badDutyType.ok === false && badDutyType.error?.code === "invalid-args"
+			&& missingDuty.ok === false && missingDuty.error?.code === "invalid-args" && unknownRole.ok === false && unknownRole.error?.code === "role-not-found"
+			&& rosterText.includes("职责（duty）：") && rosterText.includes("负责实现与测试") && rosterText.includes("（未设置）")
+			&& fs.existsSync(path.join(home, "duty-snapshots-v2.json")));
+
+	check("v2-duty-snapshot-stability: set-role 绑定那一刻注入 duty 快照（worker 首任 w1 含 v1 文本与指导性说明，其他未绑定会话为空）；改 duty 不影响已绑定会话 prompt（w1 仍 v1，新绑定 w2 得 v2）；set-role 换人后 w1 旧快照仍保留；clear-role 不改 w2 的 prompt；解绑后再绑 w1 重新快照得 v2；同席同 session 再 set-role 刷新为 v3（含字面量 {{cwd}}/{{name}}）；绑到无 duty 角色得空快照并撤回旧指令；claimVacantRole（summon 路径）同样快照；刷新后重新加载 runtime 仍从文件读到 v3 快照", 
+		set1.ok === true && p1.includes("## 岗位职责（role duty · 绑定快照）") && p1.includes("团队 duty") && p1.includes("角色 worker") && p1.includes(w1) && p1.includes(dutyV1) && p1.includes("不参与权限判断") && p1.includes("实时名册")
+			&& edit2.ok === true && roleAfterEdit?.duty === "职责 v2（新增：向 coordinator 汇报）" && p1AfterEdit === p1 && workerEdit.ok === false && workerEdit.error?.code === "not-coordinator"
+			&& set2.ok === true && p2.includes("职责 v2（新增：向 coordinator 汇报）") && !p2.includes(dutyV1) && p1StillAfterSet2 === p1
+			&& cleared.ok === true && p2AfterClear === p2
+			&& rebind.ok === true && p1Rebound.includes("职责 v2（新增：向 coordinator 汇报）")
+			&& edit3.ok === true && p1BeforeRefresh === p1Rebound && refresh.ok === true && p1AfterRefresh.includes("职责 v3：保留字面量 {{cwd}} 与 {{name}}。") && !p1AfterRefresh.includes("职责 v2")
+			&& setHelper.ok === true && p2Helper === ""
+			&& claimed.roles?.find((r) => r.role === "vacant-slot")?.current === w3 && p3.includes("空岗职责：上任后先读交接。")
+			&& addTemp.ok === true && clearHelper.ok === true && setTemp.ok === true && p2Temp.includes("临时岗位职责：仅移除测试。") && clearTemp.ok === true && removeTemp.ok === true && p2TempAfterRemove === p2Temp
+			&& p1Reloaded === p1AfterRefresh && p3Reloaded.includes("空岗职责：上任后先读交接。")
+			&& fs.existsSync(path.join(home, "duty-snapshots-v2.json")));
+
+	check("v2-duty-no-permission-effect: duty 文本纯指导，不改变权限——worker 的 duty 写明“可读仓库/可广播”文本后仍不能广播（broadcast-coordinator-only）也不能改 duty（not-coordinator）；coordinator→worker 正常投递，拓扑/现任路由判定不变", 
+		broadcastByWorker.ok === false && broadcastByWorker.error?.code === "broadcast-coordinator-only"
+			&& sendToWorker.ok === true && sendToWorker.delivered === 1 && host.live.get(w1).followups.length >= 1);
+}
+
+// ---------------------------------------------------------------------------
+// 7b) duty injection failure: set-role fails closed with duty-inject-failed, zero roster change
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const home = dir("duty-fail-home");
+	const sections = [];
+	const systemPrompt = { getSectionOrder: () => 600, section(spec) { sections.push(spec); return () => {}; } };
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home, now: () => 1_800_200_000_000, systemPrompt,
+		injectRoleDuty: async () => { throw new Error("injected snapshot write failure"); },
+	});
+	const boss = "f-boss", worker = "f-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "dutyfail", teamRoot: dir("duty-fail-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss, "职责：注入失败测试");
+	let coreErr = null;
+	try { await rt.core.setRole(team.id, "worker", worker, boss); } catch (error) { coreErr = error; }
+	const afterCore = await rt.core.getTeam(team.id);
+	const toolFail = await runTeamAction({ core: rt.core, args: { team: "dutyfail", action: "set-role", role: "worker", sessionId: worker }, caller: boss });
+	const afterTool = await rt.core.getTeam(team.id);
+	const workerRole = afterTool.roles.find((r) => r.role === "worker");
+	const snapped = sections.find((s) => s.name === "team-agency:role-duty");
+	const promptAfterFail = snapped.text({ agent: { id: worker, session: { id: worker } }, session: { id: worker } });
+	check("v2-duty-inject-failed: 注入钩子失败 → core.setRole 抛 duty-inject-failed；team 工具 set-role 返回 ok:false error.code=duty-inject-failed；角色绑定零变更（current 仍 null、history 长度 0、duty 原样保留），快照未写入 → 该会话 prompt 为空", 
+		coreErr?.code === "duty-inject-failed" && toolFail.ok === false && toolFail.error?.code === "duty-inject-failed"
+			&& afterCore.roles.find((r) => r.role === "worker").current === null && afterCore.roles.find((r) => r.role === "worker").history.length === 0
+			&& workerRole.current === null && workerRole.history.length === 0 && workerRole.duty === "职责：注入失败测试"
+			&& promptAfterFail === "" && !fs.existsSync(path.join(home, "duty-snapshots-v2.json")));
+}
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nV2 TOOLS TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
 if (failed.length > 0) {

@@ -474,7 +474,7 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 	const byName = Object.fromEntries(normalized.teams.map((t) => [t.name, t]));
 	const l = byName["lanyi-test"], s = byName["shuangli"];
 	const allowedTeam = ["id", "name", "teamRoot", "createdAt", "topology", "contextMode", "instructions", "roles"].sort();
-	const allowedRole = ["role", "current", "history"].sort();
+	const allowedRole = ["role", "current", "history", "duty"].sort();
 	const allowedHist = ["session", "from", "until", "note"];
 	const clean = (o, keys) => Object.keys(o).every((k) => keys.includes(k));
 	check("v2-normalize-legacy-live-shape: 旧 policy（live lanyi-test 5 角色 + shuangli 9 角色形状）归一化只取现役 team 的 name/roles(current/history)/teamRoot=旧 workspace/createdAt；丢弃 pending/provisional/rotationBackups/mode/writer/alerting/leadSessionId/recoveries 与顶层 pairs/watchdogs 等；roles 只留 role/current/history；history 只留 session/from/until/note（数值时间→ISO）；topology all、contextMode compact、instructions 空",
@@ -482,7 +482,8 @@ const isUuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}
 			&& l && s && l.id === "id-lanyi-test" && s.id === "id-shuangli" && l.teamRoot === "D:\\DSH_Workspace" && s.teamRoot === "D:\\HarnessWorkspace\\Team_Shuangli"
 			&& l.createdAt === new Date(1793076726726).toISOString() && s.createdAt === new Date(1798798391197).toISOString() && l.topology.mode === "all" && l.contextMode === "compact" && l.instructions === "" && s.instructions === ""
 			&& l.roles.length === 5 && s.roles.length === 9 && l.roles.find((r) => r.role === "builder").current === null && l.roles.find((r) => r.role === "coordinator").current === "session-95fd8371-42f1-4993-b8f4-8f4075428d97"
-			&& l.roles.every((r) => clean(r, allowedRole)) && s.roles.every((r) => clean(r, allowedRole))
+	&& l.roles.every((r) => clean(r, allowedRole)) && s.roles.every((r) => clean(r, allowedRole))
+	&& l.roles.every((r) => r.duty === "") && s.roles.every((r) => r.duty === "")
 			&& Object.keys(l).every((k) => allowedTeam.includes(k)) && Object.keys(s).every((k) => allowedTeam.includes(k))
 			&& l.roles.every((r) => r.history.every((h) => clean(h, allowedHist))) && s.roles.every((r) => r.history.every((h) => clean(h, allowedHist)))
 			&& l.roles.find((r) => r.role === "coordinator").history[0].from === new Date(1793076726726).toISOString()
