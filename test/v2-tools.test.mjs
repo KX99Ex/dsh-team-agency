@@ -2129,6 +2129,186 @@ function answerFor(selected, calls) {
 			&& afterB2 === 1 && msgB2.includes("预警阈值：65%") && msgB2.includes("第 1 次"));
 }
 
+// ---------------------------------------------------------------------------
+// 27) Step 3b verifier fix: tier drift during ensureLive must record the DELIVERED tier
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwtier-home"), now: () => 1_800_900_000_000, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cwt-boss", worker = "cwt-worker", worker2 = "cwt-worker2";
+	for (const id of [boss, worker, worker2]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.observe(worker, { contextPressure: { pressureTokens: 100000, contextWindow: 272000 } });
+	let team = await rt.core.createTeam({ name: "cwtier", teamRoot: dir("cwtier-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	await rt.contextWatcher.start();
+	const bossAgent = host.live.get(boss);
+	const origEnsure = rt.delivery.ensureLive.bind(rt.delivery);
+	let gate = null; let onArrive = null; let armed = false;
+	rt.delivery.ensureLive = async (...args) => {
+		if (armed) { armed = false; onArrive(); await gate.promise; }
+		return origEnsure(...args);
+	};
+	// Phase 1: row.tier=1 at decision time, pressure rises to tier 2 while ensureLive is awaited.
+	host.observe(worker, { contextPressure: { pressureTokens: 191000, contextWindow: 272000 } });
+	const arr1 = Promise.withResolvers(); const gate1 = Promise.withResolvers();
+	gate = gate1; onArrive = () => arr1.resolve(); armed = true;
+	const tick1 = rt.contextWatcher.tick();
+	await arr1.promise;
+	host.observe(worker, { contextPressure: { pressureTokens: 205000, contextWindow: 272000 } });
+	gate1.resolve();
+	await tick1;
+	const m1 = bossAgent.followups[0]?.content?.[0]?.text ?? "";
+	const cached1 = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	const snap1 = await rt.contextWatcher.describeTeam(team);
+	await rt.contextWatcher.tick();
+	const afterSameTier = bossAgent.followups.length;
+	// Phase 2: new incumbent, row.tier=2 at decision time, pressure falls to tier 1 while ensureLive is awaited.
+	host.live.set(worker2, makeAgent(worker2, "idle")); host.addRecord(worker2);
+	host.observe(worker2, { contextPressure: { pressureTokens: 205000, contextWindow: 272000 } });
+	await rt.core.setRole(team.id, "worker", worker2, boss);
+	team = await rt.core.getTeam(team.id);
+	const arr2 = Promise.withResolvers(); const gate2 = Promise.withResolvers();
+	gate = gate2; onArrive = () => arr2.resolve(); armed = true;
+	const tick2 = rt.contextWatcher.tick();
+	await arr2.promise;
+	host.observe(worker2, { contextPressure: { pressureTokens: 191000, contextWindow: 272000 } });
+	gate2.resolve();
+	await tick2;
+	const m2 = bossAgent.followups[1]?.content?.[0]?.text ?? "";
+	const cached2 = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	const snap2 = await rt.contextWatcher.describeTeam(team);
+	// Now the true rise to tier 2 must alert (not be swallowed by a wrongly recorded tier 2).
+	host.observe(worker2, { contextPressure: { pressureTokens: 205000, contextWindow: 272000 } });
+	await rt.contextWatcher.tick();
+	const m3 = bossAgent.followups[2]?.content?.[0]?.text ?? "";
+	const cached3 = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	const snap3 = await rt.contextWatcher.describeTeam(team);
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-tier-drift: ensureLive 等待期间 1→2 档——实际投递第2档（正文「第 2 次」「第 2 档」），collect/readings 记 tier=2、alertCount=1；下一 tick 同压力 205000 不重复报。反向：新现任 row.tier=2 但等待期间降到 1 档——实际发第1档（正文「第 2 次」「第 1 档」），collect/readings 记 tier=1、alertCount=2；随后再升到 2 档必须正常提醒（第3次/第2档，tier=2、alertCount=3）",
+		m1.includes("第 1 次") && m1.includes("第 2 档") && cached1?.tier === 2 && cached1?.alertCount === 1 && snap1.rows[0]?.tier === 2 && snap1.rows[0]?.alertCount === 1
+			&& afterSameTier === 1
+			&& m2.includes("第 2 次") && m2.includes("第 1 档") && cached2?.tier === 1 && cached2?.alertCount === 2 && snap2.rows[0]?.tier === 1 && snap2.rows[0]?.alertCount === 2
+			&& m3.includes("第 3 次") && m3.includes("第 2 档") && cached3?.tier === 2 && cached3?.alertCount === 3 && snap3.rows[0]?.tier === 2 && snap3.rows[0]?.alertCount === 3 && bossAgent.followups.length === 3);
+}
+
+// ---------------------------------------------------------------------------
+// 28) Step 3b verifier fix: no-reading must not reset the dedup tier; cold/invalid likewise
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwnoread-home"), now: () => 1_801_000_000_000, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cwn-boss", worker = "cwn-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.observe(worker, { contextPressure: { pressureTokens: 204000, contextWindow: 272000 } });
+	let team = await rt.core.createTeam({ name: "cwnoread", teamRoot: dir("cwnoread-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	await rt.contextWatcher.start();
+	const bossAgent = host.live.get(boss);
+	const m1 = bossAgent.followups[0]?.content?.[0]?.text ?? "";
+	const cacheAfterFirst = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	// No reading (failed turn exposes only surfaceTokens) while the real pressure is unchanged.
+	host.observe(worker, { contextPressure: { surfaceTokens: 0 } });
+	await rt.contextWatcher.tick();
+	const afterNoRead = bossAgent.followups.length;
+	const cacheNoRead = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	const snapNoRead = await rt.contextWatcher.describeTeam(team);
+	// Same pressure becomes readable again: must NOT re-alert tier 1.
+	host.observe(worker, { contextPressure: { pressureTokens: 204000, contextWindow: 272000 } });
+	await rt.contextWatcher.tick();
+	const afterRestore = bossAgent.followups.length;
+	const cacheRestore = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	const snapRestore = await rt.contextWatcher.describeTeam(team);
+	// Cold -> live again with the same pressure: also no duplicate.
+	host.live.delete(worker);
+	await rt.contextWatcher.tick();
+	const afterCold = bossAgent.followups.length;
+	const snapCold = await rt.contextWatcher.describeTeam(team);
+	host.live.set(worker, makeAgent(worker, "idle"));
+	await rt.contextWatcher.tick();
+	const afterLiveAgain = bossAgent.followups.length;
+	// Invalid window while the pressure is unchanged: no alert and no tier reset.
+	host.observe(worker, { contextPressure: { pressureTokens: 204000, contextWindow: 100000 } });
+	await rt.contextWatcher.tick();
+	const afterInvalid = bossAgent.followups.length;
+	const snapInvalid = await rt.contextWatcher.describeTeam(team);
+	host.observe(worker, { contextPressure: { pressureTokens: 204000, contextWindow: 272000 } });
+	await rt.contextWatcher.tick();
+	const afterValidAgain = bossAgent.followups.length;
+	const cacheFinal = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-no-reading-keeps-tier: 204000（tier=2：1+floor(13600/13600)）越线提醒1次后 → 仅 {surfaceTokens} 无读数 tick：不提醒、不把无读数当回落（cached tier 保持2、alertCount=1）→ 恢复到同值 204000：不重复提醒（boss 仍1条、tier=2）；冷→再活动同值不重复；窗口非法（W=100000）→不提醒且 tier 不重置（仍2、配置不合法），恢复有效窗口同值 → 仍不重复提醒",
+		m1.includes("第 1 次") && bossAgent.followups.length === 1 && cacheAfterFirst?.tier === 2 && cacheAfterFirst?.alertCount === 1
+			&& afterNoRead === 1 && cacheNoRead?.tier === 2 && cacheNoRead?.available === false && cacheNoRead?.alertCount === 1 && snapNoRead.rows[0]?.available === false && snapNoRead.rows[0]?.alertCount === 1
+			&& afterRestore === 1 && cacheRestore?.tier === 2 && cacheRestore?.above === true && snapRestore.rows[0]?.alertCount === 1 && snapRestore.rows[0]?.tier === 2
+			&& afterCold === 1 && snapCold.rows.length === 0 && JSON.stringify(snapCold.coldRoles) === JSON.stringify(["worker"])
+			&& afterLiveAgain === 1
+			&& afterInvalid === 1 && snapInvalid.rows[0]?.valid === false && snapInvalid.rows[0]?.invalidReason === "invalid-threshold" && snapInvalid.rows[0]?.alertCount === 1
+			&& afterValidAgain === 1 && cacheFinal?.tier === 2 && cacheFinal?.alertCount === 1);
+}
+
+// ---------------------------------------------------------------------------
+// 29) Step 3b verifier fix: stale pressure-dropped during ensureLive adopts the final reading/tier
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = createV2Runtime({
+		ctx: { agents: host.agents, sessionQuery: host.sessionQuery, get: (name) => host.services[name] },
+		home: dir("cwdip-home"), now: () => 1_801_100_000_000, contextWatchPollIntervalMs: 1000, setTimer: () => 1, clearTimer: () => {},
+	});
+	const boss = "cwdip-boss", worker = "cwdip-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	host.observe(worker, { contextPressure: { pressureTokens: 191000, contextWindow: 272000 } });
+	let team = await rt.core.createTeam({ name: "cwdip", teamRoot: dir("cwdip-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, roles: ["worker"] } }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	team = await rt.core.getTeam(team.id);
+	await rt.contextWatcher.start();
+	const bossAgent = host.live.get(boss);
+	const m1 = bossAgent.followups[0]?.content?.[0]?.text ?? "";
+	const cache1 = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	const origEnsure = rt.delivery.ensureLive.bind(rt.delivery);
+	let gate = null; let onArrive = null; let armed = false;
+	rt.delivery.ensureLive = async (...args) => {
+		if (armed) { armed = false; onArrive(); await gate.promise; }
+		return origEnsure(...args);
+	};
+	// State is tier 1 (191000). Next decision read sees tier 2 (204000); while
+	// ensureLive is awaited the pressure really drops to 100 (below A, tier 0).
+	host.observe(worker, { contextPressure: { pressureTokens: 204000, contextWindow: 272000 } });
+	const arrived = Promise.withResolvers(); const gateP = Promise.withResolvers();
+	gate = gateP; onArrive = () => arrived.resolve(); armed = true;
+	const tickP = rt.contextWatcher.tick();
+	await arrived.promise;
+	host.observe(worker, { contextPressure: { pressureTokens: 100, contextWindow: 272000 } });
+	gateP.resolve();
+	await tickP;
+	const bossFollowupsAfterStale = bossAgent.followups.length;
+	const cacheStale = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	const snapStale = await rt.contextWatcher.describeTeam(team);
+	// A genuine re-crossing at 191000 must alert again (not be swallowed by tier 2 cached from the stale 204000 read).
+	host.observe(worker, { contextPressure: { pressureTokens: 191000, contextWindow: 272000 } });
+	await rt.contextWatcher.tick();
+	const m2 = bossAgent.followups[1]?.content?.[0]?.text ?? "";
+	const cache2 = rt.contextWatcher.readingsFor(team.id).find((entry) => entry.role === "worker");
+	const snap2 = await rt.contextWatcher.describeTeam(team);
+	rt.contextWatcher.dispose();
+	check("v2-context-watch-dip-adopts-final: 已发1档（191000）→ 决策读2档（204000）→ ensureLive 等待期间压力实际回落到 100（低于 A）→ 放行后旧提醒取消（boss 仍1条），stale pressure-dropped 采纳最终读数：cached pressure=100/tier=0/alertCount=1、describeTeam above=false/alertCount=1；之后真正重新越线 191000（tier=1）能再次提醒（boss 第2条、「第 2 次」「第 1 档」、tier=1/alertCount=2）",
+		m1.includes("第 1 次") && cache1?.tier === 1 && bossFollowupsAfterStale === 1
+			&& cacheStale?.pressureTokens === 100 && cacheStale?.tier === 0 && cacheStale?.alertCount === 1 && cacheStale?.above === false
+			&& snapStale.rows[0]?.above === false && snapStale.rows[0]?.alertCount === 1
+			&& m2.includes("第 2 次") && m2.includes("第 1 档") && cache2?.tier === 1 && cache2?.alertCount === 2 && snap2.rows[0]?.tier === 1 && snap2.rows[0]?.alertCount === 2 && bossAgent.followups.length === 2);
+}
+
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\nV2 TOOLS TESTS: ${checks.length - failed.length}/${checks.length} passed, ${failed.length} failed`);
 if (failed.length > 0) {
