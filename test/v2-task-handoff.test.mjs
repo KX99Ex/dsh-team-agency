@@ -1077,6 +1077,47 @@ function makeRuntime(host, extra = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// 3g3) content body short write returned NORMALLY: writeContent must reject short-write
+// ---------------------------------------------------------------------------
+{
+	const host = makeHost();
+	const rt = makeRuntime(host);
+	const boss = "bs-boss", worker = "bs-worker";
+	for (const id of [boss, worker]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
+	const team = await rt.core.createTeam({ name: "bodyshort", teamRoot: dir("bodyshort-root") }, boss);
+	await rt.core.addRole(team.id, "worker", boss);
+	await rt.core.setRole(team.id, "worker", worker, boss);
+	const contentV1 = ["## Changed", "v1 changed", "## Verified", "v1 verified", "## Not verified", "n", "## Open questions", "o", "## Repository", "r", "## Next action", "a"].join("\n");
+	const contentV2 = contentV1.replaceAll("v1", "v2") + "\n补充：正文长度明显超过 23 字节，用于验证短写检测。";
+	const submitWith = (store, content) => runHandoffAction({
+		core: rt.core, handoffStore: store, taskStore: rt.taskStore, delivery: rt.delivery,
+		args: { team: "bodyshort", action: "submit", role: "worker", content }, caller: worker,
+	});
+	const first = await submitWith(rt.handoffStore, contentV1);
+	const logBefore = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const v1Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v1.md");
+	const v2Path = path.join(handoffDir(team.teamRoot), "handoff-h-1-v2.md");
+	const v1Bytes = fs.readFileSync(v1Path, "utf8");
+	const bodyShortStore = createHandoffStore({
+		contentWriteSync(fd, buffer, offset, length) {
+			// Content temp-file write hook: write only a prefix and return the short count normally.
+			return fs.writeSync(fd, buffer, offset, Math.min(23, length));
+		},
+	});
+	const failed = await submitWith(bodyShortStore, contentV2);
+	const logAfter = fs.readFileSync(handoffLogFile(team.teamRoot), "utf8");
+	const filesAfter = fs.readdirSync(handoffDir(team.teamRoot)).sort();
+	const v2ExistsAfterFailure = fs.existsSync(v2Path);
+	const retry = await submitWith(rt.handoffStore, contentV2);
+	const v2Stored = fs.readFileSync(v2Path, "utf8");
+	check("v2-handoff-content-short-write-atomic: 正文写入 hook 只写前 23 B 且正常返回（不抛错）→ writeContent 校验 written !== buf.length 抛 short-write；submit 失败 code short-write、原日志字节不变、本次正文 tmp/目标均无残留（目录仅日志+v1）、v1 完好；重试成功仍 h-1 v2、digest=sha256(存储文档)、正文完整（截断正文绝不落成正式内容）", 
+		first.ok === true && failed.ok === false && failed.error?.code === "short-write" && logAfter === logBefore
+			&& v2ExistsAfterFailure === false && filesAfter.length === 2 && filesAfter.includes("handoff-v2.jsonl") && filesAfter.includes("handoff-h-1-v1.md")
+			&& fs.readFileSync(v1Path, "utf8") === v1Bytes
+			&& retry.ok === true && retry.handoffId === "h-1" && retry.version === 2 && retry.digest === sha256(v2Stored) && fs.statSync(v2Path).size > 23);
+}
+
+// ---------------------------------------------------------------------------
 // 3h) no-clobber: an unregistered same-name next-version file must never be overwritten or deleted
 // ---------------------------------------------------------------------------
 {
