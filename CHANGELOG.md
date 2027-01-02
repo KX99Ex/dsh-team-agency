@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.10.2 — 2027-01-02（v2 收口：默认启用 + 清理旧 0.10.1 + 一次性迁移 + 建队表单）
+
+**一句话**：`dsh-team-agency` 成为 v2-only 插件——不再需要 `TEAM_AGENCY_V2`，8 个 v2 工具默认注册；旧 0.10.1 工具/路由/看门狗/取证/lifecycle/客户端面板与旧测试全部移除；首次启动只读迁移旧 `policy.json` 的现役团队；建队通过宿主 `userQuestions` 三问表单完成；版本号到 0.10.2、文档与打包清单同步。**未发布 npm、未打 tag、未装 live、未重启、未动 live 数据。**
+
+### 0.10.2 第二步（2a/2b/2c）
+
+- v2 runtime（`lib/v2/`）：8 工具 `team_agency_send / phone / roster / team / summon / task / handoff / status`；独立新存储 `teams-v2.json`、`auth-v2.json`、`duty-snapshots-v2.json`、`tasks-v2.jsonl`、`handoff-v2.jsonl`、`handoff/`、`blocks-v2.json`。旧 `policy.json` 在 v2 正常运行时不读不写（仅 3c 首次迁移只读一次）；旧 tasks/decisions/roster/handoff 文件不读不写不删。
+- `send` 按角色寻址、`all`/`custom` 拓扑、多目标逐个拒绝并继续、广播仅 coordinator；`phone` 队外按 sessionId + 新授权四选项（默认拒绝；旧 pairs/trustedSenders/blocks 不迁移）；`roster get/sessions`；`team` 写动作 + 删除确认 + 在飞任务保护；`summon create`；`status` full/compact/help。
+- `task` 台账（start/done/abandon/get，新号从 t-1 起，同角色最多 1 open，投递失败自动 abandon 回滚）；`handoff` AGC（六项证据硬节、插件生成头部事实、模板升级、no-clobber、日志原子提交与短写校验、deliver/read/ack）。
+- **2c role duty 快照注入**：Role 增 `duty`（`add-role` 可带、`set-role-duty` 仅 coordinator）；`set-role`/summon 绑定那一刻把当前 duty 快照写入 `duty-snapshots-v2.json`，`team-agency:role-duty` 段（`ctx.systemPrompt.section()`，order=`TEAM_POLICY`+1，`interpolate:false`）按会话读取快照；改 duty/清岗/删角色不回头改已绑会话 prompt；注入失败 `duty-inject-failed` 零变更并回滚部分快照；duty 纯指导不参与权限/拓扑。system-prompt 原地重建补丁边界沿用 t-183（本版不新增/修改 DSH 安装或补丁）。
+
+### 0.10.2 第三步 3a（任务看门狗 + 发送限速 + 临时禁言）
+
+- `tasks-v2.jsonl` 新增严格校验的 `activity` 事件（仅 assignee 自己的有效队内 send 刷新持久 `lastActiveAt`；coordinator probe/他人/session 活跃不算；被禁言拒绝不算）；所有 task 事件原子 append（tmp + 全字节校验 + fsync + close + rename；短写/EIO 不损原日志），严格 ISO 时间戳。
+- `lib/v2/watchdog.js`：默认 10 分钟对齐周期、启动宽限 5s、每周期最多提醒 coordinator 一次（session 读数含压力）；投递失败记 lastError 下轮重试、不自动 done/abandon；await 后检查代次、最终 enqueue 前重读任务重验（刷活/done 放弃旧提醒）、dispose 不复活读数、status 以账本为准、瞬时 listOpen 失败保留去重状态。
+- `lib/v2/rate-limit.js`：仅 send 的 per-sender 滑动窗口（默认 30 目标/60s），逐目标扣费，超限 `refused(reason=rate-limited)` 早于 ensureLive。
+- `lib/v2/block-store.js` + `block-member`/`unblock-member`：coordinator-only、默认 30 分钟、上限 1440、最小 1ms 归一、持久 `blocks-v2.json`、到期自动失效；被禁言角色 send（单发/多选/广播）`error.code=member-blocked` 零投递零唤醒；ensureLive 前后重验禁言；不拦 task.done/handoff.submit/名册变更。
+
+### 0.10.2 第三步 3b（上下文换班预警 · handoff-alert）
+
+- `contextWatch={thresholdPercent:70 默认（整数 1–99）, roles?: 角色名数组（省略=所有非 coordinator 现任角色）}`；`team` create 收 contextWatch，新增 `set-context-watch`（coordinator only）；旧 handoff-alert 档缺省归一 70/all；compact 不携带/不监控。
+- 阈值：`W=contextWindow`，`A=ceil(W×p/100)`，`T=floor(min(W×r,W−H))`（默认 r=0.9/H=32768；compaction config/modelPolicies 可读即用，E3 真实 preset isolate 不可得时用默认）；要求 `0<A` 且 `100A+5W<100T`（5 个百分点余量）；设置时对活动可见窗口校验，违反 `invalid-threshold` 零写入；运行时非法窗口不报警并在 status 标注。
+- 读数仅活动会话（优先 `sessionProjections.getProjections(agent.session,["contextPressure","modelSelection"])`，回退 `observeSession` 实时投影）；冷会话跳过；仅 `{surfaceTokens}` 失败 turn 视为无读数不当 0%。
+- `lib/v2/context-watch.js`：pressure≥A 经公共 delivery 提醒 coordinator（角色/会话/tokens/W/percent/阈值 A/T/档位/次数/建议 handoff + 用户确认后 set-role；不自动换人）；同档一次、回落再升/涨档（阈值上每 5%W 一档）/换人/配置变更可再报；无读数/非法窗口/冷/暂时 vacant 不清档位；投递失败记 lastError 不计数重试；实际投递档位 `outcome.tier` 写回；stale 压力回落采纳最终读数并重置去重；dispose 竞态保护；`applyV2` ctx.effect 启动/清理（`team-agency-v2: context-watch`，默认 30s 轮询，timer unref）。
+- status full/compact 显示 handoff-alert 团队活动会话水位读数/越线档位/提醒次数/配置不合法/无读数/冷跳过，compact 团队标注模式不监控；help 更新。
+
+### 0.10.2 第三步 3c（默认切换 + 清理 + 迁移 + 建队表单 + 版本）
+
+- **默认 v2**：`lib/index.js` 直接 `applyV2(ctx)`；移除 `TEAM_AGENCY_V2` flag 及其分支；仍只注册 8 个 v2 工具；任务看门狗与上下文水位监控在 `ctx.effect` 启动、卸载 dispose。
+- **清理旧 0.10.1**：删除 `lib/` 顶层 39 个旧模块（含 `client.js`、旧工具/路由/watchdog/forensics/lifecycle/rotation/recovery/recover-shell/policy-store/registration/messaging/handover/read-surface/team-session-*/resident-*/sections* 等）；删除旧 CLI `scripts/`；删除 `dsh-open.cmd`、`register-protocol.ps1`、`verify-D.mjs`；删除旧测试 `host-half.test.mjs`、`client-half.test.mjs` 与 `test/` 下 12 个旧套件。`lib/` 仅剩 `index.js`、`shared.js`、`state-io.js` + `lib/v2/`（21 档，最大 `team-core.js` 42,543 B）。`package.json`：`version: 0.10.2`，移除 `./client` export、`dsh.client` 注入配置、`schemastery` 依赖与旧 scripts；`files` 去掉 scripts/dsh-open/register-protocol。`cordis.patch.yml` 仍只 insert `team-agency`/`dsh-team-agency`。旧 0.10.1 工具/路由/面板不再注册或加载。
+- **一次性迁移（`lib/v2/migrate.js`，createV2Runtime 首次启动自动）**：仅当 `teams-v2.json` 不存在且旧 `$DSH_HOME/team-agency/policy.json` 存在时触发；只读旧 policy（字节不变）；抽取现役 teams 的 name/roles(role/current/history；role 的 pending/provisional/recoveries/rotation 丢弃)/createdAt；teamRoot 由旧 `workspace` 映射为真实旧黑板根 `<workspace>/team/<name>`（lanyi-test=`D:\DSH_Workspace\team\lanyi-test`、shuangli=`D:\HarnessWorkspace\Team_Shuangli\team\shuangli`）；coordinator=该队 coordinator 现任；topology `{mode:"all"}`、contextMode `compact`（不开启预警；compact 不携带 contextWatch；handoff-alert 缺省归一 70/all）、instructions `""`、duty `""`。原子写（tmp+fsync+close+rename，rename 前重查不覆盖）；已有 teams-v2（即使损坏）不读旧 policy 不覆盖；损坏 teams-v2 fail-closed；旧 policy 缺失→空（不写文件）；旧 policy 无现役队→写空 teams；旧 policy 损坏→fail-closed 不写。旧 `tasks.md`/`decisions.md`/`roster.md`/`handoff-*.md` 不读不写不删；新 `tasks-v2.jsonl`/`handoff/` 从 t-1/h-1 起。旧授权（pairs/trustedSenders/rememberTargets/blocks）全 revoke、不迁移。
+- **建队表单（rc.1 `userQuestions`）**：DSH 0.4.0-rc.1 `userQuestions` 支持自由文本题（`AskUserQuestionItem.options?` 可省略、Web UI 无选项即渲染文本输入、答案 `answers[].custom`；上下文模式同时给 compact/handoff-alert 两个选项并接受自定义文本）。`team_agency_team action=create` 弹中性三问：团队名、teamRoot、上下文模式；`team/name/teamRoot/contextMode` 参数仅作建议预填并展示在题目 detail，答卷为准、缺失由表单补齐；`contextWatch`/`topology` 仍由 args 传入。成功创建者=coordinator；取消/无确认服务/超时/调用方 abort/迟到答案忽略/答非所问/非法值 → `confirmation-denied`/`invalid-args` 等且**零创建**；独立超时默认 180s 可配；严格答卷解析（每问恰一答、无未知/重复 id、selected 字符串数组、name/root 需非空 custom 且 selected 空、mode 只能 compact/handoff-alert）。
+- **文档/测试**：README 重写为 0.10.2 最终形态；interfaces 追加 §6.6；compliance 更新为 v2-only 现状（lib 顶层 3 档 + lib/v2 21 档、最大 42,543 B、无 client/无运行时依赖/旧文件已删清单）；verification-log 追加 t-186 节。测试：原 v2 三套保持 v2-team-core 31、v2-tools 80、v2-task-handoff 55；新增 v2-migration 10、v2-create-form 3、v2-entry 3；`npm run test:all` = 这 6 个 v2 套件全量（隔离 DSH_HOME 下 exit 0）。
+
 ## 0.10.1 — 2027-01-01（待发布：t-171 建队/名册/面板读数修复批）
 
 **一句话**：把建队、招 resident、查成员/角色/现任、resident 生命周期统一收口到正确的工具面；修复名册面板按 team 分组与成员活性读数（跨 cwd、含当前会话自己）；补全工作区指定与各处误导性提示。**未打 tag、未发布 npm、未改 0.10.0 release/live 安装。**

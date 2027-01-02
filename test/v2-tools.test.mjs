@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { apply } from "../lib/index.js";
-import { createV2Runtime, applyV2, isV2Enabled, resolveV2Home } from "../lib/v2/plugin.js";
+import { createV2Runtime, applyV2, resolveV2Home } from "../lib/v2/plugin.js";
 import { createAuthV2Store, authV2FilePath, isAuthorizedByGrants } from "../lib/v2/auth-v2.js";
 import { runSend, formatSendResult } from "../lib/v2/send.js";
 import { runPhone, formatPhoneResult, parsePhoneAnswer, PHONE_AUTH_OPTIONS } from "../lib/v2/phone.js";
@@ -161,6 +161,22 @@ function makeRuntime(host, extra = {}) {
 	});
 }
 
+function teamFormUserQuestions(name, teamRoot, mode = "compact") {
+	return {
+		ask: async (request) => ({
+			answers: (request?.questions ?? []).map((q) => {
+				if (q.id === "team-agency-v2-create-name") return { id: q.id, selected: [], custom: name };
+				if (q.id === "team-agency-v2-create-root") return { id: q.id, selected: [], custom: teamRoot };
+				if (q.id === "team-agency-v2-create-mode") return { id: q.id, selected: [mode] };
+				return { id: q.id, selected: [] };
+			}),
+		}),
+	};
+}
+function teamForm(name, teamRoot, mode = "compact") {
+	return { userQuestions: teamFormUserQuestions(name, teamRoot, mode) };
+}
+
 function answerFor(selected, calls) {
 	return async (request) => {
 		calls.push(request);
@@ -169,28 +185,29 @@ function answerFor(selected, calls) {
 }
 
 // ---------------------------------------------------------------------------
-// 1) feature flag: default off; TEAM_AGENCY_V2=1 registers only the six v2 tools
-//    and creates no old policy/lifecycle files.
+// 1) default entry: v2 is always active (no TEAM_AGENCY_V2); apply registers only
+//    the eight v2 tools and creates no old policy/lifecycle files.
 // ---------------------------------------------------------------------------
 {
-	check("v2-flag-default-off: isV2Enabled 只认精确 '1'（未设/'true'/'0' 等均关闭）；resolveV2Home 走 DSH_HOME/team-agency，其次 homedir/.dsh/team-agency",
-		isV2Enabled({}) === false && isV2Enabled({ TEAM_AGENCY_V2: "true" }) === false && isV2Enabled({ TEAM_AGENCY_V2: "0" }) === false && isV2Enabled({ TEAM_AGENCY_V2: "1" }) === true
-			&& resolveV2Home({ env: { DSH_HOME: "D:\\X" } }) === path.join("D:\\X", "team-agency")
+	check("v2-entry-default: 默认无 env 即 v2（不再读取 TEAM_AGENCY_V2）；resolveV2Home 走 DSH_HOME/team-agency，其次 homedir/.dsh/team-agency",
+		resolveV2Home({ env: { DSH_HOME: "D:\\X" } }) === path.join("D:\\X", "team-agency")
 			&& resolveV2Home({ env: {}, homedir: () => "D:\\Home" }) === path.join("D:\\Home", ".dsh", "team-agency"));
 	const host = makeHost();
-	const home = dir("flag-home");
-	const services = { ...host.services, userQuestions: { ask: async () => ({ answers: [] }) } };
+	const home = dir("default-home");
+	const plugRoot = dir("plug-root");
+	const services = { ...host.services, userQuestions: teamFormUserQuestions("plug", plugRoot, "compact") };
 	const registered = [];
+	const disposers = [];
 	const ctx = {
 		agents: host.agents, sessionQuery: host.sessionQuery,
 		get: (name) => (name === "userQuestions" ? services.userQuestions : host.services[name]),
-		effect(fn) { fn(); return () => {}; },
+		effect(fn, label) { const dispose = fn(); disposers.push({ label, dispose }); return () => { if (typeof dispose === "function") dispose(); }; },
 		tools: { register(definition) { registered.push(definition); return () => {}; } },
 		logger: { warn() {} },
 	};
 	const oldFlag = process.env.TEAM_AGENCY_V2;
 	const oldHome = process.env.DSH_HOME;
-	process.env.TEAM_AGENCY_V2 = "1";
+	delete process.env.TEAM_AGENCY_V2;
 	process.env.DSH_HOME = home;
 	try {
 		await apply(ctx);
@@ -200,11 +217,12 @@ function answerFor(selected, calls) {
 	}
 	const names = registered.map((d) => d.name).sort();
 	const expected = ["team_agency_handoff", "team_agency_phone", "team_agency_roster", "team_agency_send", "team_agency_status", "team_agency_summon", "team_agency_task", "team_agency_team"];
-	check("v2-flag-apply-surface: TEAM_AGENCY_V2=1 的 apply 只注册八个 v2 工具（send/phone/roster/team/summon/status/task/handoff；无旧工具冲突）；不创建旧 policy.json / lifecycle.json（旧路径整段跳过）",
+	check("v2-entry-apply-surface: 默认（无 TEAM_AGENCY_V2）apply 只注册八个 v2 工具（send/phone/roster/team/summon/status/task/handoff；旧工具如 team_agency_rotate/recover/block/alerting 不存在）；不创建旧 policy.json / lifecycle.json",
 		JSON.stringify(names) === JSON.stringify(expected)
+			&& !registered.some((d) => /rotate|recover|forensics|alert|team_session|agent_team/.test(d.name))
 			&& !fs.existsSync(path.join(home, "team-agency", "policy.json"))
 			&& !fs.existsSync(path.join(home, "team-agency", "lifecycle.json")));
-	// smoke through the registered tool definitions (v2 surface end-to-end)
+	// smoke through the registered tool definitions (v2 surface end-to-end; create uses the host form)
 	const tool = (name) => registered.find((d) => d.name === name);
 	const liveAgent = makeAgent("s-caller", "idle");
 	host.live.set("s-caller", liveAgent);
@@ -212,12 +230,13 @@ function answerFor(selected, calls) {
 	host.addRecord("s-worker");
 	host.live.set("s-worker", makeAgent("s-worker", "idle"));
 	const exec = { agent: liveAgent, signal: undefined };
-	const created = await tool("team_agency_team").execute({ action: "create", team: "plug", teamRoot: dir("plug-root") }, exec);
+	const created = await tool("team_agency_team").execute({ action: "create", team: "plug", teamRoot: plugRoot }, exec);
 	const addRole = await tool("team_agency_team").execute({ action: "add-role", team: "plug", role: "worker" }, exec);
 	const setRole = await tool("team_agency_team").execute({ action: "set-role", team: "plug", role: "worker", sessionId: "s-worker" }, exec);
 	const sent = await tool("team_agency_send").execute({ team: "plug", role: "worker", message: "through tool" }, exec);
 	const help = await tool("team_agency_status").execute({ action: "help" }, exec);
-	check("v2-flag-tool-execute-smoke: 经注册的 v2 工具可走通 create→add-role→set-role→send（worker 收到 relay 消息）；status action=help 返回 v2 帮助；团队数据只落新文件 teams-v2.json（2c 起绑定另写 duty 快照 duty-snapshots-v2.json），不创建旧 policy.json",
+	for (const entry of disposers) { if (typeof entry.dispose === "function") entry.dispose(); }
+	check("v2-entry-tool-execute-smoke: 经注册的 v2 工具可走通 create（userQuestions 建队表单）→add-role→set-role→send（worker 收到 relay 消息）；status action=help 返回 v2 帮助；团队数据只落新文件 teams-v2.json（绑定另写 duty 快照 duty-snapshots-v2.json），不创建旧 policy.json",
 		typeof created === "string" && created.includes("建队成功") && typeof addRole === "string" && addRole.includes("已添加角色")
 			&& typeof setRole === "string" && setRole.includes("已设定角色") && typeof sent === "string" && sent.includes("已投递 1")
 			&& host.live.get("s-worker").followups.length === 1 && typeof help === "string" && help.includes("team_agency_send") && help.includes("teams-v2.json")
@@ -745,10 +764,10 @@ function answerFor(selected, calls) {
 	host.live.set(caller, makeAgent(caller, "idle")); host.addRecord(caller);
 	for (const id of ["s-a", "s-b", "s-c", "s-other", "s-other-2"]) { host.live.set(id, makeAgent(id, "idle")); host.addRecord(id); }
 
-	const create = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("teamx-root") }, caller });
-	const create2 = await runTeamAction({ core: rt.core, args: { action: "create", name: "teamy", teamRoot: dir("teamy-root") }, caller });
+	const create = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("teamx-root") }, caller, ...teamForm("teamx", dir("teamx-root")) });
+	const create2 = await runTeamAction({ core: rt.core, args: { action: "create", name: "teamy", teamRoot: dir("teamy-root") }, caller, ...teamForm("teamy", dir("teamy-root")) });
 	const createInstr = await runTeamAction({ core: rt.core, args: { action: "create", team: "bad-instr", teamRoot: dir("bad-instr-root"), instructions: "hack" }, caller });
-	const createDup = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("dup-root") }, caller });
+	const createDup = await runTeamAction({ core: rt.core, args: { action: "create", team: "teamx", teamRoot: dir("dup-root") }, caller, ...teamForm("teamx", dir("dup-root")) });
 	check("v2-team-create: action=create（team 或 name 均可）创建成功且创建者自动为 coordinator、instructions 恒空；传 instructions → instructions-human-only 零写入；重复队名 team-name-conflict；teams-v2.json 真实落盘且无 policy.json",
 		create.ok === true && create.action === "create" && create.team.name === "teamx" && create.team.roles.find((r) => r.role === "coordinator").current === caller
 			&& create.team.instructions === "" && create2.ok === true && create2.team.name === "teamy"
@@ -758,7 +777,7 @@ function answerFor(selected, calls) {
 			&& !fs.existsSync(path.join(rt.home, "policy.json")));
 
 	// second team for cross-team permission checks
-	const otherTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "other", teamRoot: dir("other-root") }, caller: "s-other" });
+	const otherTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "other", teamRoot: dir("other-root") }, caller: "s-other", ...teamForm("other", dir("other-root")) });
 	const crossAdd = await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "worker" }, caller: "s-other" });
 	const ordinaryAdd = await runTeamAction({ core: rt.core, args: { action: "add-role", team: "teamx", role: "x" }, caller: "s-a" });
 	const crossDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "teamx" }, caller: "s-other", userQuestions: host.services.userQuestions });
@@ -816,7 +835,7 @@ function answerFor(selected, calls) {
 		deleted.ok === true && deleted.action === "delete" && (await rt.core.getTeam(create.team.id)) === null && fs.readFileSync(marker, "utf8") === "legacy teamRoot file");
 
 	// confirm-period change: add role in ask callback → team-changed with reason, team kept
-	const t3 = await runTeamAction({ core: rt.core, args: { action: "create", team: "race", teamRoot: dir("race-root") }, caller });
+	const t3 = await runTeamAction({ core: rt.core, args: { action: "create", team: "race", teamRoot: dir("race-root") }, caller, ...teamForm("race", dir("race-root")) });
 	let raceCalls = 0;
 	host.services.userQuestions = { ask: async () => { raceCalls += 1; await rt.core.addRole(t3.team.id, "new-role", caller); return { answers: [{ id: "team-agency-v2-team-delete", selected: ["确认删除"] }] }; } };
 	const raceDelete = await runTeamAction({ core: rt.core, args: { action: "delete", team: "race" }, caller, userQuestions: host.services.userQuestions });
@@ -826,7 +845,7 @@ function answerFor(selected, calls) {
 			&& raceTeam !== null && raceTeam.roles.some((r) => r.role === "new-role"));
 
 	// strict answer validation (exact question id + exactly one selected label)
-	const strictTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "del-strict", teamRoot: dir("del-strict-root") }, caller });
+	const strictTeam = await runTeamAction({ core: rt.core, args: { action: "create", team: "del-strict", teamRoot: dir("del-strict-root") }, caller, ...teamForm("del-strict", dir("del-strict-root")) });
 	const strictId = strictTeam.team.id;
 	host.services.userQuestions = { ask: async () => ({ answers: [{ id: "other-question", selected: ["确认删除"] }] }) };
 	const wrongId = await runTeamAction({ core: rt.core, args: { action: "delete", team: "del-strict" }, caller, userQuestions: host.services.userQuestions });
@@ -1690,8 +1709,10 @@ function answerFor(selected, calls) {
 	const notCoord = await tool({ action: "set-context-watch", thresholdPercent: 65 }, worker);
 	const compactTeam = await rt.core.createTeam({ name: "cvccompact", teamRoot: dir("cvccompact-root") }, boss);
 	const compactSet = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { team: "cvccompact", action: "set-context-watch", thresholdPercent: 65 }, caller: boss });
-	const compactCreateWatch = await tool({ action: "create", team: "cvcbad", teamRoot: dir("cvcbad-root"), contextWatch: { thresholdPercent: 70 } });
-	const handoffBadCreate = await tool({ action: "create", team: "cvcbad2", teamRoot: dir("cvcbad2-root"), contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, foo: 1 } });
+	const cvcbadRoot = dir("cvcbad-root");
+	const compactCreateWatch = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { action: "create", team: "cvcbad", teamRoot: cvcbadRoot, contextWatch: { thresholdPercent: 70 } }, caller: boss, ...teamForm("cvcbad", cvcbadRoot, "compact") });
+	const cvcbad2Root = dir("cvcbad2-root");
+	const handoffBadCreate = await runTeamAction({ core: rt.core, contextWatcher: rt.contextWatcher, args: { action: "create", team: "cvcbad2", teamRoot: cvcbad2Root, contextMode: "handoff-alert", contextWatch: { thresholdPercent: 70, foo: 1 } }, caller: boss, ...teamForm("cvcbad2", cvcbad2Root, "handoff-alert") });
 	const defaultTeam = await rt.core.createTeam({ name: "cvcdefault", teamRoot: dir("cvcdefault-root"), contextMode: "handoff-alert" }, boss);
 	const doc = JSON.parse(fs.readFileSync(rt.dataFile, "utf8"));
 	const rawTeam = doc.teams.find((entry) => entry.id === defaultTeam.id);
@@ -1960,7 +1981,7 @@ function answerFor(selected, calls) {
 			&& fullText.includes("自动换人关闭")
 			&& compact.ok === true && compactText.includes("cwstat/mode: handoff-alert threshold=70% roles=worker")
 			&& compactText.includes("cwstat/water:worker") && compactText.includes("cws-worker") && compactText.includes("tokens=200000/272000") && compactText.includes("percent=73.5%") && compactText.includes("threshold=70%") && compactText.includes("A=190400") && compactText.includes("T=239232") && compactText.includes("state=above") && compactText.includes("tier=1") && compactText.includes("reminders=1")
-			&& helpText.includes("0.10.2 第三步 3b") && helpText.includes("set-context-watch") && helpText.includes("上下文换班预警（3b") && helpText.includes("contextWatchPollIntervalMs"));
+			&& helpText.includes("0.10.2（v2 默认启用") && helpText.includes("set-context-watch") && helpText.includes("上下文换班预警（3b") && helpText.includes("contextWatchPollIntervalMs"));
 }
 
 // ---------------------------------------------------------------------------

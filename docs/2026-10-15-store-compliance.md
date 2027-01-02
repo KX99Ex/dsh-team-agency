@@ -1,123 +1,87 @@
-# 上架合规档 —— dsh-team-agency（DSH STORE 契约）
+# 上架合规档 —— dsh-team-agency 0.10.2（DSH STORE 契约 · v2-only 现状）
 
-> **为什么有这份档**：DSH STORE 的**上架自动检查**（`AI-Scarlett/DSH-Store`，每 8 小时复检固定 commit）在
-> [issue #1380](https://github.com/AI-Scarlett/DSH-Store/issues/1380) 里开单要上游补三样东西：
-> ① **明确声明 Node / DSH 兼容范围** ② **写清依赖、权限、外部服务与失败边界** ③ **把运行文件纳入固定 Commit 与 manifest `files`**。
-> 本档是 ② 的正式回答（同时登记 ① 的落点与 ③ 的现状）。
-> **商家明确声明**：那是一条**契约**判定，**不是安全漏洞指控、也不代表项目质量有问题**。
+> 本档最初为 DSH STORE 的自动检查要求（Node/DSH 兼容范围、依赖/权限/外部服务与失败边界、运行文件固定清单）而建，现按 **0.10.2 最终形态**更新：v2 运行时是唯一宿主实现，旧 0.10.1 模块/客户端/旧测试已从仓库删除；历史设计文档仍保留在 `docs/` 供追溯。
 >
-> 行号/字节一律 as-of **2026-10-15 工作树**；对照商城口径见该 issue 的「检测结果」表。
+> 行号/字节按 **2027-01-02 的 0.10.2 工作树**（规范化 LF 字节实测）。
 
----
+## 一、兼容范围
 
-## 一、兼容范围（商城判定 ①）
-
-| 项 | 声明 | 落点 / 证据 |
+| 项 | 声明 | 落点 |
 | --- | --- | --- |
-| **Node.js** | **`>=22`** | `package.json` 的 `engines.node`。**为什么是这个下限**：本插件**真机验证**只覆盖过宿主自带的 Node **v24.14.1**（桌面 DSH 的运行时）；我们没有在 18/20 上跑过哪怕一次，所以**不写我们没验过的更低下限**（承诺宽了就是假话）。**降下限的条件**：在 Node 20 / 22 上实跑两套件全绿，然后同批改这里与本节。 |
-| **DSH（宿主）** | 见 `package.json`：`engines.dsh: ">=0.2.0-rc.1"`；7 条 `@deepseek-ai/dsh-*` 的 `peerDependencies` 为 `^0.1.0-rc.6 \|\| ^0.1.5-rc.1 \|\| ^0.2.0-rc.1 \|\| ^0.3.0-rc.1 \|\| ^0.4.0-rc.1`，`@deepseek-ai/cordis` `^4.0.1` | 宿主加载器在挂载插件**之前**跑兼容闸门：0.2.1-alpha.3 起 `engines.dsh` 在场时只看它（`semver.satisfies(..., { includePrerelease: true })`），不满足 ⇒ 整个 bundle 被静默丢弃；无 engines 时才回退逐条 dsh peer。2026-12-27 用宿主 0.4.0-rc.1 的 `evaluatePluginCompatibility(manifest)` 实跑返回 `undefined`（通过）；每次换代仍复核区间与 `agents`/`workspaceRegistry` 等运行时 API（纪律见 [`AGENTS.md`](../AGENTS.md) §四） |
-| 模块形态 | **ESM**（`"type": "module"`）· 入口 `lib/index.js` · 浏览器半边 `lib/client.js`（`exports` 显式列出四项） | `package.json` |
+| Node.js | `>=22` | `package.json` `engines.node` |
+| DSH（宿主） | `engines.dsh: ">=0.4.0-rc.1"`；peer：`@deepseek-ai/dsh-tools` 匹配 `^0.4.0-rc.1`（及旧候选范围），`@deepseek-ai/cordis ^4.0.1` | `package.json`；v2 使用 rc.1 的 `ctx.tools.register`、`ctx.effect`、`ctx.inject`、`ctx.systemPrompt.section()`、`sessionProjections.getProjections`、`sessionQuery.observeSession`、`userQuestions.ask` 等公开接口 |
+| 模块形态 | ESM（`"type":"module"`），宿主入口 `lib/index.js`（`apply` / `inject` / `name`） | `package.json` `main` / `exports`：`.`、`./cordis.patch.yml`、`./package.json` |
+| 浏览器半边 | **无**：`lib/client.js`、`./client` export、`dsh.client` 注入配置、旧面板/HTTP 路由全部移除 | `package.json`；`test/v2-entry.test.mjs` 静态检查 |
+| 默认行为 | 不需要 `TEAM_AGENCY_V2`（flag 已移除）；`apply(ctx)` 直接 `applyV2(ctx)` | `lib/index.js` |
 
----
+## 二、依赖与打包
 
-## 二、依赖（商城判定 ② 的前半）
+| 类别 | 内容 |
+| --- | --- |
+| **运行时 npm 依赖** | **零**（`dependencies` 不存在；旧 `schemastery` 使用点随旧入口删除） |
+| **宿主提供的包** | `@deepseek-ai/dsh-tools`（`defineTool`）、`@deepseek-ai/cordis`（插件框架）；不在本仓安装/打包 |
+| **开发/测试依赖** | 零；6 个纯 Node 测试脚本（无测试框架、无 prepare/build 脚本、无构建产物） |
+| **`files` 白名单** | `lib` · `cordis.patch.yml` · `LICENSE` · `LICENSE-MITNC` · `README.md` · `CHANGELOG.md` · `docs`（scripts/dsh-open.cmd/register-protocol.ps1 已删且不在清单） |
+| **`cordis.patch.yml`** | 只 `insert` 本包一行：`id: team-agency` / `name: 'dsh-team-agency'`（`session-reference` 由桌面宿主自带，不重复插入） |
+| **`scripts`** | `test` / `test:all` / `test:v2` 均列出同一组 6 个 v2 套件；另 `test:migration` / `test:form` / `test:entry` |
 
-| 类别 | 内容 | 说明 |
+## 三、权限与外部服务
+
+| 面 | 行为 | 证据 |
 | --- | --- | --- |
-| **运行时依赖（npm）** | **恰好 1 个**：`schemastery@^3.0.0` | **用途**：插件选项（`team-agency` 命名空间的配置 schema）校验 —— 与宿主/`cordis` 自己用的**同一个** schema 库，不是自选的外来依赖。**许可**：MIT。**为什么不内联**：手写一个等价的 schema 校验器会引入**行为差异**（边界/强制转换），而它正是配置面的安全阀；保留 + 在此声明比内联更可审。 |
-| **宿主提供的包**（不在本仓 `dependencies` 里） | `@deepseek-ai/dsh-tools` · `@deepseek-ai/dsh-session-reference` · `@deepseek-ai/cordis` 等 | 由**宿主**在运行时提供；本仓编译期不解析它们（见 [`AGENTS.md`](../AGENTS.md) §四） |
-| **开发/测试依赖** | **零**：两套件是**纯 Node 脚本**（`node host-half.test.mjs` / `node client-half.test.mjs`），不需要测试框架 | ⇒ 本仓**不存在** `devDependencies`，也没有 `prepare` / 构建步骤（**无构建产物、无安装期脚本**）。`scripts.test` 只是这两条命令的封装。 |
-| 固定 commit 的运行文件 | `files` 白名单：`lib` · `cordis.patch.yml` · `dsh-open.cmd` · `register-protocol.ps1` · `LICENSE` · `README.md` · `CHANGELOG.md` · `docs` | ★ **批 R 已达标**：`lib/` 共 **25** 个 `.js` —— 宿主半边 **24 档**（入口 `lib/index.js` **254,802 字节** ＋ **23** 个域档）＋ 浏览器半边 `lib/client.js`（**156,665 字节**）；**最大单档字节 = 254,802**（`lib/index.js`）**< 商城上限 262,144**；历史 **1,093,629 → 现 254,802** ⇒ 见 §六「达标状态」。★ **2026-10-18 批 Q 修复轮后读数**：入口档因 4 处描述文案更正为 **254,947 字节**（仍 < 262,144）；★ **2026-10-19 批 S 后读数**：入口档 **261,760 字节**（批量动作的入口路由 / 参数 / 描述 ＋ 批量执行面的装配缝；仍 < 262,144）；本节保留批 R 当时的读数作历史，**现行值以 §六 为准**。 |
+| 网络 | **零**：无 `fetch`/`http`/`https`/`net`/WebSocket 导入，不发起任何请求 | `lib/index.js`、`lib/v2/*.js` 的导入面（仅 node 内置 + `@deepseek-ai/dsh-tools` + 相对 v2/shared） |
+| 子进程 | **零**：无 `child_process`/`spawn`/`exec`；`scripts/` 旧 CLI 已删 | 同上 |
+| 文件系统（写） | 只写新文件：`$DSH_HOME/team-agency/` 下 `teams-v2.json`、`auth-v2.json`、`duty-snapshots-v2.json`；`<teamRoot>/` 下 `tasks-v2.jsonl`、`handoff-v2.jsonl`、`handoff/`、`blocks-v2.json`（及各自 `.lock`/原子临时文件）。首次迁移只读旧 `policy.json` 并原子写 `teams-v2.json`；不写回旧 policy | `lib/v2/*.js`、`lib/v2/migrate.js` |
+| 旧数据 | 旧 `policy.json` 仅在 `teams-v2.json` 不存在时被只读一次用于迁移；已有 `teams-v2.json` 时不再读。旧 `tasks.md`、`decisions.md`、`roster.md`、`handoff-*.md`、旧 `blocks/watchdogs` 一律不读不写不删；旧授权 pairs/trustedSenders/rememberTargets/blocks 不迁移（`auth-v2.json` 从空开始） | `lib/v2/migrate.js`、`test/v2-migration.test.mjs` |
+| 宿主服务（可选，缺失降级） | `ctx.agents` / `ctx.sessionQuery`（必需注入）；`ctx.get("userQuestions")`（建队表单、删除确认、phone 授权：无服务即拒绝，不创建/不删除/不发送）、`ctx.get("compaction")?.config`（context watch 压缩策略，不可得用默认 0.9/32768）、`ctx.get("sessionProjections")` 或 `ctx.sessionProjections`（活动会话实时压力，回退 `observeSession`）、`ctx.get("systemPrompt")`（role duty 注入，缺失则仅存档）、`workspaceRegistry`/`agentPresets`/`agentDefaultModel`/`sessionTitle`（summon，缺失时报错不建会话） | `lib/v2/plugin.js`、`team-admin.js`、`duty.js`、`context-watch.js`、`summon.js` |
+| 定时器 | 仅两个 runtime 内部轮询：task watchdog（默认每周期/轮询，`watchdogPollIntervalMs`，timer unref）与 context watch（`contextWatchPollIntervalMs` 默认 30000ms，unref）；`applyV2` 在 `ctx.effect` 启动、dispose 清理；无旧 lifecycle/forensics/watchdog-disarm 定时器 | `lib/v2/watchdog.js`、`context-watch.js`、`plugin.js` |
 
----
+## 四、失败边界（摘要）
 
-## 三、权限与外部服务（商城判定 ② 的中段）
+- 存储损坏 fail-closed：`teams-v2.json`（`store-corrupt`）、`auth-v2.json`（`auth-v2-corrupt`）、`duty-snapshots-v2.json`、`tasks-v2.jsonl`（`tasks-v2-corrupt`）、`handoff-v2.jsonl`（`handoff-corrupt`）、`blocks-v2.json`（`blocks-v2-corrupt`）；解析器严格校验字段/时间戳/引用关系，不猜测。旧 `policy.json` 损坏时不写 `teams-v2.json`（`invalid-legacy-policy`/`invalid-legacy-team`）。
+- 原子写：`teams-v2.json`/授权/快照经 tmp + fsync + rename；task/handoff 日志经“旧内容+新行 → 临时文件 wx → 单次 write 全字节校验（短写抛 `short-write`）→ fsync → close → rename”，失败只清理临时文件、原日志字节不变。handoff 正文文件同样校验短写。
+- 删除：`team_agency_team delete` 经宿主 `userQuestions` 人工确认（`确认删除/取消`；独立超时/abort/迟到忽略），确认期任何团队变更→`team-changed` 零删除；teamRoot 旧文件不删。
+- 建队表单：`team_agency_team create` 经宿主 `userQuestions` 三问（团队名/teamRoot/上下文模式；rc.1 自由文本题 + 模式选项）；取消/无确认服务/超时/abort/迟到/异常答卷 → `confirmation-denied`/`invalid-args`，零创建。
+- 上下文换班预警只提醒 coordinator（不自动换人）；task watchdog 不自动 done/abandon；send/phone 无确认门（phone 默认拒绝授权）；不自动删除会话。
+- 测试临时目录：`DSH_TA_V2_TEST_ROOT` / `DSH_HOME` 指向临时目录；不触碰 live home/安装；测试不依赖网络。
 
-| 面 | 本插件的行为 | 证据（可 grep） |
-| --- | --- | --- |
-| **网络** | **零**：不发起任何 HTTP / WebSocket / DNS 请求；没有 `fetch` / `http` / `net` 的导入 | **宿主说明符**仍恰 **8 个**（按 `lib/` 宿主半边文件集**汇总**、内部相对导入 `./<域>.js` **不计入**；判据 `Rr3①` 与 `U19`-同族 + 各批零新依赖锁），逐字为 `@deepseek-ai/dsh-session-reference` / `@deepseek-ai/dsh-tools` / `schemastery` / `node:crypto` / `node:fs/promises` / `node:fs` / `node:os` / `node:path` |
-| **子进程** | **零**：不 `spawn` / `exec` / `fork` | 同上（导入面即证据） |
-| **文件系统（写）** | 只写**三处自家地盘**：① 状态落点 `<DSH_HOME 或 ~/.dsh>/team-agency/policy.json`（**只在宿主没有 settings 服务时**）② 崩溃现场心跳 `<同目录>/forensics/<bootId>/heartbeat.json` ③ 团队黑板 `<团队 workspace>/team/<队名>/{decisions,tasks,discipline}.md` 与换届交接文档 | `AGENTS.md` §七（状态落点单一）+ 批 K 的写面负向锁（`U13`：变更路径全在 `forensics/` 之下） |
-| **文件系统（读宿主）** | **不读宿主的配置、崩溃记录与其它目录**：崩溃现场那一档**连宿主崩溃日志的目录名在代码里都零出现**（负向锁） | 批 K `U13` 判据 |
-| **外部服务 / 凭证** | **无**：不需要 API key、不需要账号、不连任何第三方服务 | —— |
-| **能力面（宿主 API）** | 经由宿主服务：`agents`（建/复活会话）· `userQuestions`（人类确认框）· `settings`（状态落点）· `sessionQuery` / 会话投影（只读读数）· `agentPresets` / `permissionPresets`（会话组装）· `commands` | 各批设计档 §7「谁写谁读」表；**换代必复核**清单见 `AGENTS.md` §四（`acquireScope` / `context` / `getContextOrder` / `agent/pre-step` 四处已入清单） |
+## 五、体积达标（商城口径：单文件 ≤ 262,144 字节）
 
----
+**最大单档 = `lib/v2/team-core.js` 42,543 B**（规范化 LF 实测；全仓 `lib/` 共 **24** 个 `.js`：顶层 3 档 + `lib/v2/` 21 档，均远低于上限）。
 
-## 四、失败边界（商城判定 ② 的后段）
+顶层 `lib/*.js`（3 档）：
 
-**总口径**：**「观测面」一律 fail-open**（绝不因为本插件让任何一次工具调用或回合失败）；**「写面与信任面」一律 fail-closed**（拿不准就不写，并把「为什么没写」如实说回来）。
+| 档 | 字节 |
+| --- | --- |
+| `lib/index.js` | 1,638 |
+| `lib/shared.js` | 33,026 |
+| `lib/state-io.js` | 2,573 |
 
-| 档 | 失败朝向 | 典型出口 |
-| --- | --- | --- |
-| 段 / 上下文装配 · 自愈检查 | **fail-open** | 只留一行 warn，`next()` 的决定逐字不变 |
-| 心跳（崩溃现场） | **fail-open** | 写不进去只留一行 warn，巡逻不抛；`statfs` 读不到时那两格**是 `null`**（不编造） |
-| 看门狗巡逻 / 摘要 / 两条告警 | **fail-open** | 投递失败只留一行 warn，巡逻不崩 |
-| 状态落点写（`policy.json` / settings） | **fail-closed 于覆盖** | 文件损坏 ⇒ **不覆盖**、落内存、落点行报第 5 个原因码；改名失败 ⇒ 保留原 errno 抛出 + 一行限量留痕 |
-| 团队名册写（roster / 换届 / 删队 / 切档） | **fail-closed** | 写权限门 + **人类确认框**（无确认服务 / 取消 / 超时 ⇒ **零写入**）；刻意**没有**无人值守变体（不可逆动作没有这个余地） |
-| 跨会话投递 | **fail-closed 于「未投递」** | 「未投递」绝不写成「已发送」（设计红线 A4） |
-| 会话创建 / 复活 | **fail-closed 于组装源** | 组装不出可运行的人设/模型 ⇒ **拒绝创建/复活**（宁可不建，也不建一个跑不起来的） |
-
-**崩溃安全**：状态写入走**唯一临时名 → `fsync` → `rename`**（批 L）；崩在中间留下的半写临时文件**永远不会被读成状态**，且**任何失败路径都会 best-effort 清掉自己的临时文件**（批 L 交付评审 🔵#1 修复：写/`sync` 抛也清）。
-
----
-
-## 五、安装 / 启动 / 卸载证据（商城判定 ③）
-
-| 场景 | 状态 | 证据 |
-| --- | --- | --- |
-| **一次性 Profile 的装 / 启 / 卸** | **待补**（用户 2026-10-15 已就绪重启时机） | 计划：新建一个空 profile → 从**本地路径**（`link:`）装入 → 启动 DSH 并确认工具面在场（`team_agency_status` 出卡）→ 卸载 → 启动确认工具面消失且**无残留目录**；三段输出原文记进 [`docs/verification-log.md`](verification-log.md) |
-| **现状（本机长期部署）** | **已验证但非「一次性 profile」形态** | 本插件自 2026-09 起在本机 desktop profile 持续运行：工具面 **12** 个、套件**现行 1859 + 379** 条断言（2026-12-14 0.8.0 换代复核实跑：`node host-half.test.mjs` ⇒ `ALL PASS / assertion total: 1859 (failed: 0)`、`node client-half.test.mjs` ⇒ `ALL PASS / 379 (failed: 0)`；2026-12-27 0.4.0-rc.1 适配轮 host/client 两套件保持该数量，另加定向 `adaptation-040` 5/5，并于同日通过 0.4.0-rc.1 真机验收（工具/路由/真实建队与工作区挂载/深链/前端面板，见 verification-log 17:00 节）；历史 1814 + 310 是 2026-11-06 实跑值，批 S 交付时为 1753 + 310，批 Q 交付时为 1738 + 310，批 R 收口时点为 **1727 + 310**，批 U 后为 1783 + 310，批 V 后为 1793 + 310，批 W 后为 1797 + 310，批 X 后为 1803 + 310，见 [`README.md`](../README.md) §十与 [`docs/verification-log.md`](verification-log.md)）；★ **`Rr4` 现读绿**（`fdfc832` 之后环 = `[]`）—— 旧文「唯一红项是 `Rr4`」**作废**（as-of：批 R 收口时点曾红）；批 K 的崩溃现场读数已在真机取出 |
-
----
-
-## 六、达标状态（原「未达标项」；批 R 收口后逐条改准）
-
-**商城口径**：单文件 **≤ 262,144 字节**（自动审查上限）。
-**最大单档字节 = 252,186**（`lib/index.js`；**现行值 = 2027-01-02 dsh-team-agency 0.10.2 第二步 2a（v2 feature flag 默认关；`lib/index.js` 仅加 TEAM_AGENCY_V2=1 动态加载分支）按规范化 LF 字节实测**；仍 < 262,144，余量 **9,958 字节**。Rr1/Rr7 改用规范化 LF 字节，避免 CRLF/LF 工作树误红；fork 新增 `lib/legacy-import.js`、`lib/revive-consents.js`、`lib/ledger-io.js`、`lib/addressing.js`、`lib/task-flow.js`、`lib/status-compact.js`、`lib/watchdog-disarm.js`、`lib/summon-tools.js`、`lib/recover-shell.js`、`lib/member-sync.js`、`lib/resident-team.js`、`lib/resident-tools.js`，A1/A2 新增 `lib/policy-migration.js`、`lib/state-io.js`、`lib/lifecycle.js`、`lib/lifecycle-store.js`、`lib/host-adapter.js`，并把 turn/start 同步钩子移入 `lib/sections-lifecycle.js`；0.10.2 新增 `lib/v2/` 子目录 14 档（团队核心 + 2a 投递层/工具；不属于 `lib/*.js` 顶层 42 档扫描面，各档均 < 44 KB），入口保持低于上限；下表 42 档按本轮实测刷新。历史值见 upstream 0.9.0 版本文档。）
-
-| # | 商城口径 | 现状 | 判据 / 说明 |
-| --- | --- | --- | --- |
-| 1 | 单文件 **≤ 262,144 字节** | **已达标**：`lib/*.js` 顶层共 **42** 个 `.js` —— 宿主半边 **41 档**（入口 `lib/index.js` **252,186 字节** ＋ **40** 个域档，逐档见下表）＋ 浏览器半边 `lib/client.js`（**228,680 字节**）；另有 `lib/v2/` 子目录 **20** 档（2c 新增 `duty.js`、`team-validate.js`；3a 新增 `block-store.js`、`rate-limit.js`、`watchdog.js`；3b 新增 `context-watch.js`；均 < 44 KB，实测最大 `team-core.js` **42,543 B**） | 判据 `Rr1`（遍历 `lib/*.js`、按规范化 LF 字节逐档打印）；域档清单见设计档 §5/§6 |
-| 2 | 「固定源扫描不完整」/「未观察的能力信号未知」 | 很可能是 #1 的**连带结果**（单文件过大 ⇒ 自动扫描做不完）；#1 已达标，等商城复检判定 | 本档**不猜死**：复检结论按新开单另行跟进 |
-| 3 | 「运行时或可选依赖需要单独的供应链审查」 | 运行时依赖**恰 1 个** `schemastery`（已在 §二声明用途 / 许可 / 不内联的理由） | 若商城仍要求单独审查材料，按 §二扩写（固定版本 + 完整性哈希） |
-
-**逐档字节（现行值 = 2026-01-01 dsh-team-agency 0.10.1 按规范化 LF 字节实测，42 档；下表与本段最大档读数同源）。**
+`lib/v2/`（21 档）：
 
 | 档 | 字节 | 档 | 字节 |
 | --- | --- | --- | --- |
-| `lib/index.js` | 252,186 | `lib/client.js` | 228,680 |
-| `lib/rotation.js` | 169,481 | `lib/read-surface.js` | 104,711 |
-| `lib/team-registration.js` | 81,293 | `lib/messaging.js` | 77,911 |
-| `lib/registration.js` | 76,852 | `lib/team-session-surface.js` | 66,879 |
-| `lib/handover.js` | 66,197 | `lib/watchdog-helpers.js` | 65,131 |
-| `lib/team-session-creation.js` | 63,106 | `lib/recovery.js` | 62,484 |
-| `lib/team-tools.js` | 61,244 | `lib/watchdog.js` | 58,350 |
-| `lib/roster-write.js` | 55,792 | `lib/team-session-command.js` | 51,274 |
-| `lib/resident-tools.js` | 41,321 | `lib/policy-store.js` | 40,841 |
-| `lib/task-flow.js` | 40,405 | `lib/sections.js` | 35,952 |
-| `lib/shared.js` | 33,026 | `lib/lifecycle.js` | 32,737 |
-| `lib/forensics.js` | 32,384 | `lib/ledger.js` | 28,952 |
-| `lib/recover-shell.js` | 23,048 | `lib/team-ledger-tools.js` | 21,139 |
-| `lib/summon-tools.js` | 19,614 | `lib/sections-lifecycle.js` | 19,505 |
-| `lib/ledger-io.js` | 18,073 | `lib/status-compact.js` | 16,769 |
-| `lib/legacy-import.js` | 15,849 | `lib/block.js` | 14,958 |
-| `lib/policy-store-lifecycle.js` | 13,686 | `lib/resident-team.js` | 11,451 |
-| `lib/host-adapter.js` | 10,742 | `lib/addressing.js` | 9,814 |
-| `lib/revive-consents.js` | 6,574 | `lib/policy-migration.js` | 6,214 |
-| `lib/lifecycle-store.js` | 5,525 | `lib/watchdog-disarm.js` | 4,927 |
-| `lib/member-sync.js` | 2,485 | `lib/state-io.js` | 2,201 |
+| `team-core.js` | 42,543 | `task-tools.js` | 34,151 |
+| `plugin.js` | 34,021 | `context-watch.js` | 30,634 |
+| `team-admin.js` | 29,250 | `handoff-tools.js` | 29,053 |
+| `status.js` | 25,242 | `handoff-store.js` | 24,315 |
+| `watchdog.js` | 19,551 | `task-store.js` | 17,152 |
+| `send.js` | 14,751 | `summon.js` | 13,978 |
+| `phone.js` | 12,879 | `duty.js` | 11,373 |
+| `roster.js` | 11,183 | `delivery.js` | 10,843 |
+| `team-validate.js` | 8,871 | `block-store.js` | 8,751 |
+| `auth-v2.js` | 7,253 | `migrate.js` | 6,123 |
+| `rate-limit.js` | 2,656 | | |
 
-**判据终态（2026-10-18 更正：`Rr4` 已绿，旧登记作废但保留为 as-of）**
+## 六、0.10.2 清理说明（已删旧文件；均在本仓库内）
 
-★ **现行读数：`Rr4`（模块图无环）现读绿，环 = `[]`**；Rr1/Rr7 与合规档数字一致（本 fork 按规范化 LF 字节计算，见上表）。
+- **删除的旧宿主模块（`lib/` 顶层 39 个）**：`addressing.js` `block.js` `client.js` `forensics.js` `handover.js` `host-adapter.js` `ledger-io.js` `ledger.js` `legacy-import.js` `lifecycle-store.js` `lifecycle.js` `member-sync.js` `messaging.js` `policy-migration.js` `policy-store-lifecycle.js` `policy-store.js` `read-surface.js` `recover-shell.js` `recovery.js` `registration.js` `resident-team.js` `resident-tools.js` `revive-consents.js` `roster-write.js` `rotation.js` `sections-lifecycle.js` `sections.js` `status-compact.js` `summon-tools.js` `task-flow.js` `team-ledger-tools.js` `team-registration.js` `team-session-command.js` `team-session-creation.js` `team-session-surface.js` `team-tools.js` `watchdog-disarm.js` `watchdog-helpers.js` `watchdog.js`。
+- **保留的顶层 helper**：`index.js`（只做 `applyV2` 入口）、`shared.js`（v2 实际引用的 `localStamp` / `preview` / `wellFormed` / `askDialog` 等自洽助手，无对已删模块的导入）、`state-io.js`（锁/原子写/错误工具）；`lib/v2/` 21 档全部保留。
+- **删除的旧脚本/工具**：`scripts/import-legacy.mjs`、`scripts/migrate-policy.mjs`（及 scripts/ 目录）、`dsh-open.cmd`、`register-protocol.ps1`、`verify-D.mjs`。
+- **删除的旧测试**：根 `host-half.test.mjs`、`client-half.test.mjs`；`test/` 下 `adaptation-030.test.mjs` `adaptation-040.test.mjs` `addressing.test.mjs` `agency-fork.test.mjs` `ledger-io.test.mjs` `lifecycle.test.mjs` `policy-migration.test.mjs` `release-0101.test.mjs` `security-fixes.test.mjs` `status-watch-f5.test.mjs` `summon-recover-shell.test.mjs` `task-flow.test.mjs`。
+- **保留**：`docs/`（历史设计与本合规档、verification-log 追加历史）、`assets/`、`.github/`、`AGENTS.md`、`TODO.md`、`CHANGELOG.md`、`LICENSE*`、`cordis.patch.yml`。历史文档中的旧模块/旧测试描述为当时记录，不代表 0.10.2 仍存在这些文件。
+- **理由**：v2 是唯一运行路径，旧模块/旧路由/旧面板不再注册或加载；删除遗留代码可消除死代码与误用面，同时保留一次性迁移仅需的旧 policy 只读解析（`normalizeLegacyPolicy` 在 `lib/v2/team-core.js`）。
 
-**as-of（批 R 收口时点，曾经为真，勿再当现状引用）**：当时 `lib/shared.js` 与 `lib/rotation.js` **互导**、静态导入图里有一个**真实的 2 环**（自 `R-5` 起就在），收口单写域不含 `lib/**` ⇒ 判据按设计原口径保持严格、当时为红；修法即上面的下沉，已由 `fdfc832` 完成。**在这一处修掉之前，本档不宣称「模块图无环」。**
+## 七、现行验证（隔离 DSH_HOME）
 
----
-
-## 七、本档的维护纪律
-
-- 本档**随每次「上架相关」变动同批更新**（`files` / `engines` / 依赖 / 权限面 / 失败边界）。
-- 商城**每 8 小时**自动复检固定 commit ⇒ 修完推送即生效，**不需要**人工回复确认。
-- 本档进 [`README.md`](../README.md) 的「设计文档索引」。
+`npm run test:all`（= `npm test` = `npm run test:v2`，6 个纯 Node 套件）：`test/v2-team-core.test.mjs` **31/31**、`test/v2-tools.test.mjs` **80/80**、`test/v2-task-handoff.test.mjs` **55/55**、`test/v2-migration.test.mjs` **10/10**、`test/v2-create-form.test.mjs` **3/3**、`test/v2-entry.test.mjs` **3/3** —— 共 **182** 项断言，全绿（pre/post commit 日志见 `D:\HarnessWorkspace\Team_Lanyi\t-186\tmp\` 与 `docs/verification-log.md`）。0.10.2 版本 `package.json` = `0.10.2`；未发布 npm、未打 tag、未装 live。
